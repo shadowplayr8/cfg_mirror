@@ -19915,19 +19915,19 @@ local function GetSafePlayerAndPC()
     return player, pc
 end
 local function GetSafeViewportSize(pc)
-    if AimUI and type(AimUI.GetViewportSize) == "function" then
-        local ok, vp = pcall(AimUI.GetViewportSize)
-        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
-    end
-    if AimLayout and type(AimLayout.GetViewportSize) == "function" then
-        local ok, vp = pcall(AimLayout.GetViewportSize, pc)
-        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
-    end
     if slua and slua.isValid and slua.isValid(pc) and type(pc.GetViewportSize) == "function" then
         local ok, x, y = pcall(pc.GetViewportSize, pc)
         if ok and type(x) == "number" and type(y) == "number" and x > 0 and y > 0 then
             return {X = x, Y = y}
         end
+    end
+    if AimLayout and type(AimLayout.GetViewportSize) == "function" then
+        local ok, vp = pcall(AimLayout.GetViewportSize, pc)
+        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
+    end
+    if AimUI and type(AimUI.GetViewportSize) == "function" then
+        local ok, vp = pcall(AimUI.GetViewportSize)
+        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
     end
     return nil
 end
@@ -20259,12 +20259,12 @@ A.AimTouch = function()
         local aimClock=A.Now()
         local enemies
         local scanCache=A.TargetCache
-        if smoothIdle and scanCache and scanCache.range==currentMaxDist
-            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
+        if scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.05 then
             enemies=scanCache.enemies
         else
             enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+            if enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
         end
         if not enemies or #enemies == 0 then return end
         
@@ -20332,11 +20332,7 @@ A.AimTouch = function()
             repeat
             if not slua.isValid(target) then break end
             
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
+            -- MeshComponentUpdateFlag = 0 removed from hot aim loop to prevent firing lag
             
             if igKnock and target.HealthStatus == 1 then break end
             
@@ -20364,7 +20360,7 @@ A.AimTouch = function()
                 if A.VisibilityCache[tId].hidden then break end
             end
             
-            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, MakeV3(0, 0, 0))
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
                 if type(target.GetSocketLocation) == "function" then
                     tPos = target:GetSocketLocation(selBoneName)
@@ -20384,9 +20380,10 @@ A.AimTouch = function()
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
             
             local screen = FVector2D(0, 0)
-            local success,outScreen = pc:ProjectWorldLocationToScreen(MakeV3(tPos.X, tPos.Y, tPos.Z), screen, false)
+            local success,outScreen = pc:ProjectWorldLocationToScreen(MakeV3(tPos.X, tPos.Y, tPos.Z), screen, true)
             if outScreen then screen=outScreen end
-            if not success or screen.X <= 0 or screen.Y <= 0 then break end
+            local projOk = (success == true or success == 1 or (success == nil and (screen.X ~= 0 or screen.Y ~= 0)))
+            if not projOk or screen.X <= 0 or screen.Y <= 0 then break end
             
             local dx = screen.X - centerX
             local dy = screen.Y - centerY
@@ -20430,7 +20427,7 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, MakeV3(0, 0, 0))
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
             if type(bestTarget.GetSocketLocation) == "function" then
                 finalBonePos = bestTarget:GetSocketLocation(selBoneName)
@@ -20749,7 +20746,7 @@ local function step()
  if _G.Aye641AimV3~=A then return end
  local enabled=A.Settings.AimEnabled or A.Settings.AimShotgun or A.Settings.AimSniperScope
  if enabled then pcall(A.AimTouch)end
- local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .011 or .2,step)end
+ local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .016 or .2,step)end
 end
 step()
 end)()
