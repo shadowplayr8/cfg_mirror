@@ -2354,11 +2354,20 @@ local function GetPickupItemID(pickup)
     return tonumber(id)
 end
 
+local _cachedEggGS = nil
+local function _aye_get_num(arr) return arr:Num() end
+local function _aye_get_item(arr, idx) return arr:Get(idx) end
 local function CollectLuckyEggActors(world, now)
     local result, seen = {}, {}
     if not world then return result end
-    local GS
-    pcall(function() GS=import("GameplayStatics") end)
+    local GS = _cachedEggGS
+    if not GS then
+        local okGS, mod = pcall(import, "GameplayStatics")
+        if okGS and mod then
+            GS = mod
+            _cachedEggGS = mod
+        end
+    end
     if not (GS and GS.GetAllActorsOfClass) then return result end
 
     -- Resolve compatible classes once rather than import every class every tick.
@@ -2379,15 +2388,23 @@ local function CollectLuckyEggActors(world, now)
         local ok=pcall(function() GS.GetAllActorsOfClass(world,cls,actors) end)
         if ok and actors then
             -- Both Lua tables and UE TArray-style wrappers may be returned.
-            local count=0
-            pcall(function()
-                count=type(actors.Num)=="function" and actors:Num() or #actors
-            end)
+            local hasNum = type(actors.Num)=="function"
+            local hasGet = type(actors.Get)=="function"
+            local count = 0
+            if hasNum then
+                local okN, c = pcall(_aye_get_num, actors)
+                if okN and type(c) == "number" then count = c end
+            else
+                count = #actors
+            end
             for i=1,math.min(count,3000) do
                 local a
-                pcall(function()
-                    a=type(actors.Get)=="function" and actors:Get(i-1) or actors[i]
-                end)
+                if hasGet then
+                    local okA, obj = pcall(_aye_get_item, actors, i-1)
+                    if okA then a = obj end
+                else
+                    a = actors[i]
+                end
                 if a and not seen[a] then
                     seen[a]=true
                     local id=GetPickupItemID(a)
@@ -2995,16 +3012,17 @@ local function FastTick()
             cachedFastTickTicker = loaded
         end
     end
+    local tickDelay = (_G.LexusConfig and (_G.LexusConfig.FastCar or _G.LexusConfig.FlyCar)) and 0.016 or 0.08
     local okArm = false
     if ticker and ticker.AddTimerOnce then
-        okArm = pcall(ticker.AddTimerOnce, 0.016, FastTick)
+        okArm = pcall(ticker.AddTimerOnce, tickDelay, FastTick)
     end
     if not okArm then
         cachedFastTickTicker = nil
         local okR, loaded = pcall(require, "common.time_ticker")
         if okR and loaded and loaded.AddTimerOnce then
             cachedFastTickTicker = loaded
-            pcall(loaded.AddTimerOnce, 0.016, FastTick)
+            pcall(loaded.AddTimerOnce, tickDelay, FastTick)
         end
     end
 end
@@ -14126,63 +14144,90 @@ local function g_vipserver_ESPCreateLine(color,parent)
     return data
 end
 
--- ESP line made by VIP Server
+local function _aye_set_vis(widget, vis)
+    widget:SetWidgetVisibility(vis)
+end
+
+local function _aye_apply_line_reused(data, x1, y1, len, thickness, angle)
+    local posVec = data.PosVec
+    if not posVec then
+        posVec = g_vipserver_ESPV2(x1, y1 - thickness * 0.5)
+        data.PosVec = posVec
+    else
+        posVec.X = x1
+        posVec.Y = y1 - thickness * 0.5
+    end
+    local sizeVec = data.SizeVec
+    if not sizeVec then
+        sizeVec = g_vipserver_ESPV2(len, thickness)
+        data.SizeVec = sizeVec
+    else
+        sizeVec.X = len
+        sizeVec.Y = thickness
+    end
+    data.Slot:SetPosition(posVec)
+    data.Slot:SetSize(sizeVec)
+    data.Widget:SetRenderAngle(angle)
+    if not data.Visible then
+        data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+    end
+end
+
+local function _aye_apply_line_alloc(data, x1, y1, len, thickness, angle)
+    data.Slot:SetPosition(g_vipserver_ESPV2(x1, y1 - thickness * 0.5))
+    data.Slot:SetSize(g_vipserver_ESPV2(len, thickness))
+    data.Widget:SetRenderAngle(angle)
+    if not data.Visible then
+        data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+    end
+end
+
+-- ESP line made by VIP Server (zero-closure hot path)
+local _atan2 = math.atan2 or math.atan
+local _rad2deg = 180.0 / math.pi
 local function g_vipserver_ESPDrawLine(data, x1, y1, x2, y2, thickness)
     if not data or not data.Widget or not data.Slot then return false end
-    local dx, dy = x2-x1, y2-y1
-    local len = math.sqrt(dx*dx + dy*dy)
-    if len < 1 then
+    local dx, dy = x2 - x1, y2 - y1
+    local lenSq = dx * dx + dy * dy
+    if lenSq < 1.0 then
         if data.Visible ~= false then
-            pcall(function() data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+            pcall(_aye_set_vis, data.Widget, UEnums.ESlateVisibility.Collapsed)
             data.Visible = false
         end
         return false
     end
-    local angle = ((math.atan2 and math.atan2(dy, dx)) or math.atan(dy, dx)) * 180.0 / math.pi
-    local unchanged=data.Visible==true and data.X1 and
-        math.abs(data.X1-x1)<0.25 and math.abs(data.Y1-y1)<0.25 and
-        math.abs(data.X2-x2)<0.25 and math.abs(data.Y2-y2)<0.25 and
-        math.abs((data.Thickness or 0)-thickness)<0.05
+    local unchanged = data.Visible == true and data.X1 and
+        math.abs(data.X1 - x1) < 0.50 and math.abs(data.Y1 - y1) < 0.50 and
+        math.abs(data.X2 - x2) < 0.50 and math.abs(data.Y2 - y2) < 0.50 and
+        math.abs((data.Thickness or 0) - thickness) < 0.05
     if unchanged then return true end
-    -- Reuse native transform values after the first draw. Older bindings
-    -- that reject mutable structs fall back once to the original setter path.
-    local setterOK=pcall(function()
-        if data.VectorReuseDisabled then
-            data.Slot:SetPosition(g_vipserver_ESPV2(x1, y1 - thickness*0.5))
-            data.Slot:SetSize(g_vipserver_ESPV2(len, thickness))
-        else
-            data.PosVec=data.PosVec or g_vipserver_ESPV2(x1, y1 - thickness*0.5)
-            data.SizeVec=data.SizeVec or g_vipserver_ESPV2(len, thickness)
-            data.PosVec.X=x1;data.PosVec.Y=y1-thickness*0.5
-            data.SizeVec.X=len;data.SizeVec.Y=thickness
-            data.Slot:SetPosition(data.PosVec)
-            data.Slot:SetSize(data.SizeVec)
+    local len = math.sqrt(lenSq)
+    local angle = _atan2(dy, dx) * _rad2deg
+    local setterOK
+    if data.VectorReuseDisabled then
+        setterOK = pcall(_aye_apply_line_alloc, data, x1, y1, len, thickness, angle)
+    else
+        setterOK = pcall(_aye_apply_line_reused, data, x1, y1, len, thickness, angle)
+        if not setterOK then
+            data.VectorReuseDisabled = true
+            data.PosVec = nil
+            data.SizeVec = nil
+            setterOK = pcall(_aye_apply_line_alloc, data, x1, y1, len, thickness, angle)
         end
-        data.Widget:SetRenderAngle(angle)
-        if not data.Visible then data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
-    end)
-    if not setterOK and not data.VectorReuseDisabled then
-        data.VectorReuseDisabled=true;data.PosVec=nil;data.SizeVec=nil
-        setterOK=pcall(function()
-            data.Slot:SetPosition(g_vipserver_ESPV2(x1, y1 - thickness*0.5))
-            data.Slot:SetSize(g_vipserver_ESPV2(len, thickness))
-            data.Widget:SetRenderAngle(angle)
-            if not data.Visible then data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
-        end)
     end
-    if not setterOK then data.Broken=true return false end
-    data.Broken=false
-    data.X1,data.Y1,data.X2,data.Y2,data.Thickness=x1,y1,x2,y2,thickness
-    data.Visible=true
+    if not setterOK then data.Broken = true return false end
+    data.Broken = false
+    data.X1, data.Y1, data.X2, data.Y2, data.Thickness = x1, y1, x2, y2, thickness
+    data.Visible = true
     return true
 end
 
--- ESP widget hide made by VIP Server
+-- ESP widget hide made by VIP Server (zero-closure)
 local function g_vipserver_ESPHide(data)
-    if data and data.Visible~=false and data.Widget then
-        local ok=pcall(function() data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
-        if not ok then data.Broken=true end
-        data.Visible=false
+    if data and data.Visible ~= false and data.Widget then
+        local ok = pcall(_aye_set_vis, data.Widget, UEnums.ESlateVisibility.Collapsed)
+        if not ok then data.Broken = true end
+        data.Visible = false
     end
 end
 
@@ -19038,7 +19083,9 @@ local options={
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
   {'r.MaxAnisotropy',0,4},{'r.EmitterSpawnRateScale',0.25,1.0},
   {'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
-  {'r.DecalCullDistanceScale',0.2,1.0}
+  {'r.DecalCullDistanceScale',0.2,1.0},{'r.TranslucencyLightingVolumeDim',1,64},
+  {'r.SeparateTranslucency',0,1},{'r.SSR.Quality',0,2},
+  {'r.MaterialQualityLevel',0,1},{'r.Tonemapper.Sharpen',0,0}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
@@ -19063,8 +19110,8 @@ local nextBoostAssert = 0
 function E.OptimizationTick()
  local changed=false
  local nowOpt = os.clock()
- if S.Unlock120FPS and (nowOpt >= nextFpsAssert or (nextFpsAssert - nowOpt) > 5.0) then
-  nextFpsAssert = nowOpt + 2.5
+ if S.Unlock120FPS and (nowOpt >= nextFpsAssert or (nextFpsAssert - nowOpt) > 15.0) then
+  nextFpsAssert = nowOpt + 10.0
   pcall(console, 't.MaxFPS', 120)
   pcall(console, 'r.FrameRateLimit', 120)
   pcall(console, 'r.Mobile.DesiredMaxFPS', 120)
@@ -19228,7 +19275,7 @@ function N.SceneTick()
  if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoTrees)then sceneQueue=nil;return end
  local now=os.clock()
  if not sceneQueue or sceneCursor>#sceneQueue then
-  if now<nextSceneScan then return end;nextSceneScan=now+8
+  if now<nextSceneScan then return end;nextSceneScan=now+12
   local ok,objects=pcall(function()
    local cls=N._cachedActorCls or import('Actor'); N._cachedActorCls=cls
    local gs=N._cachedGS or import('GameplayStatics'); N._cachedGS=gs
@@ -19239,7 +19286,7 @@ function N.SceneTick()
   if not ok then N.LastSceneError='API объектов окружения недоступен';return end
   sceneQueue=each(objects);sceneCursor=1
  end
- local stop=math.min(#sceneQueue,sceneCursor+11)
+ local stop=math.min(#sceneQueue,sceneCursor+7)
  for i=sceneCursor,stop do
   local actor=sceneQueue[i];local ok,name=call(actor,'GetName')
   if ok and valid(actor)then
