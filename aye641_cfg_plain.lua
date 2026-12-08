@@ -19872,11 +19872,56 @@ A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallba
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
 A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
 do
-local AimV2,AimGameplayStatics,AimMath,AimUI
-pcall(function() AimV2=import("Vector2D") end)
-pcall(function() AimGameplayStatics=import("GameplayStatics") end)
-pcall(function() AimMath=import("KismetMathLibrary") end)
-pcall(function() AimUI=require("client.common.ui_util") end)
+local AimV2,AimGameplayStatics,AimMath,AimUI,AimLayout
+local function ResolveAimDeps()
+    if not AimV2 then pcall(function() AimV2=import("Vector2D") or Vector2D end) end
+    if not AimGameplayStatics then pcall(function() AimGameplayStatics=import("GameplayStatics") or import("/Script/Engine.GameplayStatics") end) end
+    if not AimMath then pcall(function() AimMath=import("KismetMathLibrary") or import("/Script/Engine.KismetMathLibrary") end) end
+    if not AimLayout then pcall(function() AimLayout=import("WidgetLayoutLibrary") end) end
+    if not AimUI then pcall(function() AimUI=require("client.common.ui_util") end) end
+end
+ResolveAimDeps()
+local function GetSafePlayerAndPC()
+    local player, pc = nil, nil
+    pcall(function()
+        if GameplayData and GameplayData.GetPlayerCharacter then player = GameplayData.GetPlayerCharacter() end
+        if not (slua and slua.isValid and slua.isValid(player)) and GameplayData and GameplayData.GetLocalCharacter then
+            player = GameplayData.GetLocalCharacter()
+        end
+    end)
+    pcall(function()
+        if slua and slua.isValid and slua.isValid(player) and type(player.GetPlayerControllerSafety) == "function" then
+            pc = player:GetPlayerControllerSafety()
+        end
+        if not (slua and slua.isValid and slua.isValid(pc)) and GameplayData and GameplayData.GetPlayerController then
+            pc = GameplayData.GetPlayerController()
+        end
+        if not (slua and slua.isValid and slua.isValid(pc)) and slua_GameFrontendHUD and type(slua_GameFrontendHUD.GetPlayerController) == "function" then
+            pc = slua_GameFrontendHUD:GetPlayerController()
+        end
+    end)
+    if not (slua and slua.isValid and slua.isValid(player)) and slua and slua.isValid and slua.isValid(pc) and type(pc.GetPawn) == "function" then
+        pcall(function() player = pc:GetPawn() end)
+    end
+    return player, pc
+end
+local function GetSafeViewportSize(pc)
+    if AimUI and type(AimUI.GetViewportSize) == "function" then
+        local ok, vp = pcall(AimUI.GetViewportSize)
+        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
+    end
+    if AimLayout and type(AimLayout.GetViewportSize) == "function" then
+        local ok, vp = pcall(AimLayout.GetViewportSize, pc)
+        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
+    end
+    if slua and slua.isValid and slua.isValid(pc) and type(pc.GetViewportSize) == "function" then
+        local ok, x, y = pcall(pc.GetViewportSize, pc)
+        if ok and type(x) == "number" and type(y) == "number" and x > 0 and y > 0 then
+            return {X = x, Y = y}
+        end
+    end
+    return nil
+end
 A.Config = A.Config or {}
 A.State = A.State or {}
 A.State.CustomTextData = A.State.CustomTextData or {}
@@ -19952,23 +19997,55 @@ end
 
 A.GetEnemyTargetsFromActors = function(radius)
     local result = {}
-    local player = GameplayData.GetPlayerCharacter()
+    local player = GetSafePlayerAndPC()
     if not (slua and slua.isValid and slua.isValid(player)) then return result end
 
+    local rawList = nil
+    pcall(function() if Game and Game.GetAllPlayerPawns then rawList = Game:GetAllPlayerPawns() end end)
+    if not rawList and GameplayData then
+        if type(GameplayData.GetAllPlayerCharacters) == "function" then
+            pcall(function() rawList = GameplayData.GetAllPlayerCharacters() end)
+        end
+        if not rawList and type(GameplayData.GetAllCharacters) == "function" then
+            pcall(function() rawList = GameplayData.GetAllCharacters() end)
+        end
+        if not rawList and GameplayData.GameCharacters then
+            rawList = GameplayData.GameCharacters
+        end
+    end
+    if not rawList then return result end
+
     local allCharacters = {}
-    if GameplayData.GetAllPlayerCharacters then
-        allCharacters = GameplayData.GetAllPlayerCharacters()
-    elseif GameplayData.GameCharacters then
-        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
+    local okNum, cnt = pcall(function() return type(rawList.Num) == "function" and rawList:Num() or nil end)
+    if okNum and type(cnt) == "number" and cnt > 0 then
+        for i = 0, cnt - 1 do
+            local okG, item = pcall(rawList.Get, rawList, i)
+            if okG and item then allCharacters[#allCharacters + 1] = item end
+        end
+    else
+        pcall(function()
+            for _, char in pairs(rawList) do allCharacters[#allCharacters + 1] = char end
+        end)
     end
 
-    local myTeam = player:GetTeamID()
-    for _, actor in pairs(allCharacters) do
-        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
-            if actor:GetTeamID() ~= myTeam then
-                local dist = player:GetDistanceTo(actor)
-                if dist <= radius then
-                    table.insert(result, actor)
+    local okTeam, myTeam = pcall(function() return player.GetTeamID and player:GetTeamID() or player.TeamID end)
+    if not okTeam then myTeam = nil end
+
+    for _, actor in ipairs(allCharacters) do
+        if slua.isValid(actor) and actor ~= player then
+            local okAlive, alive = pcall(function()
+                if type(actor.IsAlive) == "function" then return actor:IsAlive() == true end
+                if actor.bIsDead == true or actor.bDead == true or actor.bIsDeadFlag == true then return false end
+                local hp = type(actor.GetHealth) == "function" and actor:GetHealth() or actor.Health
+                return hp == nil or hp > 0
+            end)
+            if okAlive and alive then
+                local okT, aTeam = pcall(function() return actor.GetTeamID and actor:GetTeamID() or actor.TeamID end)
+                if okT and (myTeam == nil or aTeam ~= myTeam) then
+                    local okD, dist = pcall(function() return player:GetDistanceTo(actor) end)
+                    if okD and type(dist) == "number" and dist <= radius then
+                        table.insert(result, actor)
+                    end
                 end
             end
         end
@@ -19981,14 +20058,28 @@ A.AimTouch = function()
         local aimSettings=A.Settings
         if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
         
-        local player = GameplayData.GetPlayerCharacter()
-        if not (slua and slua.isValid and slua.isValid(player)) then return end
+        ResolveAimDeps()
+        local player, pc = GetSafePlayerAndPC()
+        if not (slua and slua.isValid and slua.isValid(player)) then
+            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_player"; return
+        end
+        if not (slua and slua.isValid and slua.isValid(pc)) then
+            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_pc"; return
+        end
         
-        local pc = player:GetPlayerControllerSafety()
-        if not (slua and slua.isValid and slua.isValid(pc)) then return end
-        
-        local isFiring = player.bIsWeaponFiring
-        local isADS = player.bIsGunADS
+        local isFiring = (player.bIsWeaponFiring == true)
+        if not isFiring then
+            pcall(function()
+                if type(player.IsWeaponFiring) == "function" and player:IsWeaponFiring() == true then isFiring = true
+                elseif player.WeaponManagerComponent and player.WeaponManagerComponent.bIsWeaponFiring == true then isFiring = true end
+            end)
+        end
+        local isADS = (player.bIsGunADS == true)
+        if not isADS then
+            pcall(function()
+                if type(player.IsGunADS) == "function" and player:IsGunADS() == true then isADS = true end
+            end)
+        end
         -- Firing gate moved below weapon classification so the V9.4 idle modes
         -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
         
@@ -20179,11 +20270,10 @@ A.AimTouch = function()
         local camLoc = camManager:GetCameraLocation()
         if not camLoc then return end
         
-        local ui_util = AimUI
-        if not ui_util then return end
-        
-        local viewportSize = ui_util.GetViewportSize()
-        if not viewportSize then return end
+        local viewportSize = GetSafeViewportSize(pc)
+        if not viewportSize then
+            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_viewport"; return
+        end
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
@@ -20659,11 +20749,16 @@ pcall(function()
  if type(ex) == "table" then
   local function applyExtras(src, target)
    if type(src) ~= "table" or type(target) ~= "table" or type(target.Settings) ~= "table" then return end
+   if src.AimEnabled ~= nil then
+    if type(target.Set) == "function" then pcall(target.Set, "AimEnabled", src.AimEnabled) else target.Settings.AimEnabled = src.AimEnabled end
+   end
    for k, v in pairs(src) do
-    if type(target.Set) == "function" then
-     pcall(target.Set, k, v)
-    else
-     target.Settings[k] = v
+    if k ~= "AimEnabled" then
+     if type(target.Set) == "function" then
+      pcall(target.Set, k, v)
+     else
+      target.Settings[k] = v
+     end
     end
    end
   end
