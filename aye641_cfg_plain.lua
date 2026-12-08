@@ -17960,7 +17960,7 @@ _G.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out)
+        pc:SetControlRotation(out, "AimTouch")
     end)
     if not ok then _G.LunarFeatures.Error("Aim",err) end
 end
@@ -19172,7 +19172,7 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out)
+        pc:SetControlRotation(out, "AimTouch")
     end)
     if not ok then A.Error("Aim",err) end
 end
@@ -19872,65 +19872,11 @@ A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallba
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
 A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
 do
-local AimV2,AimV3,AimRotator,AimGameplayStatics,AimMath,AimUI,AimLayout
-local function ResolveAimDeps()
-    if not AimV2 then pcall(function() AimV2=import("Vector2D") or Vector2D end) end
-    if not AimV3 then pcall(function() AimV3=import("Vector") or Vector end) end
-    if not AimRotator then pcall(function() AimRotator=import("Rotator") or Rotator end) end
-    if not AimGameplayStatics then pcall(function() AimGameplayStatics=import("GameplayStatics") or import("/Script/Engine.GameplayStatics") end) end
-    if not AimMath then pcall(function() AimMath=import("KismetMathLibrary") or import("/Script/Engine.KismetMathLibrary") end) end
-    if not AimLayout then pcall(function() AimLayout=import("WidgetLayoutLibrary") end) end
-    if not AimUI then pcall(function() AimUI=require("client.common.ui_util") end) end
-end
-local function MakeV3(x,y,z)
-    if AimV3 then
-        local ok,v=pcall(AimV3,x,y,z)
-        if ok and v then return v end
-    end
-    return {X=x,Y=y,Z=z}
-end
-ResolveAimDeps()
-local function GetSafePlayerAndPC()
-    local player, pc = nil, nil
-    pcall(function()
-        if GameplayData and GameplayData.GetPlayerCharacter then player = GameplayData.GetPlayerCharacter() end
-        if not (slua and slua.isValid and slua.isValid(player)) and GameplayData and GameplayData.GetLocalCharacter then
-            player = GameplayData.GetLocalCharacter()
-        end
-    end)
-    pcall(function()
-        if slua and slua.isValid and slua.isValid(player) and type(player.GetPlayerControllerSafety) == "function" then
-            pc = player:GetPlayerControllerSafety()
-        end
-        if not (slua and slua.isValid and slua.isValid(pc)) and GameplayData and GameplayData.GetPlayerController then
-            pc = GameplayData.GetPlayerController()
-        end
-        if not (slua and slua.isValid and slua.isValid(pc)) and slua_GameFrontendHUD and type(slua_GameFrontendHUD.GetPlayerController) == "function" then
-            pc = slua_GameFrontendHUD:GetPlayerController()
-        end
-    end)
-    if not (slua and slua.isValid and slua.isValid(player)) and slua and slua.isValid and slua.isValid(pc) and type(pc.GetPawn) == "function" then
-        pcall(function() player = pc:GetPawn() end)
-    end
-    return player, pc
-end
-local function GetSafeViewportSize(pc)
-    if slua and slua.isValid and slua.isValid(pc) and type(pc.GetViewportSize) == "function" then
-        local ok, x, y = pcall(pc.GetViewportSize, pc)
-        if ok and type(x) == "number" and type(y) == "number" and x > 0 and y > 0 then
-            return {X = x, Y = y}
-        end
-    end
-    if AimLayout and type(AimLayout.GetViewportSize) == "function" then
-        local ok, vp = pcall(AimLayout.GetViewportSize, pc)
-        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
-    end
-    if AimUI and type(AimUI.GetViewportSize) == "function" then
-        local ok, vp = pcall(AimUI.GetViewportSize)
-        if ok and vp and tonumber(vp.X) and tonumber(vp.Y) and vp.X > 0 and vp.Y > 0 then return vp end
-    end
-    return nil
-end
+local AimV2,AimGameplayStatics,AimMath,AimUI
+pcall(function() AimV2=import("Vector2D") end)
+pcall(function() AimGameplayStatics=import("GameplayStatics") end)
+pcall(function() AimMath=import("KismetMathLibrary") end)
+pcall(function() AimUI=require("client.common.ui_util") end)
 A.Config = A.Config or {}
 A.State = A.State or {}
 A.State.CustomTextData = A.State.CustomTextData or {}
@@ -20006,55 +19952,23 @@ end
 
 A.GetEnemyTargetsFromActors = function(radius)
     local result = {}
-    local player = GetSafePlayerAndPC()
+    local player = GameplayData.GetPlayerCharacter()
     if not (slua and slua.isValid and slua.isValid(player)) then return result end
 
-    local rawList = nil
-    pcall(function() if Game and Game.GetAllPlayerPawns then rawList = Game:GetAllPlayerPawns() end end)
-    if not rawList and GameplayData then
-        if type(GameplayData.GetAllPlayerCharacters) == "function" then
-            pcall(function() rawList = GameplayData.GetAllPlayerCharacters() end)
-        end
-        if not rawList and type(GameplayData.GetAllCharacters) == "function" then
-            pcall(function() rawList = GameplayData.GetAllCharacters() end)
-        end
-        if not rawList and GameplayData.GameCharacters then
-            rawList = GameplayData.GameCharacters
-        end
-    end
-    if not rawList then return result end
-
     local allCharacters = {}
-    local okNum, cnt = pcall(function() return type(rawList.Num) == "function" and rawList:Num() or nil end)
-    if okNum and type(cnt) == "number" and cnt > 0 then
-        for i = 0, cnt - 1 do
-            local okG, item = pcall(rawList.Get, rawList, i)
-            if okG and item then allCharacters[#allCharacters + 1] = item end
-        end
-    else
-        pcall(function()
-            for _, char in pairs(rawList) do allCharacters[#allCharacters + 1] = char end
-        end)
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
     end
 
-    local okTeam, myTeam = pcall(function() return player.GetTeamID and player:GetTeamID() or player.TeamID end)
-    if not okTeam then myTeam = nil end
-
-    for _, actor in ipairs(allCharacters) do
-        if slua.isValid(actor) and actor ~= player then
-            local okAlive, alive = pcall(function()
-                if type(actor.IsAlive) == "function" then return actor:IsAlive() == true end
-                if actor.bIsDead == true or actor.bDead == true or actor.bIsDeadFlag == true then return false end
-                local hp = type(actor.GetHealth) == "function" and actor:GetHealth() or actor.Health
-                return hp == nil or hp > 0
-            end)
-            if okAlive and alive then
-                local okT, aTeam = pcall(function() return actor.GetTeamID and actor:GetTeamID() or actor.TeamID end)
-                if okT and (myTeam == nil or aTeam ~= myTeam) then
-                    local okD, dist = pcall(function() return player:GetDistanceTo(actor) end)
-                    if okD and type(dist) == "number" and dist <= radius then
-                        table.insert(result, actor)
-                    end
+    local myTeam = player:GetTeamID()
+    for _, actor in pairs(allCharacters) do
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
                 end
             end
         end
@@ -20067,28 +19981,14 @@ A.AimTouch = function()
         local aimSettings=A.Settings
         if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
         
-        ResolveAimDeps()
-        local player, pc = GetSafePlayerAndPC()
-        if not (slua and slua.isValid and slua.isValid(player)) then
-            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_player"; return
-        end
-        if not (slua and slua.isValid and slua.isValid(pc)) then
-            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_pc"; return
-        end
+        local player = GameplayData.GetPlayerCharacter()
+        if not (slua and slua.isValid and slua.isValid(player)) then return end
         
-        local isFiring = (player.bIsWeaponFiring == true)
-        if not isFiring then
-            pcall(function()
-                if type(player.IsWeaponFiring) == "function" and player:IsWeaponFiring() == true then isFiring = true
-                elseif player.WeaponManagerComponent and player.WeaponManagerComponent.bIsWeaponFiring == true then isFiring = true end
-            end)
-        end
-        local isADS = (player.bIsGunADS == true)
-        if not isADS then
-            pcall(function()
-                if type(player.IsGunADS) == "function" and player:IsGunADS() == true then isADS = true end
-            end)
-        end
+        local pc = player:GetPlayerControllerSafety()
+        if not (slua and slua.isValid and slua.isValid(pc)) then return end
+        
+        local isFiring = player.bIsWeaponFiring
+        local isADS = player.bIsGunADS
         -- Firing gate moved below weapon classification so the V9.4 idle modes
         -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
         
@@ -20279,10 +20179,11 @@ A.AimTouch = function()
         local camLoc = camManager:GetCameraLocation()
         if not camLoc then return end
         
-        local viewportSize = GetSafeViewportSize(pc)
-        if not viewportSize then
-            A.Diagnostics = A.Diagnostics or {}; A.Diagnostics.SkipReason = "no_viewport"; return
-        end
+        local ui_util = AimUI
+        if not ui_util then return end
+        
+        local viewportSize = ui_util.GetViewportSize()
+        if not viewportSize then return end
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
@@ -20332,7 +20233,7 @@ A.AimTouch = function()
             repeat
             if not slua.isValid(target) then break end
             
-            -- MeshComponentUpdateFlag = 0 removed from hot aim loop to prevent firing lag
+            -- MeshComponentUpdateFlag = 0 removed from hot loop to avoid firing/scoping lag
             
             if igKnock and target.HealthStatus == 1 then break end
             
@@ -20350,17 +20251,13 @@ A.AimTouch = function()
                 A.VisibilityCache = A.VisibilityCache or {}
                 if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
                     local isHidden = true
-                    pcall(function()
-                        local okLos, vis = pcall(pc.LineOfSightTo, pc, target)
-                        if not okLos then okLos, vis = pcall(pc.LineOfSightTo, pc, target, camLoc, false) end
-                        if okLos and vis then isHidden = false end
-                    end)
+                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
                     A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
                 end
                 if A.VisibilityCache[tId].hidden then break end
             end
             
-            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, MakeV3(0, 0, 0))
+            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
                 if type(target.GetSocketLocation) == "function" then
                     tPos = target:GetSocketLocation(selBoneName)
@@ -20379,11 +20276,10 @@ A.AimTouch = function()
             end
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
             
-            local screen = FVector2D(0, 0)
-            local success,outScreen = pc:ProjectWorldLocationToScreen(MakeV3(tPos.X, tPos.Y, tPos.Z), screen, true)
+            local screen = FVector2D()
+            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
             if outScreen then screen=outScreen end
-            local projOk = (success == true or success == 1 or (success == nil and (screen.X ~= 0 or screen.Y ~= 0)))
-            if not projOk or screen.X <= 0 or screen.Y <= 0 then break end
+            if not success or screen.X <= 0 or screen.Y <= 0 then break end
             
             local dx = screen.X - centerX
             local dy = screen.Y - centerY
@@ -20427,7 +20323,7 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, MakeV3(0, 0, 0))
+        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
             if type(bestTarget.GetSocketLocation) == "function" then
                 finalBonePos = bestTarget:GetSocketLocation(selBoneName)
@@ -20543,7 +20439,7 @@ A.AimTouch = function()
 
         -- World Z subtraction removed (broke 6x scopes at 100-300m)
 
-        local rot = KismetMathLibrary.FindLookAtRotation(MakeV3(camLoc.X, camLoc.Y, camLoc.Z), MakeV3(finalBonePos.X, finalBonePos.Y, finalBonePos.Z))
+        local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
         if not rot then return end
         
         local currentRot = pc:GetControlRotation()
@@ -20642,20 +20538,9 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        local okSet = pcall(pc.SetControlRotation, pc, out)
-        if not okSet and AimRotator then
-            local okR, rObj = pcall(AimRotator, out.Pitch, out.Yaw, out.Roll or 0)
-            if okR and rObj then pcall(pc.SetControlRotation, pc, rObj) end
-        end
-        A.Diagnostics.SkipReason = "ok"
+        pc:SetControlRotation(out, "AimTouch")
     end)
-    if not ok then
-        A.Error("Aim",err)
-        if not A._NotifiedErr then
-            A._NotifiedErr = true
-            pcall(Notify, "AimV3 ERR: " .. tostring(err))
-        end
-    end
+    if not ok then A.Error("Aim",err) end
 end
 
 
@@ -20723,15 +20608,16 @@ function A.Set(key,value)
   local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
   local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
  end
+ local prevVal=A.Settings[key]
  A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
- if key=='AimEnabled'and value==false then A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false end
+ if key=='AimEnabled'and value==false and prevVal==true then A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false end
  if value==true and(key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope')then
   local f=_G.LunarFeatures
   if f and type(f.SetAim)=='function'then pcall(f.SetAim,false)end
   if f and type(f.SetAim2)=='function'then pcall(f.SetAim2,false)end
  end
  A.Sync()
- if key=='AimEnabled' and value==true then pcall(Notify, "AimV3 ON (spd="..tostring(A.Settings.AimSpeed)..", fov="..tostring(A.Settings.AimFOV)..")") end
+ if type(_G.SaveModSettings)=='function'then pcall(_G.SaveModSettings)end
  return true
 end
 local prior=_G.LunarFeatures
@@ -20746,7 +20632,7 @@ local function step()
  if _G.Aye641AimV3~=A then return end
  local enabled=A.Settings.AimEnabled or A.Settings.AimShotgun or A.Settings.AimSniperScope
  if enabled then pcall(A.AimTouch)end
- local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .016 or .2,step)end
+ local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .011 or .2,step)end
 end
 step()
 end)()
