@@ -2064,6 +2064,10 @@ function _G.InitModMenuTab()
                 SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(ESPSelectedValue(c,v)) end},
+            {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила залёта Magic Bullet (%)",
+                Min=50,Max=180,MinValue=50,MaxValue=180,min=50,max=180,
+                GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(ESPSelectedValue(c,v)) or false end},
         }
 
         -- The existing seven-color Wall controls now follow all three iPad modes.
@@ -2185,7 +2189,9 @@ function _G.InitModMenuTab()
         local StackAimV2={
             aimRow("AimEnabled","Аим V3"),
             aimRow("AimSpeed","Скорость аима",1,200,"slider"),
+            aimRow("AimSmooth","Плавность аима (Smooth)",1,20,"slider"),
             aimRow("AimFOV","Радиус аима",1,150,"slider"),
+            {Key="ModMenu_AimFOVCircle_V2",Text="Показывать круг FOV аима",UI=AliasMap.Switcher,SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},GetFunc=function()return _G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.AimFOVVisible~=false end,SetFunc=function(c,v)return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible and _G.LunarFeatures.SetAimFOVVisible(selected(c,v))or false end},
             aimRow("AimDist","Дальность аима, м",1,500,"slider"),
             aimRow("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
             aimRow("AimScopePred","Упреждение",0,3,"slider"),
@@ -2206,7 +2212,9 @@ function _G.InitModMenuTab()
         local StackAimV3={
             aimV3Row("AimEnabled","Аим"),
             aimV3Row("AimSpeed","Скорость аима",1,200,"slider"),
+            aimV3Row("AimSmooth","Плавность аима (Smooth)",1,20,"slider"),
             aimV3Row("AimFOV","Радиус аима",1,150,"slider"),
+            {Key="ModMenu_AimFOVCircle_V3",Text="Показывать круг FOV аима",UI=AliasMap.Switcher,SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},GetFunc=function()return _G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.AimFOVVisible~=false end,SetFunc=function(c,v)return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible and _G.LunarFeatures.SetAimFOVVisible(selected(c,v))or false end},
             aimV3Row("AimDist","Дальность аима, м",1,500,"slider"),
             aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
             aimV3Row("AimScopePred","Упреждение",0,3,"slider"),
@@ -2275,6 +2283,28 @@ function _G.InitModMenuTab()
                     if type(_G.LunarFeatures.NotifyESPSettings) == "function" then pcall(_G.LunarFeatures.NotifyESPSettings) end
                 end
                 if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
+                if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
+                return true
+            end}
+        StackESP[#StackESP+1]={Key="ModMenu_CounterOpacity",UI=AliasMap.Slider,Text="Прозрачность меню ESP (%)",
+            Min=0,Max=100,MinValue=0,MaxValue=100,min=0,max=100,
+            GetFunc=function() return (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.CounterOpacity) or 100 end,
+            SetFunc=function(c,v)
+                local val = tonumber(ESPSelectedValue(c,v)) or 100
+                val = math.max(0, math.min(100, math.floor(val + 0.5)))
+                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                _G.g_vipserver_ESPOptions.CounterOpacity = val
+                if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
+                return true
+            end}
+        StackESP[#StackESP+1]={Key="ModMenu_CounterScale",UI=AliasMap.Slider,Text="Размер меню ESP (%)",
+            Min=40,Max=150,MinValue=40,MaxValue=150,min=40,max=150,
+            GetFunc=function() return (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.CounterScale) or 100 end,
+            SetFunc=function(c,v)
+                local val = tonumber(ESPSelectedValue(c,v)) or 100
+                val = math.max(40, math.min(150, math.floor(val + 0.5)))
+                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                _G.g_vipserver_ESPOptions.CounterScale = val
                 if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                 return true
             end}
@@ -12338,7 +12368,7 @@ local function InstallPremiumESP2AndAim()
     _G.LexusState.CustomTextData=_G.LexusState.CustomTextData or {}
 -- Persistent ESP feature settings.
 local g_vipserver_ESPOptionDefaults = {
-    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false
+    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false, CounterOpacity=100, CounterScale=100
 }
 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
 for k,v in pairs(g_vipserver_ESPOptionDefaults) do
@@ -12877,17 +12907,41 @@ function ChetanCounter.Update(realCount, botCount, canvas, centerX, topY)
     topY = tonumber(topY) or 36.0
     if not cheCreate(canvas, centerX, topY) then return end
     pcall(function()
+        local opt = _G.g_vipserver_ESPOptions or {}
+        local scalePct = math.max(40, math.min(150, tonumber(opt.CounterScale) or 100))
+        local cScale = scalePct / 100.0
+        local curW = CHE_W * cScale
+        local curH = CHE_H * cScale
+        local curFont = math.max(8, math.floor(CHE_FONT * cScale + 0.5))
+        local alphaPct = math.max(0, math.min(100, tonumber(opt.CounterOpacity) or 100))
+        local bgAlpha = alphaPct / 100.0
+        local txtAlpha = math.max(0.35, bgAlpha)
         if d.Slot then
-            d.Slot:SetSize(g_vipserver_ESPV2(CHE_W, CHE_H))
-            d.Slot:SetPosition(g_vipserver_ESPV2(centerX - CHE_W * 0.5 + CHE_OFFX, topY + CHE_OFFY))
+            d.Slot:SetSize(g_vipserver_ESPV2(curW, curH))
+            d.Slot:SetPosition(g_vipserver_ESPV2(centerX - curW * 0.5 + CHE_OFFX, topY + CHE_OFFY))
         end
         if d.SlotReal then
-            d.SlotReal:SetPosition(g_vipserver_ESPV2(centerX - CHE_W * 0.25 + CHE_OFFX,
-                topY + CHE_H * CHE_TEXTY + 5.0 + CHE_OFFY))
+            d.SlotReal:SetPosition(g_vipserver_ESPV2(centerX - curW * 0.25 + CHE_OFFX,
+                topY + curH * CHE_TEXTY + 5.0 * cScale + CHE_OFFY))
         end
         if d.SlotBot then
-            d.SlotBot:SetPosition(g_vipserver_ESPV2(centerX + CHE_W * 0.17 + CHE_OFFX,
-                topY + CHE_H * CHE_TEXTY + 5.0 + CHE_OFFY))
+            d.SlotBot:SetPosition(g_vipserver_ESPV2(centerX + curW * 0.17 + CHE_OFFX,
+                topY + curH * CHE_TEXTY + 5.0 * cScale + CHE_OFFY))
+        end
+        if g_vipserver_ESPValid(d.Img) and d.LastBgAlpha ~= bgAlpha then
+            pcall(function()
+                if d.Img.SetRenderOpacity then d.Img:SetRenderOpacity(bgAlpha) end
+                if d.Img.SetColorAndOpacity then d.Img:SetColorAndOpacity(g_vipserver_ESPColor(1,1,1,bgAlpha)) end
+            end)
+            d.LastBgAlpha = bgAlpha
+        end
+        if d.LastTxtAlpha ~= txtAlpha then
+            for _,w in ipairs({d.TxtReal, d.TxtBot}) do
+                if g_vipserver_ESPValid(w) and w.SetRenderOpacity then
+                    pcall(function() w:SetRenderOpacity(txtAlpha) end)
+                end
+            end
+            d.LastTxtAlpha = txtAlpha
         end
         local now = os.clock and os.clock() or 0
         if not d.Loaded and (now - d.LastRetry > 2.0) then
@@ -12896,24 +12950,24 @@ function ChetanCounter.Update(realCount, botCount, canvas, centerX, topY)
                 cheApplyTexture(d.Img, CHE_IMAGE_URLS, "REAL", d)
             end
         end
-        if d.LastFont ~= CHE_FONT then
+        if d.LastFont ~= curFont then
             for _,w in ipairs({d.TxtReal, d.TxtBot}) do
                 if g_vipserver_ESPValid(w) then
                     pcall(function()
                         if w.Font then
                             local f = w.Font
-                            f.Size = CHE_FONT
+                            f.Size = curFont
                             if f.OutlineSettings then
-                                f.OutlineSettings.OutlineSize = 3.0
+                                f.OutlineSettings.OutlineSize = math.max(1.0, 3.0 * cScale)
                                 f.OutlineSettings.OutlineColor = g_vipserver_ESPColor(0,0,0,1)
                             end
                             w.Font = f
                         end
-                        if w.SetFontSize then w:SetFontSize(CHE_FONT) end
+                        if w.SetFontSize then w:SetFontSize(curFont) end
                     end)
                 end
             end
-            d.LastFont = CHE_FONT
+            d.LastFont = curFont
             d.LastReal, d.LastBot = -1, -1
         end
         if d.LastLbl1 ~= CHE_LBL1 or d.LastLbl2 ~= CHE_LBL2 or d.LastTextY ~= CHE_TEXTY then
@@ -16082,6 +16136,7 @@ S.MortarEnabled=false
 S.Aim2Enabled=(S.Aim2Enabled==true)
 if S.Aim2Enabled then S.AimEnabled=false end
 S.MagicEnabled=(S.MagicEnabled==true)
+S.MagicScale=number(S.MagicScale,50,180,100)
 S.AimFOVVisible=(S.AimFOVVisible~=false)
 S.MagicFOVVisible=(S.MagicFOVVisible~=false)
 S.AimCircle=number(S.AimCircle,120,240,120)
@@ -16334,6 +16389,15 @@ F.SetMagicFOVVisible=function(value)
     if S.MagicEnabled then F.Wake() end
     return true
 end
+F.SetMagicScale=function(value)
+    local n=number(value,50,180,100)
+    if S.MagicScale==n then return true end
+    S.MagicScale=n
+    if F.Magic then pcall(F.Magic.Stop); F.Magic.Due=0 end
+    F.MarkDirty(true)
+    if S.MagicEnabled then F.Wake() end
+    return true
+end
 F.SetMagic=function(value)
     local on=(value==true or value==1)
     if S.MagicEnabled==on then return true end
@@ -16357,6 +16421,29 @@ do
     local function valid(v) return v and g_vipserver_ESPValid(v) end
     local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
     function F.CircleDiameter(_key)
+        local fovVal = nil
+        local v3 = _G.Aye641AimV3 and _G.Aye641AimV3.Settings
+        local v2 = _G.Aye641AimV2 and _G.Aye641AimV2.Settings
+        if v3 and v3.AimEnabled then fovVal = tonumber(v3.AimFOV)
+        elseif v2 and v2.AimEnabled then fovVal = tonumber(v2.AimFOV)
+        elseif v3 and v3.AimFOV then fovVal = tonumber(v3.AimFOV)
+        elseif v2 and v2.AimFOV then fovVal = tonumber(v2.AimFOV) end
+        if finite(fovVal) and fovVal > 0 then
+            local vpX, vpScale = 1920, 1
+            pcall(function()
+                local ui = require("client.common.ui_util")
+                if ui and ui.GetViewportSize then
+                    local sz = ui.GetViewportSize()
+                    if sz and finite(sz.X) and sz.X > 100 then vpX = sz.X end
+                end
+                if Layout and Layout.GetViewportScale and F.PC then
+                    local sc = Layout.GetViewportScale(F.PC())
+                    if finite(sc) and sc > 0 then vpScale = sc end
+                end
+            end)
+            local diam = (fovVal / 100.0) * (vpX / vpScale)
+            return math.max(20, math.min((vpX / vpScale) * 1.5, diam))
+        end
         local n=tonumber(F.Settings.AimCircle)
         if not finite(n) then n=120 end
         return math.max(120,math.min(240,n))
@@ -16437,7 +16524,9 @@ do
         if C.Blocked or (C.Due and now<C.Due) then return end
         C.Due=now+.5
         -- Visibility never changes the shared radius or either targeting feature.
-        local wanted={aim=((F.Settings.AimEnabled or F.Settings.Aim2Enabled) and F.Settings.AimFOVVisible)}
+        local v3On = _G.Aye641AimV3 and _G.Aye641AimV3.Settings and _G.Aye641AimV3.Settings.AimEnabled
+        local v2On = _G.Aye641AimV2 and _G.Aye641AimV2.Settings and _G.Aye641AimV2.Settings.AimEnabled
+        local wanted={aim=((F.Settings.AimEnabled or F.Settings.Aim2Enabled or v3On or v2On) and F.Settings.AimFOVVisible~=false)}
         if not wanted.aim then
             for _,r in pairs(C.Rings)do
                 if r.Visible then pcall(function()r.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end);r.Visible=false end
@@ -16656,6 +16745,7 @@ do
         return false,firstError or "refresh_api_unavailable"
     end
     local function makePlan(a)
+        local mScale=math.max(0.5,math.min(1.8,(tonumber(F.Settings.MagicScale) or 100)/100.0))
         local changes={}
         local setups=a.SkeletalBodySetups
         for i=0,79 do
@@ -16679,7 +16769,7 @@ do
                             local value=get(shape,key)
                             local tv=kindTargets[key]
                             if finite(value) and value>=0 and finite(tv) then
-                                c.Original[key]=value;c.Scaled[key]=math.max(value,tv);count=count+1
+                                c.Original[key]=value;c.Scaled[key]=math.max(value,tv*mScale);count=count+1
                             else missing=true end
                         end
                         if count>0 and (spec[1]~="BoxElems" or not missing) then changes[#changes+1]=c end
@@ -18324,7 +18414,7 @@ _G.Aye641SetHideBots=function(value)
  return true
 end
 ;(function()
-local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+local A={Settings={AimEnabled=false,AimSpeed=100,AimSmooth=1,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
 _G.Aye641AimV2=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
@@ -18942,9 +19032,11 @@ A.AimTouch = function()
             if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
         end
         A.AimLastClock=now
+        local smoothVal=math.max(1,math.min(20,tonumber(aimSettings.AimSmooth) or 1))
+        local smoothFactor=1.0/(1.0+(smoothVal-1.0)*0.28)
         local normalized=A.Clamp(speedVal,1,200,100)/200.0
-        local strength=0.14+0.52*normalized
-        local maxTurnRate=45.0+180.0*normalized
+        local strength=(0.14+0.52*normalized)*smoothFactor
+        local maxTurnRate=(45.0+180.0*normalized)*smoothFactor
         local alphaCap=0.68
         if isZoomScope then
             local zoomScale=math.max(0.22,math.min(1.0,camFOV/55.0))
@@ -19067,7 +19159,7 @@ function A.Set(key,value)
  if A.Settings[key]==nil then return false end
  if type(A.Settings[key])=='boolean'then value=value==true or value==1
  else
-  local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
+  local limits={AimSpeed={1,200},AimSmooth={1,20},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
   local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
  end
  A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
@@ -19225,17 +19317,17 @@ local options={
  BoostFPS={
   {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
   {'r.ViewDistanceScale',0.75,1.0},{'r.DynamicLights',0,1},{'r.HZBOcclusion',0,1},
-  {'fx.MaxCPUParticlesPerEmitter',8,50},{'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
+  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
   {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.ShadowQuality',0,3},
   {'r.Shadow.CSM.MaxCascades',0,2},{'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},
   {'r.LightFunctionQuality',0,1},{'r.RefractionQuality',0,2},{'r.SceneColorFringeQuality',0,1},
-  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},{'r.ParticleLODBias',2,0},
+  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
   {'r.DetailMode',0,2},{'r.EnableSSSM',0,1},
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
-  {'r.MaxAnisotropy',0,4},{'r.EmitterSpawnRateScale',0.25,1.0},
+  {'r.MaxAnisotropy',0,4},
   {'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
   {'r.DecalCullDistanceScale',0.2,1.0},{'r.TranslucencyLightingVolumeDim',1,64},
-  {'r.SeparateTranslucency',0,1},{'r.SSR.Quality',0,2},
+  {'r.SSR.Quality',0,2},
   {'r.MaterialQualityLevel',0,1},{'r.Tonemapper.Sharpen',0,0}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
@@ -19349,9 +19441,6 @@ function E.OptimizationTick()
  end
  for key,commands in pairs(options)do
   local wanted=S[key]==true
-  if (key=='NoSmoke' or key=='NoRadiation') and (S.NoSmoke or S.NoRadiation) then
-   if key=='NoSmoke' then wanted = S.NoSmoke or S.NoRadiation end
-  end
   if wanted~=(applied[key]==true)then
    changed=true;local worked=0
    local ok,k=pcall(import,'KismetSystemLibrary')
@@ -19754,7 +19843,7 @@ N.Settings=S
 end)()
 
 ;(function()
-local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=300,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+local A={Settings={AimEnabled=false,AimSpeed=100,AimSmooth=1,AimFOV=30,AimDist=300,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
@@ -20507,9 +20596,11 @@ A.AimTouch = function()
             if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
         end
         A.AimLastClock=now
+        local smoothVal=math.max(1,math.min(20,tonumber(aimSettings.AimSmooth) or 1))
+        local smoothFactor=1.0/(1.0+(smoothVal-1.0)*0.28)
         local normalized=A.Clamp(speedVal,1,200,100)/200.0
-        local strength=0.14+0.52*normalized
-        local maxTurnRate=45.0+180.0*normalized
+        local strength=(0.14+0.52*normalized)*smoothFactor
+        local maxTurnRate=(45.0+180.0*normalized)*smoothFactor
         local alphaCap=0.68
         if isZoomScope then
             local zoomScale=math.max(0.22,math.min(1.0,camFOV/55.0))
@@ -20632,7 +20723,7 @@ function A.Set(key,value)
  if A.Settings[key]==nil then return false end
  if type(A.Settings[key])=='boolean'then value=value==true or value==1
  else
-  local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
+  local limits={AimSpeed={1,200},AimSmooth={1,20},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
   local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
  end
  local prevVal=A.Settings[key]
