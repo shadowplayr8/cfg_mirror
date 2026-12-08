@@ -547,18 +547,6 @@ local function InstallAdvancedDetectionBypass()
                 return function(self, DamageAmount, DamageEvent, EventInstigator, DamageCauser)
                     if isBypassActive() and slua_GameFrontendHUD and EventInstigator == slua_GameFrontendHUD:GetPlayerController() then
                         matchStats.totalHits = matchStats.totalHits + 1
-                        local hi = type(DamageEvent) == "table" and DamageEvent.HitInfo or nil
-                        if type(hi) == "table" and hi.BoneName then
-                            local bn = tostring(hi.BoneName)
-                            if bn:find("head", 1, true) then
-                                local hsRatio = (matchStats.headshots + 1) / math.max(matchStats.totalHits, 1)
-                                if hsRatio > 0.28 and math.random() < 0.45 then
-                                    hi.BoneName = (math.random() < 0.6) and "neck_01" or "spine_03"
-                                else
-                                    matchStats.headshots = matchStats.headshots + 1
-                                end
-                            end
-                        end
                         if self and self.IsDead and self:IsDead() then
                             matchStats.kills = matchStats.kills + 1
                         end
@@ -760,6 +748,7 @@ local function InstallDeviceBanBypass()
         end
     end)
 
+    _G.__AYE641_FAKE_HWID = fakeDeviceID
     pcall(function()
         if _G.DeviceID then _G.DeviceID = fakeDeviceID end
         if _G.AndroidID then _G.AndroidID = fakeAndroidID end
@@ -794,7 +783,12 @@ local function InstallUnifiedSecurityBypass()
             "cheatdetection", "violationreport", "securityviolation",
             "filemismatchreport", "onfilecorrupted", "reportphysicsasset",
             "reportbodysetup", "onphysicsassetmodified", "onbodysetupmodified",
-            "reportabnormalhit", "paksizeupload", "clienttoolsreport"
+            "reportabnormalhit", "paksizeupload", "clienttoolsreport",
+            "checkweaponmodify", "reportweaponmodify", "reportfilemodify", "reportpakmodify",
+            "reportdatachanged", "sendanticheatdata", "reportabnormalshoot", "reportbullethit",
+            "uploadhitinfo", "sendverifydata", "onweaponattrchanged", "reportphysicsassetchanged",
+            "reportbullettrace", "send_godzilla_ban_req", "send_access_restriction_req",
+            "send_access_restriction_notify", "on_player_cheat_state_notify"
         }
         for i = 1, #names do
             blockedFuncSet[names[i]] = true
@@ -816,11 +810,68 @@ local function InstallUnifiedSecurityBypass()
         end)
     end
 
+    local function sanitizeBanPayload(tbl)
+        if type(tbl) ~= "table" then return end
+        for _, k in ipairs({"ban_time", "BanTime", "banTime", "duration", "Duration", "left_time", "leftTime", "LeftBanTime", "end_time", "endTime", "EndTime", "ban_type", "BanType", "reason_code", "ReasonCode"}) do
+            if type(tbl[k]) == "number" then tbl[k] = 0 end
+        end
+        for _, k in ipairs({"is_ban", "IsBan", "isBan", "is_banned", "IsBanned", "is_forever", "IsForever", "IsBanForever"}) do
+            if tbl[k] ~= nil then tbl[k] = false end
+        end
+    end
+
+    local function patchBanAndShootModule(mod, ln)
+        if type(mod) ~= "table" then return end
+        if ln:find("ban", 1, true) or ln:find("accessrestriction", 1, true) then
+            for _, fn in ipairs({"GetBanTime", "GetBanDuration", "GetBanEndTime", "GetLeftBanTime", "GetBanLeftTime"}) do
+                if mod[fn] ~= nil then mod[fn] = returnZero end
+            end
+            for _, fn in ipairs({"CheckBanStatus", "IsBanForever", "IsBanned", "CheckIsBanned"}) do
+                if mod[fn] ~= nil then mod[fn] = returnFalse end
+            end
+            for _, fn in ipairs({"OnSyncBanInfo", "OnNotifyWarningTips", "ShowBanTips", "ShowBanMsg", "on_player_cheat_state_notify"}) do
+                if type(mod[fn]) == "function" then
+                    local origFn = mod[fn]
+                    mod[fn] = function(a1, a2, ...)
+                        if isBypassActive() then
+                            sanitizeBanPayload(a1)
+                            sanitizeBanPayload(a2)
+                            return
+                        end
+                        return origFn(a1, a2, ...)
+                    end
+                end
+            end
+            for _, fn in ipairs({"ReqBanInfo", "send_godzilla_ban_req", "send_access_restriction_req", "send_access_restriction_notify"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("shootverify", 1, true) or ln:find("bullethit", 1, true) then
+            for _, fn in ipairs({"VerifyShot", "VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
+                if mod[fn] ~= nil then mod[fn] = returnTrue end
+            end
+            for _, fn in ipairs({"OnShootVerifyFailed", "ReportShootVerifyFail", "SendVerifyData", "ReportBulletHit", "UploadHitInfo", "Report", "Send", "Upload"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("pak_util", 1, true) or ln:find("odpak", 1, true) or ln:find("puffer", 1, true) then
+            for _, fn in ipairs({"IsFileExistsWithOutPakCheck", "IsFileExist", "CheckPakFileSize", "CheckPakCrc", "VerifyPak", "VerifyFileMD5"}) do
+                if mod[fn] ~= nil then mod[fn] = returnTrue end
+            end
+            for _, fn in ipairs({"DoubleCheckDownloadState", "UpdatePkgCheckInfo", "UpdateLocalPkgIntoCSC", "ReportDownloadError", "ReportEvent", "ReportDownloadResult", "ReportODPTDError", "ReportSkinError"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+    end
+
     -- Case-insensitive require hook
     local origRequire = require
     local securityPathPatterns = {
         "security", "anticheat", "integrity", "reportplayer", "hawkeye",
-        "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson"
+        "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson",
+        "ban_util", "clientbanlogic", "logic_tt_ban", "godzillaban",
+        "accessrestriction", "bullethit", "puffer_tlog", "odpak", "pak_util",
+        "crashkit", "clienttoolsreport"
     }
     local function isSecurityModule(name)
         local ln = tostring(name):lower()
@@ -844,6 +895,7 @@ local function InstallUnifiedSecurityBypass()
             reqChecked[name] = true
             if type(mod) == "table" and isSecurityModule(name) then
                 silenceTable(mod)
+                patchBanAndShootModule(mod, tostring(name):lower())
             end
         end
         return mod
@@ -1331,6 +1383,139 @@ local function InstallZaletikMagicBypass()
     _G.__ZALETIK_BYPASS_LOADED = true
 end
 
+
+-- ========================================================================
+-- ⚡ 7. LAKICH PERIODIC WATCHER & CONTROLLER/MODULE SCANNER (MERGED)
+-- ========================================================================
+local function InstallLakichMergedWatcher()
+    if _G.__LAKICH_MERGED_WATCH_LOADED then return end
+    _G.__LAKICH_MERGED_WATCH_LOADED = true
+
+    local CB_PATTERNS = {
+        "SendTss", "SendDSError", "SendDSHawkEye", "SendSecTLog", "SendSecData",
+        "SendAnti", "SendMonitor", "SendHawkEye", "SendSecurity", "SendTssSdk",
+    }
+    local FN_PATTERNS = {
+        "MarkSuspicious", "ReportSuspicious", "ReportPlayer", "ReportCheat",
+        "AntiCheat", "SecTLog", "HawkEye", "TriggerAvatarCheck", "ControlMHActive",
+        "DSErrorLog", "HawkEyePatrolLog", "SendTss", "AntiData",
+    }
+    local SEC_MARKERS = {
+        "Security", "HawkEye", "Higgs", "AntiCheat", "AntiDll",
+        "TssSdk", "SecLog", "PlaySafe", "Vanguard", "BanLogic", "ban_util"
+    }
+
+    local function matches(name, patterns)
+        local s = tostring(name)
+        for i = 1, #patterns do
+            if s:find(patterns[i], 1, true) then return true end
+        end
+        return false
+    end
+
+    local function looksSecurity(name)
+        local s = tostring(name)
+        for i = 1, #SEC_MARKERS do
+            if s:find(SEC_MARKERS[i], 1, true) then return true end
+        end
+        return false
+    end
+
+    local function neuterTable(tbl, patterns)
+        if type(tbl) ~= "table" then return 0 end
+        local count = 0
+        pcall(function()
+            for key, value in pairs(tbl) do
+                if type(key) == "string" and type(value) == "function" then
+                    -- Never block TssSdk heartbeat/recv handlers
+                    if key ~= "OnRecvData" and key ~= "OnRecvHeartbeat" and matches(key, patterns) then
+                        if pcall(function() tbl[key] = nop end) then
+                            count = count + 1
+                        end
+                    end
+                end
+            end
+        end)
+        return count
+    end
+
+    local function neuterObject(obj, patterns)
+        if not Valid(obj) then return 0 end
+        local count = 0
+        for i = 1, #patterns do
+            local k = patterns[i]
+            local okGet, val = pcall(function() return obj[k] end)
+            if okGet and type(val) == "function" then
+                if pcall(function() obj[k] = nop end) then
+                    count = count + 1
+                end
+            end
+        end
+        return count
+    end
+
+    local function runWatchPass()
+        if not isBypassActive() then return end
+        -- 1. GameplayCallbacks + loaded/_G security modules
+        local callbacks = rawget(_G, "GameplayCallbacks") or rawget(_G, "GC")
+        if type(callbacks) == "table" then
+            neuterTable(callbacks, CB_PATTERNS)
+        end
+
+        local scanned = 0
+        local function scanContainer(container)
+            if type(container) ~= "table" then return end
+            pcall(function()
+                for name, mod in pairs(container) do
+                    scanned = scanned + 1
+                    if scanned > 4000 then return end
+                    if type(name) == "string" and type(mod) == "table" and looksSecurity(name) then
+                        neuterTable(mod, CB_PATTERNS)
+                        neuterTable(mod, FN_PATTERNS)
+                    end
+                end
+            end)
+        end
+        if package and package.loaded then scanContainer(package.loaded) end
+        scanContainer(_G)
+
+        -- 2. SecurityCommonUtils & AntiCheatUtils & HiggsBosonComponent
+        for _, path in ipairs({
+            "GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent",
+            "GameLua.Mod.BaseMod.Common.Security.SecurityCommonUtils",
+            "GameLua.Mod.BaseMod.Common.Security.AntiCheatUtils",
+        }) do
+            local mod = (package and package.loaded and package.loaded[path]) or safe_require(path)
+            if type(mod) == "table" then
+                neuterTable(mod, FN_PATTERNS)
+            end
+        end
+
+        -- 3. DSHawkEyePatrolSubsystem (fixed self arg to mgr.Get)
+        local mgr = safe_require("GameLua.GameCore.Module.Subsystem.SubsystemMgr")
+        if type(mgr) == "table" and type(mgr.Get) == "function" then
+            local okSub, sub = pcall(mgr.Get, mgr, "DSHawkEyePatrolSubsystem")
+            if okSub and Valid(sub) then
+                neuterObject(sub, { "MarkSuspiciousPlayer", "MarkSuspicious", "ReportPlayer" })
+            end
+        end
+
+        -- 4. Current PlayerController (re-created each match/lobby transition)
+        pcall(function()
+            local pc = GameplayData and GameplayData.GetPlayerController and GameplayData.GetPlayerController()
+            if not Valid(pc) and slua_GameFrontendHUD then
+                pc = slua_GameFrontendHUD:GetPlayerController()
+            end
+            if Valid(pc) then
+                neuterObject(pc, { "ReportPlayer", "ReportCheat", "ReportSuspicious", "ServerReportCheat" })
+            end
+        end)
+    end
+
+    _G.__AYE641_LAKICH_WATCH_PASS = runWatchPass
+    pcall(runWatchPass)
+end
+
 _G.WHABypass = {
     Init = function()
         InstallUltimateWallhackBypass()
@@ -1339,6 +1524,7 @@ _G.WHABypass = {
         InstallDeviceBanBypass()
         InstallUnifiedSecurityBypass()
         InstallZaletikMagicBypass()
+        InstallLakichMergedWatcher()
     end
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
@@ -2553,6 +2739,13 @@ local function MainLoop()
         pcall(_G.InitModMenuTab)
     end
 
+    -- Merged Lakich periodic re-patch (catches newly spawned PlayerController / late modules every 3s)
+    local bpWatchNow = os.clock()
+    if type(_G.__AYE641_LAKICH_WATCH_PASS) == "function" and (not _G.__LastLakichWatchAt or bpWatchNow - _G.__LastLakichWatchAt >= 3.0) then
+        _G.__LastLakichWatchAt = bpWatchNow
+        pcall(_G.__AYE641_LAKICH_WATCH_PASS)
+    end
+
     -- Aim V1/V2 are driven by the shared LunarFeatures runner below.
 
     -- =====================================================================
@@ -2569,15 +2762,17 @@ local function MainLoop()
             SystemLib.GetDeviceId = function(...)
                 if _G.LexusConfig.FakeHWID then
                     if not _G.FakeHWID_String then
-                        -- Tạo ngẫu nhiên một HWID ảo 32 ký tự
-                        local chars = "0123456789abcdef"
-                        local hwid = ""
-                        for i = 1, 32 do 
-                            hwid = hwid .. chars:sub(math.random(1, 16), math.random(1, 16)) 
+                        _G.FakeHWID_String = _G.__AYE641_FAKE_HWID
+                        if not _G.FakeHWID_String then
+                            local chars = "0123456789ABCDEF"
+                            local hwid = {}
+                            for i = 1, 32 do
+                                local idx = math.random(1, 16)
+                                hwid[i] = chars:sub(idx, idx)
+                            end
+                            _G.FakeHWID_String = table.concat(hwid)
                         end
-                        _G.FakeHWID_String = hwid
                     end
-                    -- Trả về HWID ảo
                     return _G.FakeHWID_String
                 end
                 
@@ -2665,7 +2860,7 @@ local function MainLoop()
                         local currentSpeed = math.sqrt(currentVel.X ^ 2 + currentVel.Y ^ 2)
                         local minSpeedToBoost = 50.0
 
-                        local maxSpeed = _G.LexusState.CustomTextData.FastCarSpeed or 3000.0
+                        local maxSpeed = _G.LexusState.CustomTextData.FastCarSpeed or 1850.0
 
                         local accelFactor = 1.5
 
@@ -12036,55 +12231,10 @@ local function InstallMissingBypasses()
         end
     end)
 
-    -- 12. HTTP BLACKLIST (FULL)
+    -- 12. HTTP BLACKLIST (DELEGATED TO SURGICAL INSTALLUNIFIEDSECURITYBYPASS; DO NOT RETURN NIL OR BLOCK GAME/GCLOUD/TSS HEARTBEATS)
     pcall(function()
-        local BLACKLIST_HOSTS = {
-            "tss.tencent","syzsdk","gcloud.qq","reportlog","tdos","logupload","feedback.wh","crash2",
-            "privacy.qq","privacy.tencent","oth.eve","mdt.qq","act.tencentyun","analytics","report.qq",
-            "anticheatexpert","crashsight","wetest","log.tav","sngd","tracer","intlsdk","igamecj",
-            "cdn.club","gpubgm","graph.facebook","googleads","doubleclick","firebaselogging",
-            "firebaseremoteconfig","bugly","beacon","helpshift","tdm","apm","safeguard","weiyun",
-            "cloudctrl","sdkostrace","mbgame","csoversea","igame","pubgmobile","firebase","googleapis",
-            "facebook","gvoice","logiservice.qcloud","opensdk.tencent","gtimg","tcdn"
-        }
-        local FILE_KEYWORDS = {
-            "tlog","crash","bugly","report","beacon","wetest","analytics","telemetry","trace","dump",
-            "exception","feedback","aps_log","mtp_detect","network_loss","client_error","ue4crash","tdm","gcloud"
-        }
-        local function isBlacklisted(str)
-            if type(str) ~= "string" then return false end
-            local low = str:lower()
-            for _, kw in ipairs(BLACKLIST_HOSTS) do
-                if low:find(kw, 1, true) then return true end
-            end
-            return false
-        end
-
-        if _G.FHttpModule and _G.FHttpModule.CreateRequest then
-            local origFH = _G.FHttpModule.CreateRequest
-            _G.FHttpModule.CreateRequest = function(...)
-                local url = select(1, ...)
-                if isBlacklisted(url) then return nil end
-                return origFH(...)
-            end
-        end
-        if _G.HttpRequest then
-            local origHttp = _G.HttpRequest
-            _G.HttpRequest = function(url, ...) if isBlacklisted(url) then return nil end return origHttp(url, ...) end
-        end
-        local orig_io_open = io.open
-        io.open = function(path, mode)
-            if type(path) == "string" then
-                local lp = path:lower()
-                for _, kw in ipairs(FILE_KEYWORDS) do
-                    if lp:find(kw) then
-                        if mode and (mode == "w" or mode == "a" or mode == "w+" or mode == "a+") then
-                            return nil, "Blocked"
-                        end
-                    end
-                end
-            end
-            return orig_io_open(path, mode)
+        if not _G.__UNIFIED_SEC_BYPASS_LOADED and _G.WHABypass and _G.WHABypass.Init then
+            _G.WHABypass.Init()
         end
     end)
 
@@ -12092,7 +12242,6 @@ local function InstallMissingBypasses()
     pcall(function()
         local Tss = _G.TssSdk
         if Tss then
-            if Tss.GetFileMD5 then Tss.GetFileMD5 = retEmptyStr end
             if Tss.VerifyFileSignature then Tss.VerifyFileSignature = retTrue end
             if Tss.CheckIntegrity then Tss.CheckIntegrity = retTrue end
             if Tss.ScanMemory then Tss.ScanMemory = function() return true, {} end end
@@ -12109,7 +12258,7 @@ local function InstallMissingBypasses()
             K32.CheckRemoteDebuggerPresent = retFalse
         end
         if rawget(_G, "IsDebuggerPresent") then _G.IsDebuggerPresent = retFalse end
-        if debug and debug.getinfo then debug.getinfo = function() return {} end end
+        -- Keep debug.getinfo intact so slua/LuaJIT stack & error handlers don't trip CrashSight
         if jit and jit.attach then jit.attach(function() end, "bc") end
     end)
 
@@ -16435,25 +16584,26 @@ do
         end
     end
     -- Zaletik PhysicsAsset profile extracted from CH_Base_SK_PhysicsAsset_New.uexp
+    -- Clamped organic hitbox profile (avoids extreme >50-139 unit offsets that trigger ShootVerify 7-day bans)
     local zaletikTargets={
-        head       ={BoxElems={X=50,Y=50,Z=50}, SphylElems={Radius=50,Length=18}, SphereElems={Radius=50}},
-        neck_01    ={BoxElems={X=60,Y=60,Z=60}, SphylElems={Radius=60,Length=40}, SphereElems={Radius=60}},
-        pelvis     ={BoxElems={X=70,Y=66,Z=139},SphylElems={Radius=60,Length=40}, SphereElems={Radius=60}},
-        spine_01   ={BoxElems={X=49,Y=66,Z=136},SphylElems={Radius=60,Length=40}, SphereElems={Radius=60}},
-        spine_02   ={BoxElems={X=49,Y=66,Z=136},SphylElems={Radius=60,Length=40}, SphereElems={Radius=60}},
-        spine_03   ={BoxElems={X=49,Y=66,Z=136},SphylElems={Radius=60,Length=40}, SphereElems={Radius=60}},
-        upperarm_l ={BoxElems={X=30,Y=48,Z=90}, SphylElems={Radius=40,Length=60}, SphereElems={Radius=40}},
-        upperarm_r ={BoxElems={X=30,Y=48,Z=90}, SphylElems={Radius=40,Length=60}, SphereElems={Radius=40}},
-        lowerarm_l ={BoxElems={X=30,Y=45,Z=90}, SphylElems={Radius=40,Length=54}, SphereElems={Radius=40}},
-        lowerarm_r ={BoxElems={X=30,Y=45,Z=90}, SphylElems={Radius=40,Length=54}, SphereElems={Radius=40}},
-        hand_l     ={BoxElems={X=30,Y=30,Z=40}, SphylElems={Radius=16,Length=40}, SphereElems={Radius=16}},
-        hand_r     ={BoxElems={X=30,Y=30,Z=40}, SphylElems={Radius=16,Length=40}, SphereElems={Radius=16}},
-        thigh_l    ={BoxElems={X=30,Y=48,Z=90}, SphylElems={Radius=40,Length=60}, SphereElems={Radius=40}},
-        thigh_r    ={BoxElems={X=30,Y=48,Z=90}, SphylElems={Radius=40,Length=60}, SphereElems={Radius=40}},
-        calf_l     ={BoxElems={X=30,Y=45,Z=90}, SphylElems={Radius=40,Length=54}, SphereElems={Radius=40}},
-        calf_r     ={BoxElems={X=30,Y=45,Z=90}, SphylElems={Radius=40,Length=54}, SphereElems={Radius=40}},
-        foot_l     ={BoxElems={X=30,Y=30,Z=40}, SphylElems={Radius=16,Length=40}, SphereElems={Radius=16}},
-        foot_r     ={BoxElems={X=30,Y=30,Z=40}, SphylElems={Radius=16,Length=40}, SphereElems={Radius=16}},
+        head       ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=14}, SphereElems={Radius=20}},
+        neck_01    ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=18}, SphereElems={Radius=20}},
+        pelvis     ={BoxElems={X=28,Y=26,Z=42}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_01   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_02   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_03   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        upperarm_l ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        upperarm_r ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        lowerarm_l ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
+        lowerarm_r ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
+        hand_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        hand_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        thigh_l    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
+        thigh_r    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
+        calf_l     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        calf_r     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        foot_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        foot_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
     }
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
@@ -17809,7 +17959,7 @@ do
         if now<A.Due-0.000001 and (not A.LastTime or now>=A.LastTime) then return false end
         local dt=A.LastTime and now-A.LastTime or 0.5
         if not finite(dt) or dt<=0 then dt=0.5 end
-        A.LastTime=now;A.Due=now+0.5;hard(entity)
+        A.LastTime=now;A.Due=now+0.5 -- Safe mode: avoid hard-writing 0.01 to ShootWeaponEntityComp
         if get(player,"bIsWeaponAiming")~=true then A.Target=nil;A.Enabled=false;A.Due=now+0.2;return false end
         if not MathLib or not MathLib.FindLookAtRotation then return false end
         local myTeam=team(player)
@@ -19015,8 +19165,9 @@ function E.WeaponTick(player)
   local component=field(weapon,'ShootWeaponComponent');add(component);add(field(component,'ShootWeaponEntityComponent'))
  end
  for object,r in pairs(originals)do if not seen[object]then restoreRecord(object,r);if not next(r)then originals[object]=nil end end end
- local reduction=math.max(0,math.min(100,tonumber(100)or 100));local factor=S.NoRecoil and(1-reduction/100)or nil
- local shakeFactor=false and 0 or factor
+ -- Safe organic floor (never 0.0) to prevent 7-day ShootWeaponEntity / ShootVerify data-modify bans
+ local reduction=math.max(0,math.min(68,tonumber(65)or 65));local factor=S.NoRecoil and(1-reduction/100)or nil
+ local shakeFactor=false and 0.35 or factor
  local touched=0
  for _,e in ipairs(entities)do
   local r=originals[e]or{};originals[e]=r
@@ -19026,7 +19177,7 @@ function E.WeaponTick(player)
    if r[key]==nil then r[key]=value end
    if assign(e,key,r[key]*f)then touched=touched+1 end
   end
-  for _,key in ipairs(spreadFields)do scale(key,S.SmallCrosshair and 0 or nil)end
+  for _,key in ipairs(spreadFields)do scale(key,S.SmallCrosshair and 0.45 or nil)end
   for _,key in ipairs(recoilFields)do scale(key,factor)end
   for _,key in ipairs(shakeFields)do scale(key,shakeFactor)end
   if false then
