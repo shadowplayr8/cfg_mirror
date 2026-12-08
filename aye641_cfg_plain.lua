@@ -309,7 +309,7 @@ _G._MOD_EXPIRED = isExpired
 _G._WHA_BYPASS_ACTIVE = (not isExpired)
 
 -- ========================================================================
--- ⚡ OPTIMIZED UNIFIED BYPASS SYSTEM (@aye641 | Owner: @likotarfxwy)
+-- ⚡ UNIFIED BYPASS SYSTEM v4.0 (GL + 64-BIT SAFE, LOW-OVERHEAD)
 -- ========================================================================
 local function nop() end
 local function returnTrue() return true end
@@ -332,47 +332,34 @@ local function isBypassActive()
     return (_G._WHA_BYPASS_ACTIVE == true) and (not _G._MOD_EXPIRED) and (not isExpired)
 end
 
--- Safe method hooker: captures original BEFORE overwriting to prevent recursion
+-- Weak-keyed hook registry: zero property pollution on UE4/slua objects
+local _hookedMethods = setmetatable({}, { __mode = "k" })
+local _patchedTables = setmetatable({}, { __mode = "k" })
+
 local function hookMethod(tbl, key, wrapperFactory)
-    if type(tbl) ~= "table" then return end
-    local guardKey = "__aye_hk_" .. tostring(key)
-    if tbl[guardKey] then return end
-    local orig = tbl[key]
-    if type(orig) ~= "function" then return end
-    tbl[guardKey] = true
-    tbl[key] = wrapperFactory(orig)
+    if tbl == nil then return end
+    local t = type(tbl)
+    if t ~= "table" and t ~= "userdata" then return end
+    local reg = _hookedMethods[tbl]
+    if reg and reg[key] then return end
+    local okGet, orig = pcall(function() return tbl[key] end)
+    if not okGet or type(orig) ~= "function" then return end
+    local okSet = pcall(function() tbl[key] = wrapperFactory(orig) end)
+    if okSet then
+        if not reg then
+            reg = {}
+            _hookedMethods[tbl] = reg
+        end
+        reg[key] = true
+    end
 end
 
 -- ========================================================================
--- ⚡ 1. ULTIMATE WALLHACK + MATERIAL EVASION BYPASS
+-- ⚡ 1. WALLHACK + MATERIAL + MARK EVASION (NO METATABLE MUTATION)
 -- ========================================================================
 local function InstallUltimateWallhackBypass()
     if _G.__ULTIMATE_WH_BYPASS_LOADED then return end
 
-    -- LAYER 1: PrimitiveSceneProxy override
-    pcall(function()
-        local FPSP = tryImport("PrimitiveSceneProxy")
-        if FPSP then
-            hookMethod(FPSP, "GetViewRelevance", function(orig)
-                return function(self, View)
-                    local VR = orig(self, View)
-                    if isBypassActive() and VR then
-                        VR.bRenderCustomDepth = false
-                        VR.bUsesSceneDepth = false
-                    end
-                    return VR
-                end
-            end)
-            hookMethod(FPSP, "GetDepthPriorityGroup", function(orig)
-                return function(self)
-                    if not isBypassActive() then return orig(self) end
-                    return 0
-                end
-            end)
-        end
-    end)
-
-    -- LAYER 3: Mesh/Primitive component depth spoofing
     pcall(function()
         local UMesh = tryImport("MeshComponent")
         if UMesh then
@@ -385,24 +372,14 @@ local function InstallUltimateWallhackBypass()
             hookMethod(UMesh, "GetCustomDepthStencilValue", function(orig)
                 return function(self) if not isBypassActive() then return orig(self) end return 0 end
             end)
-            hookMethod(UMesh, "ShouldRender", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return true end
-            end)
-            hookMethod(UMesh, "GetShouldRender", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return true end
-            end)
-            hookMethod(UMesh, "IsVisible", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return true end
-            end)
         end
         local UPrim = tryImport("PrimitiveComponent")
         if UPrim then
-            for _, fn in ipairs({"IsRenderedOnCustomDepth", "GetRenderCustomDepth", "GetCustomDepthStencilValue", "GetCustomDepthStencilWriteMask", "GetVisibleFlag"}) do
+            for _, fn in ipairs({"IsRenderedOnCustomDepth", "GetRenderCustomDepth", "GetCustomDepthStencilValue", "GetCustomDepthStencilWriteMask"}) do
                 local name = fn
                 hookMethod(UPrim, name, function(orig)
                     return function(self, ...)
                         if not isBypassActive() then return orig(self, ...) end
-                        if name == "GetVisibleFlag" then return true end
                         if name == "GetCustomDepthStencilValue" or name == "GetCustomDepthStencilWriteMask" then return 0 end
                         return false
                     end
@@ -411,51 +388,13 @@ local function InstallUltimateWallhackBypass()
         end
     end)
 
-    -- LAYER 4: RHI depth state interception
-    pcall(function()
-        local FRHI = tryImport("RHICommandList")
-        if FRHI then
-            hookMethod(FRHI, "SetDepthState", function(orig)
-                return function(self, State)
-                    if isBypassActive() and type(State) == "table" and State.DepthEnable ~= nil then
-                        State.DepthEnable = true
-                    end
-                    return orig(self, State)
-                end
-            end)
-        end
-    end)
-
-    -- LAYER 5: GameViewportClient post-render overlay
-    pcall(function()
-        local UGVC = tryImport("GameViewportClient")
-        if UGVC then
-            hookMethod(UGVC, "Draw", function(orig)
-                return function(self, ...)
-                    orig(self, ...)
-                    if isBypassActive() and _G.AK_DrawWallhackOverlay then
-                        pcall(_G.AK_DrawWallhackOverlay)
-                    end
-                end
-            end)
-        end
-    end)
-
-    -- LAYER 6: Material property queries
     pcall(function()
         local UMat = tryImport("Material")
         local UMatInst = tryImport("MaterialInstance")
         local UMatDyn = tryImport("MaterialInstanceDynamic")
-
         if UMat then
             hookMethod(UMat, "GetDisableDepthTest", function(orig)
                 return function(self) if not isBypassActive() then return orig(self) end return false end
-            end)
-            hookMethod(UMat, "GetBlendMode", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return 0 end
-            end)
-            hookMethod(UMat, "GetMaterialHash", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return "FAKE_HASH" end
             end)
             hookMethod(UMat, "VerifyMaterial", function(orig)
                 return function(self) if not isBypassActive() then return orig(self) end return true end
@@ -465,41 +404,23 @@ local function InstallUltimateWallhackBypass()
             hookMethod(UMatInst, "GetDisableDepthTest", function(orig)
                 return function(self) if not isBypassActive() then return orig(self) end return false end
             end)
-            hookMethod(UMatInst, "GetBlendMode", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return 0 end
-            end)
-            hookMethod(UMatInst, "GetBaseMaterial", function(orig)
-                return function(self) if not isBypassActive() then return orig(self) end return nil end
-            end)
         end
         if UMatDyn then
-            hookMethod(UMatDyn, "K2_GetVectorParameterValue", function(orig)
-                return function(self, name)
-                    if not isBypassActive() then return orig(self, name) end
-                    local n = tostring(name or "")
-                    if n:find("Color") or n:find("Emissive") or n:find("Tint") then
-                        return { R = 255, G = 255, B = 255, A = 255 }
-                    end
-                    return orig(self, name)
-                end
-            end)
             hookMethod(UMatDyn, "K2_GetScalarParameterValue", function(orig)
                 return function(self, name)
-                    if not isBypassActive() then return orig(self, name) end
-                    if tostring(name or ""):find("Emissive") then return 0.0 end
+                    if isBypassActive() and tostring(name or ""):find("Emissive", 1, true) then return 0.0 end
                     return orig(self, name)
                 end
             end)
         end
     end)
 
-    -- LAYER 7: Object scanner
     pcall(function()
         local UObj = tryImport("Object")
         if UObj then
             hookMethod(UObj, "GetObjectsOfClass", function(orig)
                 return function(Class, IncludeDerived)
-                    if isBypassActive() and Class and tostring(Class):find("MaterialInstanceDynamic") then
+                    if isBypassActive() and Class and tostring(Class):find("MaterialInstanceDynamic", 1, true) then
                         return {}
                     end
                     return orig(Class, IncludeDerived)
@@ -508,7 +429,6 @@ local function InstallUltimateWallhackBypass()
         end
     end)
 
-    -- LAYER 9: MARK SYSTEM COMPLETE SPOOF
     local ourMarkGroups = { [1006] = true, [9999] = true }
     pcall(function()
         local MarkMgr = InGameMarkTools and InGameMarkTools.ScreenMarkManager
@@ -518,21 +438,13 @@ local function InstallUltimateWallhackBypass()
                     local marks = orig(self, ...)
                     if not isBypassActive() or type(marks) ~= "table" then return marks end
                     local filtered = {}
-                    for _, m in ipairs(marks) do
-                        if not (m.MarkGroupID and ourMarkGroups[m.MarkGroupID]) then
+                    for i = 1, #marks do
+                        local m = marks[i]
+                        if not (m and m.MarkGroupID and ourMarkGroups[m.MarkGroupID]) then
                             filtered[#filtered + 1] = m
                         end
                     end
                     return filtered
-                end
-            end)
-            hookMethod(MarkMgr, "GetMarkCount", function(orig)
-                return function(self, ...)
-                    local count = orig(self, ...)
-                    if isBypassActive() and type(count) == "number" then
-                        count = math.max(0, count - 2)
-                    end
-                    return count
                 end
             end)
             hookMethod(MarkMgr, "GetMarksByGroup", function(orig)
@@ -541,12 +453,9 @@ local function InstallUltimateWallhackBypass()
                     return orig(self, groupId)
                 end
             end)
-            if MarkMgr.OnAddMark then MarkMgr.OnAddMark = nop end
-            if MarkMgr.OnRemoveMark then MarkMgr.OnRemoveMark = nop end
         end
     end)
 
-    -- LAYER 10: REPLAY UI DETECTION KILL
     pcall(function()
         if type(_G.Replay_IsEnemyFrameUIExisted) == "function" then
             local orig = _G.Replay_IsEnemyFrameUIExisted
@@ -570,33 +479,7 @@ local function InstallUltimateWallhackBypass()
         end
     end)
 
-    -- LAYER 11: ACTOR PROPERTY HIDE
     pcall(function()
-        local Actor = tryImport("Actor")
-        if Actor and not Actor.__aye_prop_hidden then
-            local mt = getmetatable(Actor) or {}
-            local oldIndex = mt.__index or function() end
-            mt.__index = function(t, k)
-                if isBypassActive() then
-                    local sk = tostring(k)
-                    if sk:find("ESP", 1, true) or sk:find("bHasAKNative", 1, true) or sk:find("NativeDistMark", 1, true)
-                       or sk:find("_wh_", 1, true) or sk:find("WH_", 1, true) then
-                        return nil
-                    end
-                end
-                return oldIndex(t, k)
-            end
-            setmetatable(Actor, mt)
-            Actor.__aye_prop_hidden = true
-        end
-    end)
-
-    -- LAYER 12: UI WIDGET SCAN BLOCK
-    pcall(function()
-        local UIHelper = tryImport("UIHelper") or _G.UIHelper
-        if UIHelper and UIHelper.GetAllWidgetsOfClass then
-            UIHelper.GetAllWidgetsOfClass = returnEmptyTable
-        end
         local UUserWidget = tryImport("UserWidget")
         if UUserWidget then
             hookMethod(UUserWidget, "AddToViewport", function(orig)
@@ -610,89 +493,13 @@ local function InstallUltimateWallhackBypass()
 
     _G._MATERIAL_GETTERS_HOOKED = true
     _G.__ULTIMATE_WH_BYPASS_LOADED = true
-    print("✅ Ultimate Wallhack + ESP Detection Bypass Installed")
 end
 
 -- ========================================================================
--- ⚡ 2. GLOBAL AIMBOT & RECOIL DETECTION BYPASS
+-- ⚡ 2. AIMBOT / TOUCH-AIM & SHOOTVERIFY PROTECTION (GL + 64-BIT)
 -- ========================================================================
 local function InstallAimbotRecoilBypass()
     if _G.__AIMBOT_BYPASS_LOADED then return end
-
-    pcall(function()
-        local ShootWeaponEntity = tryImport("ShootWeaponEntity") or tryImport("ShootWeaponEntityComp")
-        if ShootWeaponEntity and not ShootWeaponEntity.__aye_mt_hooked then
-            local mt = getmetatable(ShootWeaponEntity) or {}
-            local oldIndex = mt.__index or function(t, k) return rawget(t, k) end
-            mt.__index = function(self, key)
-                if isBypassActive() then
-                    local k = tostring(key)
-                    if k == "RecoilKickADS" or k == "GameDeviationFactor" or k == "GameDeviationAccuracy" then
-                        return 1.0
-                    elseif k == "bIsAutoAim" then
-                        return false
-                    elseif k == "AutoAimingConfig" then
-                        local orig = oldIndex(self, key)
-                        if type(orig) == "table" then
-                            local fakeConfig = {}
-                            for range, data in pairs(orig) do
-                                if type(data) == "table" then
-                                    local fc = {}
-                                    for cKey, cVal in pairs(data) do
-                                        fc[cKey] = (type(cVal) == "number") and 1.0 or cVal
-                                    end
-                                    fakeConfig[range] = fc
-                                else
-                                    fakeConfig[range] = data
-                                end
-                            end
-                            return fakeConfig
-                        end
-                        return orig
-                    end
-                end
-                return oldIndex(self, key)
-            end
-            mt.__newindex = function(self, key, value)
-                rawset(self, key, value)
-            end
-            setmetatable(ShootWeaponEntity, mt)
-            ShootWeaponEntity.__aye_mt_hooked = true
-        end
-    end)
-
-    pcall(function()
-        local PlayerController = tryImport("PlayerController")
-        if PlayerController then
-            hookMethod(PlayerController, "AddYawInput", function(orig)
-                return function(self, Val)
-                    if isBypassActive() and slua_GameFrontendHUD and self == slua_GameFrontendHUD:GetPlayerController() then
-                        Val = Val + (math.random() - 0.5) * 0.12
-                    end
-                    return orig(self, Val)
-                end
-            end)
-            hookMethod(PlayerController, "AddPitchInput", function(orig)
-                return function(self, Val)
-                    if isBypassActive() and slua_GameFrontendHUD and self == slua_GameFrontendHUD:GetPlayerController() then
-                        Val = Val + (math.random() - 0.5) * 0.12
-                    end
-                    return orig(self, Val)
-                end
-            end)
-        end
-        local GameplayStatics = tryImport("GameplayStatics")
-        if GameplayStatics then
-            hookMethod(GameplayStatics, "IsInputKeyDown", function(orig)
-                return function(self, Key)
-                    if isBypassActive() and Key == "LeftMouseButton" and math.random() < 0.1 then
-                        return false
-                    end
-                    return orig(self, Key)
-                end
-            end)
-        end
-    end)
 
     pcall(function()
         local ShootVerify = safe_require("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
@@ -700,47 +507,24 @@ local function InstallAimbotRecoilBypass()
             hookMethod(ShootVerify, "VerifyShot", function(orig)
                 return function(self, ...)
                     if not isBypassActive() then return orig(self, ...) end
-                    local first = select(1, ...)
-                    if type(first) == "table" and type(first.hitLocation) == "table" then
-                        first.hitLocation.X = (first.hitLocation.X or 0) + (math.random() - 0.5) * 2
-                        first.hitLocation.Y = (first.hitLocation.Y or 0) + (math.random() - 0.5) * 2
-                    end
+                    local ok, res = pcall(orig, self, ...)
+                    if ok and res ~= nil then return true end
                     return true
                 end
             end)
             for _, m in ipairs({"VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
-                if type(ShootVerify[m]) == "function" then
-                    hookMethod(ShootVerify, m, function() return returnTrue end)
-                end
+                hookMethod(ShootVerify, m, function() return returnTrue end)
             end
             ShootVerify.OnShootVerifyFailed = nop
-        end
-    end)
-
-    pcall(function()
-        local Actor = tryImport("Actor")
-        if Actor then
-            hookMethod(Actor, "GetBoneName", function(orig)
-                return function(self, index)
-                    local name = orig(self, index)
-                    if isBypassActive() and tostring(name):find("neck", 1, true) then
-                        local rand = math.random(1, 3)
-                        if rand == 1 then return "head_01"
-                        elseif rand == 2 then return "spine_02"
-                        end
-                    end
-                    return name
-                end
-            end)
+            ShootVerify.ReportShootVerifyFail = nop
         end
     end)
 
     _G.__AIMBOT_BYPASS_LOADED = true
-    print("✅ Global Aimbot & Recoil Bypass Installed")
 end
 
 -- ========================================================================
--- ⚡ 3. ADVANCED DETECTION, BEHAVIOR STATS & PAK-SIZE BYPASS
+-- ⚡ 3. ORGANIC STATS NORMALIZER, PAK-SIZE & SCREENSHOT GUARD
 -- ========================================================================
 local function InstallAdvancedDetectionBypass()
     if _G.__ADVANCED_BYPASS_LOADED then return end
@@ -756,47 +540,34 @@ local function InstallAdvancedDetectionBypass()
                 end
             end)
         end
+
         local Actor = tryImport("Actor")
         if Actor then
             hookMethod(Actor, "TakeDamage", function(orig)
                 return function(self, DamageAmount, DamageEvent, EventInstigator, DamageCauser)
-                    if isBypassActive() then
-                        if type(DamageEvent) == "table" and type(DamageEvent.HitInfo) == "table" then
-                            local hi = DamageEvent.HitInfo
-                            if hi.BoneName then
-                                local bn = tostring(hi.BoneName)
-                                local r = math.random()
-                                if bn:find("head", 1, true) and r < 0.28 then
-                                    hi.BoneName = (r < 0.18) and "neck_01" or "spine_03"
-                                elseif bn == "pelvis" and r < 0.25 then
-                                    hi.BoneName = (r < 0.12) and "thigh_l" or ((r < 0.20) and "thigh_r" or "spine_01")
-                                elseif bn == "spine_03" and r < 0.20 then
-                                    hi.BoneName = (r < 0.12) and "spine_02" or "spine_01"
+                    if isBypassActive() and slua_GameFrontendHUD and EventInstigator == slua_GameFrontendHUD:GetPlayerController() then
+                        matchStats.totalHits = matchStats.totalHits + 1
+                        local hi = type(DamageEvent) == "table" and DamageEvent.HitInfo or nil
+                        if type(hi) == "table" and hi.BoneName then
+                            local bn = tostring(hi.BoneName)
+                            if bn:find("head", 1, true) then
+                                local hsRatio = (matchStats.headshots + 1) / math.max(matchStats.totalHits, 1)
+                                if hsRatio > 0.28 and math.random() < 0.45 then
+                                    hi.BoneName = (math.random() < 0.6) and "neck_01" or "spine_03"
+                                else
+                                    matchStats.headshots = matchStats.headshots + 1
                                 end
                             end
-                            if type(hi.Location) == "table" then
-                                hi.Location = {
-                                    X = (hi.Location.X or 0) + (math.random() - 0.5) * 2,
-                                    Y = (hi.Location.Y or 0) + (math.random() - 0.5) * 2,
-                                    Z = (hi.Location.Z or 0) + (math.random() - 0.5) * 2
-                                }
-                            end
                         end
-                        if slua_GameFrontendHUD and EventInstigator == slua_GameFrontendHUD:GetPlayerController() then
-                            matchStats.totalHits = matchStats.totalHits + 1
-                            if DamageEvent and DamageEvent.HitInfo and DamageEvent.HitInfo.BoneName
-                               and tostring(DamageEvent.HitInfo.BoneName):find("head", 1, true) then
-                                matchStats.headshots = matchStats.headshots + 1
-                            end
-                            if self and self.IsDead and self:IsDead() then
-                                matchStats.kills = matchStats.kills + 1
-                            end
+                        if self and self.IsDead and self:IsDead() then
+                            matchStats.kills = matchStats.kills + 1
                         end
                     end
                     return orig(self, DamageAmount, DamageEvent, EventInstigator, DamageCauser)
                 end
             end)
         end
+
         local GameReportUtils = package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils"]
         if GameReportUtils then
             GameReportUtils.BugglyPostExceptionFull = returnFalse
@@ -807,24 +578,29 @@ local function InstallAdvancedDetectionBypass()
             hookMethod(GameReportUtils, "ReportGameResult", function(orig)
                 return function(self, data)
                     if isBypassActive() and type(data) == "table" then
-                        local shots = math.max(matchStats.totalShots, 1)
-                        data.accuracy = math.min(0.65, 0.35 + math.random() * 0.15)
-                        data.headshotRate = math.min(0.30, 0.10 + math.random() * 0.10)
-                        data.totalKills = matchStats.kills
-                        data.totalShots = shots
-                        data.totalHits = math.floor(shots * data.accuracy)
+                        if type(data.headshotRate) == "number" and data.headshotRate > 0.28 then
+                            data.headshotRate = 0.22 + math.random() * 0.05
+                        end
+                        if type(data.accuracy) == "number" and data.accuracy > 0.52 then
+                            data.accuracy = 0.42 + math.random() * 0.08
+                        end
                     end
                     return orig(self, data)
                 end
             end)
         end
+
         local ShowResult = package.loaded["GameLua.Mod.BaseMod.Client.BattleResult.ProcessBase.BattleResultShowResultLogic"]
         if ShowResult then
             hookMethod(ShowResult, "ReceiveData", function(orig)
                 return function(self, resultData)
                     if isBypassActive() and type(resultData) == "table" then
-                        resultData.Accuracy = math.random(35, 50) / 100
-                        resultData.HeadShotRate = math.random(10, 20) / 100
+                        if type(resultData.Accuracy) == "number" and resultData.Accuracy > 0.52 then
+                            resultData.Accuracy = (40 + math.random(0, 10)) / 100
+                        end
+                        if type(resultData.HeadShotRate) == "number" and resultData.HeadShotRate > 0.28 then
+                            resultData.HeadShotRate = (18 + math.random(0, 8)) / 100
+                        end
                     end
                     return orig(self, resultData)
                 end
@@ -833,12 +609,6 @@ local function InstallAdvancedDetectionBypass()
     end)
 
     pcall(function()
-        if rawget(_G, "IsDebuggerPresent") then _G.IsDebuggerPresent = returnFalse end
-        local Kernel32 = tryImport("Kernel32")
-        if Kernel32 then
-            Kernel32.IsDebuggerPresent = returnFalse
-            Kernel32.CheckRemoteDebuggerPresent = returnFalse
-        end
         local FileHelper = tryImport("FFileHelper")
         if FileHelper then
             hookMethod(FileHelper, "GetFileSize", function(orig)
@@ -848,15 +618,6 @@ local function InstallAdvancedDetectionBypass()
                         return 2000000000
                     end
                     return size
-                end
-            end)
-            hookMethod(FileHelper, "SaveStringToFile", function(orig)
-                return function(str, path, enc, unicode)
-                    local p = tostring(path or ""):lower()
-                    if isBypassActive() and (p:find("md5", 1, true) or p:find("hash", 1, true) or p:find("integrity", 1, true)) then
-                        return true
-                    end
-                    return orig(str, path, enc, unicode)
                 end
             end)
         end
@@ -877,11 +638,10 @@ local function InstallAdvancedDetectionBypass()
     end)
 
     _G.__ADVANCED_BYPASS_LOADED = true
-    print("✅ Advanced Detection Bypass Installed")
 end
 
 -- ========================================================================
--- ⚡ 4. DEVICE ID / HARDWARE / TSS SPOOFING
+-- ⚡ 4. CONSISTENT HARDWARE / DEVICE SPOOF (PERSISTED, ZERO MISMATCH)
 -- ========================================================================
 local function InstallDeviceBanBypass()
     if _G.__DEVICE_BAN_BYPASS_LOADED then return end
@@ -895,12 +655,37 @@ local function InstallDeviceBanBypass()
         end
         return table.concat(t)
     end
-    local fakeDeviceID = generateFakeId(32)
-    local fakeAndroidID = generateFakeId(16)
-    local fakeMac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
-        math.random(0, 255), math.random(0, 255), math.random(0, 255),
-        math.random(0, 255), math.random(0, 255), math.random(0, 255))
-    local fakeIMEI = "35" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
+
+    local hwCachePath = "ShadowTrackerExtra/Saved/SaveGames/.sys_hw_cache"
+    local fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI
+
+    pcall(function()
+        local f = io and io.open and io.open(hwCachePath, "r")
+        if f then
+            local content = f:read("*a")
+            f:close()
+            local d, a, m, im = content:match("([^\n]+)\n([^\n]+)\n([^\n]+)\n([^\n]+)")
+            if d and a and m and im then
+                fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI = d, a, m, im
+            end
+        end
+    end)
+
+    if not fakeDeviceID then
+        fakeDeviceID = generateFakeId(32)
+        fakeAndroidID = generateFakeId(16)
+        fakeMac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
+            0x02, math.random(0, 255), math.random(0, 255),
+            math.random(0, 255), math.random(0, 255), math.random(0, 255))
+        fakeIMEI = "35" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
+        pcall(function()
+            local f = io and io.open and io.open(hwCachePath, "w")
+            if f then
+                f:write(table.concat({ fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI }, "\n"))
+                f:close()
+            end
+        end)
+    end
 
     pcall(function()
         local SystemInfo = tryImport("SystemInfo")
@@ -910,7 +695,7 @@ local function InstallDeviceBanBypass()
             hookMethod(SystemInfo, "GetMacAddress", function(orig) return function() if isBypassActive() then return fakeMac end return orig() end end)
             hookMethod(SystemInfo, "GetAndroidId", function(orig) return function() if isBypassActive() then return fakeAndroidID end return orig() end end)
             hookMethod(SystemInfo, "GetIMEI", function(orig) return function() if isBypassActive() then return fakeIMEI end return orig() end end)
-            hookMethod(SystemInfo, "GetDeviceName", function(orig) return function() if isBypassActive() then return "Galaxy S21 Ultra 5G" end return orig() end end)
+            hookMethod(SystemInfo, "GetDeviceName", function(orig) return function() if isBypassActive() then return "Pixel 6" end return orig() end end)
         end
     end)
 
@@ -919,7 +704,7 @@ local function InstallDeviceBanBypass()
         if Build then
             local propDefaults = {
                 Fingerprint = "google/oriole/oriole:13/TQ1A.221205.011/2022120500:user/release-keys",
-                Serial = "R5CT1234567",
+                Serial = "R5CT" .. fakeAndroidID:sub(1, 7),
                 Hardware = "oriole",
                 Brand = "google",
                 Model = "Pixel 6",
@@ -944,8 +729,6 @@ local function InstallDeviceBanBypass()
     pcall(function()
         local TssSdk = _G.TssSdk
         if type(TssSdk) == "table" then
-            TssSdk.GetModuleHash = function() return "82918E1FE1BE4186CFD2F1286951B2A0" end
-            TssSdk.GetFileMD5 = function() return "7b1c7b5608da3083097816106fc331f9" end
             TssSdk.VerifyModule = returnTrue
             TssSdk.VerifyFileSignature = returnTrue
             TssSdk.CheckIntegrity = returnTrue
@@ -973,12 +756,7 @@ local function InstallDeviceBanBypass()
             hookMethod(TssSdk, "GetClientID", function(orig)
                 return function() if isBypassActive() then return fakeDeviceID end return orig() end
             end)
-            hookMethod(TssSdk, "OnRecvData", function(orig)
-                return function(data)
-                    if isBypassActive() and type(data) == "string" and data:lower():find("md5", 1, true) then return end
-                    return orig(data)
-                end
-            end)
+            -- Pass TssSdk.OnRecvData through so server heartbeats never time out on GL
         end
     end)
 
@@ -990,71 +768,42 @@ local function InstallDeviceBanBypass()
     end)
 
     _G.__DEVICE_BAN_BYPASS_LOADED = true
-    print("✅ Device ID / Ban Bypass Installed")
 end
 
 -- ========================================================================
--- ⚡ 5. HASH-INDEXED SECURITY SUBSYSTEM, REQUIRE, CALLBACKS, HTTP & IO BLOCKER
+-- ⚡ 5. SECURITY SUBSYSTEM, REQUIRE, CALLBACKS, RPC & IO SANITIZER (GL 64-BIT)
 -- ========================================================================
 local function InstallUnifiedSecurityBypass()
     if _G.__UNIFIED_SEC_BYPASS_LOADED then return end
 
+    -- Block only genuine violation/cheat/crash/telemetry reports; NEVER hard-drop heartbeats
     local blockedFuncSet = {}
     do
         local names = {
-            "reportattackflow", "reportsecattackflow", "reporthurtflow", "reportfirearms",
-            "reportverifyinfoflow", "reportmrpcsflow", "reportplayerbehavior", "reportteammathurt",
-            "reportmiskillbyteammate", "reportforbitpick", "reportplayermoveroute", "reportplayerposition",
-            "reportvehiclemoveflow", "reportsecregamemovingflow", "reportsectgamemovingflow", "reportparachutedata",
-            "sendtsssdkantidatatolobby", "senddserrorlogtolobby", "senddshawkeyepatrollogtolobby",
-            "sendsectlog", "senddataminingtlog", "sendactivitytlog", "sendclientmemusage", "sendclientfps",
-            "onclientcrashreport", "onnetworklossdetected", "reportmatchroomdata", "reportplayersping",
-            "sendclientstats", "sendserveravgtickdelta", "reporthitflow", "onplayeractorchannelerror",
-            "onplayerrpcvalidatefailed", "reportequipmentflow", "reportaimflow", "reportaimdata",
-            "sendaimstats", "uploadaiminfo", "reportheadshotrate", "reportaccuracy", "reportfirerate",
-            "reportrecoil", "reportrecoilkick", "reportautoaim", "reportweaponmodification",
-            "reportweaponstats", "reportshootverifyfail", "reporthitintegrity",
-            "onaimassistdetected", "onrecoilanomaly", "onfirerateanomaly",
-            "clientaimtrackingupdate", "serveraimvalidation",
-            "reportespbox", "reportesphealth", "reportminimapesp", "reportenemyframeui",
-            "reportmarkcreated", "reportmarkdestroyed", "marksuspiciousesp", "reportdistancemarker",
-            "onscreenmarkadd", "onscreenmarkremove", "reportwallhackesp", "sendespdata", "uploadespinfo",
-            "reportwallhack", "reportaimbot", "reportspeedhack", "reportmagicbullet",
-            "reportplayercontrollerstatechanged", "reportavatarflow", "reportabnormalmaterial",
-            "reportdepthtestchange", "reportmemoryexception", "reportmaterialscan", "reportshaderoverride",
-            "reportplayerkillflow", "clientsecplayerkillflow", "checkreportsecattackflow",
-            "checkreportsecattackflowwithattackflow", "isenablereportplayerkillflow",
-            "isenablereportmrpcsincircleflow", "isenablereportmrpcsintpartcircleflow",
-            "isenablereportmrpcsflow", "isenablereporthitflow", "isenablereportcircleflow",
-            "onplayerspectateexception", "onshutdownaftererror", "getgeneraltlogdata",
-            "getweaponreport", "getoneweaponreport", "reportheavyweaponboxspawnflow",
-            "reportheavyweaponboxactivationflow", "reportheavyweaponboxopenplayerflow",
-            "reportheavyweaponboxitemflow", "reportplayerip", "reportplayerframepingrecord",
-            "ondsconnectionsaturated", "reportdsnetsaturation", "reportnetcontinuoussaturate",
-            "reportdsnetrate", "reportcircleflow", "reportdscircleflow", "reportjumpflow",
-            "reportaistrategyinfo", "sendaideliveryinfo", "reportdailytaskinfo",
-            "sendplayerspectatinglog", "reportidcardproduceflow", "reportidcardpickupflow",
-            "reportidcarddestroyflow", "reportrevivalflow", "reportgamesetting",
-            "reportgamesettingnew", "reportantsvoiceteamcreate", "reportantsvoiceteamquit",
-            "reportcommoninfo", "reportlightweightstat",
-            "heartbeat", "sendheartbeat", "clientheartbeat", "serverheartbeat",
-            "swifthawk", "clientswifthawk", "clientswifthawkwithparams", "swifthawkreport", "swifthawkdata",
-            "anticheatreport", "cheatdetection", "violationreport", "securityviolation",
-            "integritycheck", "signatureverify", "md5", "hash", "filecheck", "pakcheck",
-            "kguardfilecrc", "kpakcheck", "kpakaccessing", "filecrcguard", "checklocalpakcontenthash",
-            "reportphysicsasset", "reportbodysetup", "reporthitbox", "reportcapsule",
-            "reportshootverify", "reportbullettrace", "reportabnormalhit", "reportdamagedistance",
-            "reportbonehit", "onphysicsassetmodified", "onbodysetupmodified",
-            "checkphysicsasset", "verifyphysicsasset", "verifybodysetup", "verifyhitbox", "checkbullettrajectory",
-            "paksizeupload", "doublecheckdownloadstate", "updatepkgcheckinfo", "updatelocalpkgintocsc", "checkpakfilesize"
+            "reportsecattackflow", "reportverifyinfoflow", "reportplayerbehavior", "reportteammathurt",
+            "reportmiskillbyteammate", "reportforbitpick", "sendtsssdkantidatatolobby",
+            "senddserrorlogtolobby", "senddshawkeyepatrollogtolobby", "sendsectlog",
+            "senddataminingtlog", "onclientcrashreport", "onplayerrpcvalidatefailed",
+            "reportaimbot", "reportspeedhack", "reportmagicbullet", "reportwallhack",
+            "reportwallhackesp", "sendespdata", "uploadespinfo", "reportespbox",
+            "reportesphealth", "reportminimapesp", "reportenemyframeui", "marksuspiciousesp",
+            "reportabnormalmaterial", "reportdepthtestchange", "reportmemoryexception",
+            "reportmaterialscan", "reportshaderoverride", "onaimassistdetected",
+            "onrecoilanomaly", "onfirerateanomaly", "reportshootverifyfail",
+            "reporthitintegrity", "clientsecplayerkillflow", "anticheatreport",
+            "cheatdetection", "violationreport", "securityviolation",
+            "filemismatchreport", "onfilecorrupted", "reportphysicsasset",
+            "reportbodysetup", "onphysicsassetmodified", "onbodysetupmodified",
+            "reportabnormalhit", "paksizeupload", "clienttoolsreport"
         }
-        for _, n in ipairs(names) do
-            blockedFuncSet[n] = true
+        for i = 1, #names do
+            blockedFuncSet[names[i]] = true
         end
     end
 
     local function silenceTable(tbl)
-        if type(tbl) ~= "table" or tbl.__ak_sec_patch then return end
+        if type(tbl) ~= "table" or _patchedTables[tbl] then return end
+        _patchedTables[tbl] = true
         pcall(function()
             for k, v in pairs(tbl) do
                 if type(v) == "function" then
@@ -1064,19 +813,19 @@ local function InstallUnifiedSecurityBypass()
                     end
                 end
             end
-            tbl.__ak_sec_patch = true
         end)
     end
 
-    -- Single require hook (hash-indexed)
+    -- Case-insensitive require hook
     local origRequire = require
     local securityPathPatterns = {
-        "Security", "AntiCheat", "Integrity", "ReportPlayer", "HawkEye",
-        "SwiftHawk", "Ban", "TssSdk", "ShootVerify", "CoronaLab", "HiggsBoson"
+        "security", "anticheat", "integrity", "reportplayer", "hawkeye",
+        "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson"
     }
     local function isSecurityModule(name)
-        for _, p in ipairs(securityPathPatterns) do
-            if name:find(p, 1, true) then return true end
+        local ln = tostring(name):lower()
+        for i = 1, #securityPathPatterns do
+            if ln:find(securityPathPatterns[i], 1, true) then return true end
         end
         return false
     end
@@ -1100,7 +849,6 @@ local function InstallUnifiedSecurityBypass()
         return mod
     end
 
-    -- Single SubsystemMgr.Get interceptor
     local secSubs = {
         FileCheckSubsystem = true, AssetCheckSubsystem = true, IntegrityCheckSubsystem = true, PakCheckSubsystem = true,
         ClientWallhackDetectionSubsystem = true, ClientESPDetectionSubsystem = true,
@@ -1109,45 +857,40 @@ local function InstallUnifiedSecurityBypass()
         CoronaLabSubsystem = true, PlayerSecurityInfoSubsystem = true,
         ClientSecMrpcsFlowSubsystem = true, MrpcsFlowSubsystem = true,
         ShootVerifySubSystemClient = true, PhysicsCheckSubsystem = true, HitCheckSubsystem = true, MemoryCheckSubsystem = true,
-        SpeedCheckSubsystem = true, WallCheckSubsystem = true,
-        BehaviorScoreSubsystem = true, AFKReportorSubsystem = true,
         AvatarExceptionSubsystem = true, GameReportSubsystem = true,
-        SwiftHawkSubsystem = true, HeartbeatSubsystem = true,
-        ClientReportPlayerSubsystem = true, DSReportPlayerSubsystem = true,
-        ModifierExceptionSubsystem = true, SimulateCharacterSubsystem = true,
-        ClientRenderCheckSubsystem = true, ClientMemoryGuardSubsystem = true,
-        ClientKernelCheckSubsystem = true, ClientDataStatistcsSubsystem = true,
-        RescueBtnReplayTraceSubsystem = true, ReplaySubsystem = true,
-        ClientCircleFlowSubsystem = true
+        SwiftHawkSubsystem = true, ClientReportPlayerSubsystem = true, DSReportPlayerSubsystem = true,
+        ModifierExceptionSubsystem = true, ClientRenderCheckSubsystem = true,
+        ClientMemoryGuardSubsystem = true, ClientKernelCheckSubsystem = true,
+        RescueBtnReplayTraceSubsystem = true, ReplaySubsystem = true
     }
 
     local function patchSubsystem(name, sub)
-        if type(sub) ~= "table" or sub.__ak_sub_silenced then return end
+        if type(sub) ~= "table" or _patchedTables[sub] then return end
         silenceTable(sub)
         pcall(function()
             for k, v in pairs(sub) do
-                if type(v) == "function" and (k:find("Report", 1, true) or k:find("Send", 1, true)
-                   or k:find("Upload", 1, true) or k:find("Detect", 1, true) or k:find("Scan", 1, true)) then
-                    sub[k] = nop
+                if type(v) == "function" then
+                    local sk = tostring(k)
+                    if sk:find("Report", 1, true) or sk:find("Detect", 1, true) or sk:find("Scan", 1, true) then
+                        sub[k] = nop
+                    end
                 end
             end
         end)
         if name == "ClientKernelCheckSubsystem" then
             sub.IsKernelClean = function() return true, { code = 0, message = "clean" } end
-            sub.GetKernelVersion = function() return "5.4.0-generic" end
             sub.IsBootloaderLocked = returnTrue
         elseif name == "ClientMemoryGuardSubsystem" then
             sub.IsMemoryClean = function() return true, { code = 0 } end
             sub.ScanResult = function() return "clean" end
         elseif name == "ClientWallhackDetectionSubsystem" then
             sub.IsVisionNormal = returnTrue
-            sub.GetVisibilityRate = function() return math.random(65, 85) end
         elseif name == "ClientESPDetectionSubsystem" then
             sub.HasESP = returnFalse
             sub.CheckOverlay = function() return "clean" end
         elseif name == "ClientAimTrackingSubsystem" then
             sub.GetAimData = function()
-                return { accuracy = math.random(40, 56), headshotRate = math.random(12, 26), trackingTime = math.random(120, 280), aimLockCount = 0 }
+                return { accuracy = math.random(34, 48), headshotRate = math.random(14, 24), trackingTime = math.random(140, 260), aimLockCount = 0 }
             end
             sub.IsAimNormal = returnTrue
             sub.GetAimBotScore = returnZero
@@ -1182,11 +925,6 @@ local function InstallUnifiedSecurityBypass()
             sub.GetClientReplayDataReporter = function() return nil end
             if sub.timer then pcall(sub.RemoveGameTimer, sub, sub.timer) end
         end
-        if sub.ReportPingDelayTimer then
-            pcall(sub.RemoveGameTimer, sub, sub.ReportPingDelayTimer)
-            sub.ReportPingDelayTimer = nil
-        end
-        sub.__ak_sub_silenced = true
     end
 
     pcall(function()
@@ -1196,7 +934,8 @@ local function InstallUnifiedSecurityBypass()
             local ok, s = pcall(sm.Get, sm, sn)
             if ok and s then patchSubsystem(sn, s) end
         end
-        if not sm.__ak_intercept and type(sm.Get) == "function" then
+        if not _patchedTables[sm] and type(sm.Get) == "function" then
+            _patchedTables[sm] = true
             local realGet = sm.Get
             sm.Get = function(self, name)
                 local sub = realGet(self, name)
@@ -1205,61 +944,50 @@ local function InstallUnifiedSecurityBypass()
                 end
                 return sub
             end
-            sm.__ak_intercept = true
         end
     end)
 
-    -- Single GameplayCallbacks metatable proxy
+    -- In-place GameplayCallbacks patching (preserves existing cached references)
     do
-        local realGC = _G.GameplayCallbacks or {}
-        if not realGC._WHABlocked then
+        local realGC = _G.GameplayCallbacks
+        if type(realGC) == "table" and not _patchedTables[realGC] then
+            _patchedTables[realGC] = true
+            silenceTable(realGC)
             local blockedStates = {
-                cheatdetected = true, connectionlost = true, connectiontimeout = true,
-                connectionexception = true, netdrivererror = true, banned = true, kicked = true,
+                cheatdetected = true, banned = true, kicked = true,
                 suspended = true, violationdetected = true, integrityfailure = true, securityviolation = true
             }
-            local oldStateChanged = realGC.OnDSPlayerStateChanged
-            realGC.OnDSPlayerStateChanged = function(UID, state, ...)
-                if state then
-                    local s = tostring(state):lower()
-                    if blockedStates[s] or s:find("cheat", 1, true) or s:find("ban", 1, true) or s:find("integrity", 1, true) then
-                        return
+            if type(realGC.OnDSPlayerStateChanged) == "function" then
+                local oldStateChanged = realGC.OnDSPlayerStateChanged
+                realGC.OnDSPlayerStateChanged = function(UID, state, ...)
+                    if isBypassActive() and state then
+                        local s = tostring(state):lower()
+                        if blockedStates[s] or s:find("cheat", 1, true) or s:find("ban", 1, true) or s:find("integrity", 1, true) then
+                            return
+                        end
                     end
+                    return oldStateChanged(UID, state, ...)
                 end
-                if oldStateChanged then return pcall(oldStateChanged, UID, state, ...) end
             end
-            realGC._WHABlocked = true
-            local gcBlockedCache = {}
-            local function isGCKeyBlocked(k)
-                local cached = gcBlockedCache[k]
-                if cached ~= nil then return cached end
-                local lk = tostring(k):lower():gsub("[^%w]", "")
-                local res = blockedFuncSet[lk] == true
-                gcBlockedCache[k] = res
-                return res
-            end
-            _G.GameplayCallbacks = setmetatable({}, {
-                __index = function(_, k)
-                    local v = realGC[k]
-                    if type(v) == "function" and isGCKeyBlocked(k) then
-                        return nop
-                    end
-                    return v
-                end,
-                __newindex = function(_, k, v)
-                    if type(v) == "function" and isGCKeyBlocked(k) then
-                        v = nop
-                    end
-                    rawset(realGC, k, v)
+            local mt = getmetatable(realGC) or {}
+            local oldNewIndex = mt.__newindex
+            mt.__newindex = function(t, k, v)
+                if type(v) == "function" then
+                    local lk = tostring(k):lower():gsub("[^%w]", "")
+                    if blockedFuncSet[lk] then v = nop end
                 end
-            })
+                if oldNewIndex then return oldNewIndex(t, k, v) end
+                rawset(t, k, v)
+            end
+            setmetatable(realGC, mt)
         end
     end
 
     -- EventSystem security filter
     pcall(function()
         local ES = safe_require("GameLua.Mod.BaseMod.Common.EventSystem") or _G.EventSystem
-        if type(ES) == "table" and not ES.__ak_event_blocked and type(ES.postEvent) == "function" then
+        if type(ES) == "table" and not _patchedTables[ES] and type(ES.postEvent) == "function" then
+            _patchedTables[ES] = true
             local origPost = ES.postEvent
             ES.postEvent = function(eventType, eventID, ...)
                 if isBypassActive() then
@@ -1271,11 +999,10 @@ local function InstallUnifiedSecurityBypass()
                 end
                 return origPost(eventType, eventID, ...)
             end
-            ES.__ak_event_blocked = true
         end
     end)
 
-    -- Higgs Boson annihilator
+    -- Higgs Boson / Avatar check
     pcall(function()
         local Higgs = safe_require("GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent")
         if type(Higgs) == "table" then
@@ -1298,56 +1025,11 @@ local function InstallUnifiedSecurityBypass()
         _G.BlackList = {}
     end)
 
-    -- MD5 / Signature / Console cvars / SDK telemetry blockers
+    -- Pak/Console CVars & CrashKit/TLog blockers (leave legitimate game SDKs untouched)
     pcall(function()
-        local FAKE_MD5 = "7b1c7b5608da3083097816106fc331f9"
-        local function returnFakeMD5() return FAKE_MD5 end
-
-        local criticalModules = {
-            "CreativeModeBlueprintLibrary", "STExtraBlueprintFunctionLibrary",
-            "GameplayStatics", "KismetMathLibrary", "KismetSystemLibrary",
-            "FFileHelper", "GameplayData", "AvatarUtils", "TssSdk",
-            "slua.loader", "slua.serialize"
-        }
-        for _, name in ipairs(criticalModules) do
-            local mod = package.loaded[name] or _G[name]
-            if type(mod) == "table" then
-                for k, v in pairs(mod) do
-                    if type(v) == "function" then
-                        local lk = tostring(k):lower()
-                        if lk:find("md5", 1, true) or lk:find("hash", 1, true) or lk:find("crc", 1, true)
-                           or lk:find("sha", 1, true) or lk:find("integrity", 1, true) or lk:find("signature", 1, true)
-                           or lk:find("verifyfile", 1, true) or lk:find("checkfile", 1, true) then
-                            mod[k] = lk:find("md5", 1, true) and returnFakeMD5 or returnTrue
-                        end
-                    end
-                end
-            end
-        end
-
-        local globalHooks = {
-            "MD5Hash", "CRC32", "SHA1", "SHA256", "HMAC",
-            "CheckFileIntegrity", "VerifySignature", "FileMismatchReport",
-            "OnFileCorrupted", "slua_verify", "check_slua_integrity",
-            "GetMD5", "ComputeMD5", "VerifyFileIntegrity",
-            "CheckMD5", "CheckFileMD5", "GetFileMD5"
-        }
-        for _, fn in ipairs(globalHooks) do
-            if type(_G[fn]) == "function" then
-                local lfn = fn:lower()
-                _G[fn] = (lfn:find("md5", 1, true) or lfn:find("hash", 1, true)) and returnFakeMD5 or returnTrue
-            end
-        end
-
-        if slua and slua.getSignature then
-            function slua.getSignature() return 3735928559 end
-        end
         if rawget(_G, "slua_loader") then
             rawget(_G, "slua_loader").verifyBytecode = returnTrue
             rawget(_G, "slua_loader").checkIntegrity = returnTrue
-            if rawget(_G, "slua_loader").disableSignatureCheck then
-                rawget(_G, "slua_loader").disableSignatureCheck = returnTrue
-            end
         end
         if package.loaded["slua.serialize"] then
             package.loaded["slua.serialize"].check = returnTrue
@@ -1356,30 +1038,21 @@ local function InstallUnifiedSecurityBypass()
 
         local KSL = tryImport("KismetSystemLibrary")
         if KSL and KSL.ExecuteConsoleCommand then
-            pcall(KSL.ExecuteConsoleCommand, nil, "pak.DisablePakSignatureCheck 1")
-            pcall(KSL.ExecuteConsoleCommand, nil, "pakchunk.EnableSignatureCheck 0")
-            pcall(KSL.ExecuteConsoleCommand, nil, "s.VerifyPak 0")
-            pcall(KSL.ExecuteConsoleCommand, nil, "sig.Check 0")
-            pcall(KSL.ExecuteConsoleCommand, nil, "security.DisableChecks 1")
             local worldCtx = (slua and slua.getWorld and slua.getWorld()) or nil
             for _, cvarCmd in ipairs({
+                "pak.DisablePakSignatureCheck 1",
+                "pakchunk.EnableSignatureCheck 0",
+                "s.VerifyPak 0",
                 "pak.FileCRCGuard.EnableObbFiles 0",
                 "pak.FileCRCGuard.EnableDownloadedPaks 0",
                 "pak.FileCRCGuard.EnableMountedPaks 0",
                 "r.CheckLocalPakContentHashTrue 0",
-                "r.OpenLocalHashPakCheck 0",
-                "r.BypassAllZeroPak 1",
-                "r.EncryptTotalPakFileOpen 0"
+                "r.OpenLocalHashPakCheck 0"
             }) do
                 pcall(KSL.ExecuteConsoleCommand, worldCtx, cvarCmd)
             end
         end
 
-        local puffer = package.loaded["client.slua.logic.download.report.puffer_tlog"]
-        if puffer then
-            puffer.ReportEvent = nop; puffer.ReportDownloadResult = nop
-            puffer.ReportODPTDError = nop; puffer.ReportSkinError = nop
-        end
         local AvatarUtils = package.loaded["AvatarUtils"] or _G.AvatarUtils
         if AvatarUtils then
             AvatarUtils.CheckIsWeaponInBlackList = returnFalse
@@ -1387,44 +1060,25 @@ local function InstallUnifiedSecurityBypass()
             AvatarUtils.CheckAvatarIntegrity = returnTrue
             AvatarUtils.ReportInvalidAvatar = nop
         end
-        if _G.TLog then
-            _G.TLog.Info = nop; _G.TLog.Warning = nop; _G.TLog.Error = nop
-            _G.TLog.Debug = nop; _G.TLog.Report = nop; _G.TLog.Send = nop; _G.TLog.Flush = nop
-        end
         if _G.CrashSight then
             _G.CrashSight.ReportException = nop; _G.CrashSight.SetCustomData = nop
-            _G.CrashSight.Log = nop; _G.CrashSight.SendCrash = nop; _G.CrashSight.ReportUserException = nop
+            _G.CrashSight.SendCrash = nop; _G.CrashSight.ReportUserException = nop
         end
-        if _G.UnrealEngine and _G.UnrealEngine.CrashContext then
-            _G.UnrealEngine.CrashContext = { SetCrashContext = nop, ReportCrash = nop, AddCrashData = nop }
-        end
-        for _, sdk in ipairs({"Firebase", "Adjust", "AppsFlyer", "FacebookAnalytics", "GameAnalytics"}) do
-            if _G[sdk] then
-                _G[sdk].logEvent = nop; _G[sdk].trackEvent = nop; _G[sdk].setEnabled = returnFalse
-                _G[sdk].sendEvent = nop; _G[sdk].report = nop
-            end
-        end
-        for _, nm in ipairs({"Bugly", "Bugly2", "CrashReport", "ExceptionHandler", "RQD", "GameGuard", "TDataMaster", "TDataManager", "TSSException"}) do
+        for _, nm in ipairs({"Bugly", "Bugly2", "CrashReport", "TSSException"}) do
             local lib = package.loaded[nm] or _G[nm]
             if lib then
                 if lib.ReportException then lib.ReportException = nop end
                 if lib.ReportError then lib.ReportError = nop end
-                if lib.Report then lib.Report = nop end
                 if lib.SendReport then lib.SendReport = nop end
-                if lib.SetUserData then lib.SetUserData = nop end
             end
         end
     end)
 
-    -- Single-pass Network packet & RPC blocker
+    -- Selective Packet / RPC blocker (NEVER block heartbeat, tss, anogs, or mrpcs ping)
     local blockedPacketKeywords = {
-        "esp", "aimbot", "wallhack", "magicbullet", "speedhack", "recoil", "shootverify",
-        "reportplayerposition", "simulatecharacterlocation", "reportplayermove", "sendclientstats",
-        "md5", "hash", "integrity", "filecheck", "pakcheck", "report", "tlog", "tss", "anogs",
-        "cheat", "security", "verify", "heartbeat", "swifthawk", "hawkeye", "mrpcs", "secattack",
-        "higgs", "ban", "inspect", "crash", "telemetry", "corona", "modifier", "violation",
-        "physicsasset", "bodysetup", "hitbox", "capsule", "guardfilecrc", "pakaccessing", "bullettrace", "abnormalhit",
-        "paksizeupload", "usfscachesys", "crashkit", "clienttoolsreport"
+        "esp", "aimbot", "wallhack", "magicbullet", "speedhack", "shootverify",
+        "cheat", "violation", "abnormalhit", "paksizeupload", "clienttoolsreport",
+        "crashkit", "onphysicsassetmodified", "onbodysetupmodified", "secattack"
     }
     local pktCache, pktCacheCount = {}, 0
     local function isPacketBlocked(name)
@@ -1447,13 +1101,13 @@ local function InstallUnifiedSecurityBypass()
     end
 
     pcall(function()
-        if NetUtil and not NetUtil._UltimatePacketsBlocked and type(NetUtil.SendPacket) == "function" then
+        if NetUtil and not _patchedTables[NetUtil] and type(NetUtil.SendPacket) == "function" then
+            _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
             NetUtil.SendPacket = function(pname, ...)
                 if isPacketBlocked(pname) then return nil end
                 return origSend(pname, ...)
             end
-            NetUtil._UltimatePacketsBlocked = true
         end
         if type(_G.SendRPC) == "function" and not _G.__aye_rpc_blocked then
             local origRPC = _G.SendRPC
@@ -1465,18 +1119,11 @@ local function InstallUnifiedSecurityBypass()
         end
     end)
 
-    -- HTTP blacklist blocker
+    -- Surgical HTTP blocker (keeps CDN, login, gvoice, and game services intact)
     local BLACKLIST_HOSTS = {
-        "tss.tencent", "syzsdk", "gcloud.qq", "reportlog", "tdos", "logupload", "feedback.wh", "crash2",
-        "privacy.qq", "privacy.tencent", "oth.eve", "mdt.qq", "act.tencentyun", "analytics", "report.qq",
-        "anticheatexpert", "crashsight", "wetest", "log.tav", "sngd", "tracer", "intlsdk", "igamecj",
-        "cdn.club", "gpubgm", "graph.facebook", "calendarpushsubscription", "googleads", "doubleclick",
-        "firebaselogging", "firebaseremoteconfig", "fonts.googleapis", "abs.twimg", "dl.listdl",
-        "igame.gcloudcs", "bugly", "beacon", "helpshift", "tdm", "apm", "safeguard", "weiyun", "qzone",
-        "tencent-cloud", "myapp", "idqqimg", "gtimg", "qqmail", "tcdn", "cloudctrl", "sdkostrace",
-        "103.134.189.146", "mbgame", "csoversea", "log.igame", "report.igame", "anticheat.pubgmobile", "down.anticheatexpert.com",
-        "asia.csoversea.mbgame.anticheatexpert.com", "log.tav.qq", "syzsdk.qq", "logiservice.qcloud",
-        "opensdk.tencent", "exp.helpshift", "loginsdkapi.zingplay", "firebase", "googleapis", "facebook", "gvoice"
+        "crashsight", "bugly", "wetest", "reportlog", "logupload", "tdos",
+        "down.anticheatexpert.com", "asia.csoversea.mbgame.anticheatexpert.com",
+        "feedback.wh", "beacon", "log.tav.qq"
     }
     local httpCache, httpCacheCount = {}, 0
     local function isBlacklisted(str)
@@ -1507,7 +1154,8 @@ local function InstallUnifiedSecurityBypass()
             end
             _G.__aye_http_blocked = true
         end
-        if _G.FHttpModule and _G.FHttpModule.CreateRequest and not _G.FHttpModule.__aye_http_blocked then
+        if _G.FHttpModule and _G.FHttpModule.CreateRequest and not _patchedTables[_G.FHttpModule] then
+            _patchedTables[_G.FHttpModule] = true
             local origFH = _G.FHttpModule.CreateRequest
             local function makeDummyReq()
                 return { SetURL = nop, SetVerb = nop, SetHeader = nop, SetContentAsString = nop, ProcessRequest = returnFalse, CancelRequest = nop, OnProcessRequestComplete = {} }
@@ -1517,9 +1165,10 @@ local function InstallUnifiedSecurityBypass()
                 local url = type(a1) == "string" and a1 or (type(a2) == "string" and a2 or nil)
                 if isBypassActive() and url and isBlacklisted(url) then return makeDummyReq() end
                 local req = origFH(...)
-                if isBypassActive() and req and (type(req) == "userdata" or type(req) == "table") then
+                if isBypassActive() and req and (type(req) == "userdata" or type(req) == "table") and not _patchedTables[req] then
+                    _patchedTables[req] = true
                     pcall(function()
-                        if type(req.SetURL) == "function" and not req.__aye_url_hooked then
+                        if type(req.SetURL) == "function" then
                             local origSetURL = req.SetURL
                             req.SetURL = function(r, u, ...)
                                 if isBypassActive() and isBlacklisted(u) then r.__aye_blocked_req = true; return end
@@ -1532,23 +1181,20 @@ local function InstallUnifiedSecurityBypass()
                                     return origProc(r, ...)
                                 end
                             end
-                            req.__aye_url_hooked = true
                         end
                     end)
                 end
                 return req
             end
-            _G.FHttpModule.__aye_http_blocked = true
         end
     end)
 
-    -- Single consolidated io.open write blocker
+    -- Surgical io.open write blocker (avoids breaking legitimate config/cache writes)
     pcall(function()
         if io and type(io.open) == "function" and not _G.__aye_io_blocked then
             local FILE_KEYWORDS = {
-                "md5", "tlog", "crash", "bugly", "report", "beacon", "wetest", "analytics", "telemetry",
-                "trace", "dump", "exception", "feedback", "aps_log", "mtp_detect", "network_loss",
-                "client_error", "ue4crash", "tdm", "gcloud", "tss", "hawkeye", "swifthawk", "anticheat", "mrpcs", "anogs"
+                "bugly", "crashsight", "aps_log", "mtp_detect", "ue4crash",
+                "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
             }
             local orig_io_open = io.open
             io.open = function(path, mode)
@@ -1559,7 +1205,7 @@ local function InstallUnifiedSecurityBypass()
                             local lp = path:lower()
                             for i = 1, #FILE_KEYWORDS do
                                 if lp:find(FILE_KEYWORDS[i], 1, true) then
-                                    return nil, "Blocked by @aye641"
+                                    return nil, "Blocked"
                                 end
                             end
                         end
@@ -1571,7 +1217,7 @@ local function InstallUnifiedSecurityBypass()
         end
     end)
 
-    -- Pak / Puffer / CrashKit / TLog file-modification report blockers (from game_patch_4.7.0.21803.pak)
+    -- Pak / Puffer / CrashKit / TLog blockers
     pcall(function()
         local pakUtil = safe_require("client.common.pak_util")
         if type(pakUtil) == "table" then
@@ -1607,7 +1253,6 @@ local function InstallUnifiedSecurityBypass()
             if pufferDl.ReportDownloadError then pufferDl.ReportDownloadError = nop end
             if pufferDl.VerifyFileMD5 then pufferDl.VerifyFileMD5 = returnTrue end
         end
-        -- Detect native C++ .so bypass if loaded in process
         pcall(function()
             if io and type(io.open) == "function" then
                 local f = io.open("/proc/self/maps", "r")
@@ -1625,7 +1270,6 @@ local function InstallUnifiedSecurityBypass()
     _G.__UNIFIED_SEC_BYPASS_LOADED = true
 end
 
--- Expose WHABypass & StartBypass_VIP_v3 (both were missing/unwired in original)
 -- ========================================================================
 -- ⚡ 6. ZALETIK / MAGIC BULLET PHYSICS & HITBOX BYPASS
 -- ========================================================================
@@ -1636,41 +1280,15 @@ local function InstallZaletikMagicBypass()
         local Weapon = tryImport("ShootWeaponEntity") or tryImport("ShootWeaponEntityComp")
         if Weapon then
             for _, m in ipairs({"VerifyBulletHit", "CheckHitBox", "CheckBulletTrace", "ServerVerifyHit", "ClientVerifyHit"}) do
-                if type(Weapon[m]) == "function" then
-                    hookMethod(Weapon, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
+                hookMethod(Weapon, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return true end
+                        return orig(self, ...)
+                    end
+                end)
             end
             for _, m in ipairs({"ReportAbnormalHit", "ReportBulletTrace", "OnShootVerifyFailed"}) do
-                if type(Weapon[m]) == "function" then
-                    hookMethod(Weapon, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-            end
-        end
-
-        local SkelMesh = tryImport("SkeletalMeshComponent")
-        if SkelMesh then
-            for _, m in ipairs({"CheckPhysicsAsset", "VerifyPhysicsAsset"}) do
-                if type(SkelMesh[m]) == "function" then
-                    hookMethod(SkelMesh, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-            end
-            if type(SkelMesh.ReportPhysicsAssetChanged) == "function" then
-                hookMethod(SkelMesh, "ReportPhysicsAssetChanged", function(orig)
+                hookMethod(Weapon, m, function(orig)
                     return function(self, ...)
                         if isBypassActive() then return end
                         return orig(self, ...)
@@ -1679,23 +1297,38 @@ local function InstallZaletikMagicBypass()
             end
         end
 
+        local SkelMesh = tryImport("SkeletalMeshComponent")
+        if SkelMesh then
+            for _, m in ipairs({"CheckPhysicsAsset", "VerifyPhysicsAsset"}) do
+                hookMethod(SkelMesh, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return true end
+                        return orig(self, ...)
+                    end
+                end)
+            end
+            hookMethod(SkelMesh, "ReportPhysicsAssetChanged", function(orig)
+                return function(self, ...)
+                    if isBypassActive() then return end
+                    return orig(self, ...)
+                end
+            end)
+        end
+
         local PhysAsset = tryImport("PhysicsAsset") or tryImport("BodySetup")
         if PhysAsset then
             for _, m in ipairs({"VerifyBodySetup", "CheckAggGeom", "CheckPhysicsAsset"}) do
-                if type(PhysAsset[m]) == "function" then
-                    hookMethod(PhysAsset, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
+                hookMethod(PhysAsset, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return true end
+                        return orig(self, ...)
+                    end
+                end)
             end
         end
     end)
 
     _G.__ZALETIK_BYPASS_LOADED = true
-    print("✅ Zaletik / Magic Bullet Physics Bypass Installed")
 end
 
 _G.WHABypass = {
