@@ -1616,6 +1616,8 @@ _G.SaveModSettings = function()
         appendSettings("ESPExtras", {
             HideBots = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.HideBots == true) or false,
             GrenadeWarning = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true) or false,
+            CounterOpacity = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterOpacity)) or 100,
+            CounterScale = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterScale)) or 100,
             LuckyEgg = (_G.LUCKY_EGG_ESP_ON == true)
         })
         parts[#parts+1] = "}\n}"
@@ -1678,6 +1680,14 @@ _G.LoadModSettings = function()
                             if espEx.GrenadeWarning ~= nil then
                                 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
                                 _G.g_vipserver_ESPOptions.GrenadeWarning = (espEx.GrenadeWarning == true)
+                            end
+                            if type(espEx.CounterOpacity) == "number" then
+                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                                _G.g_vipserver_ESPOptions.CounterOpacity = math.max(0, math.min(100, math.floor(espEx.CounterOpacity + 0.5)))
+                            end
+                            if type(espEx.CounterScale) == "number" then
+                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                                _G.g_vipserver_ESPOptions.CounterScale = math.max(40, math.min(150, math.floor(espEx.CounterScale + 0.5)))
                             end
                             if espEx.LuckyEgg ~= nil then
                                 _G.LUCKY_EGG_ESP_ON = (espEx.LuckyEgg == true)
@@ -12368,12 +12378,14 @@ local function InstallPremiumESP2AndAim()
     _G.LexusState.CustomTextData=_G.LexusState.CustomTextData or {}
 -- Persistent ESP feature settings.
 local g_vipserver_ESPOptionDefaults = {
-    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false, CounterOpacity=100, CounterScale=100
+    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false
 }
 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
 for k,v in pairs(g_vipserver_ESPOptionDefaults) do
     if _G.g_vipserver_ESPOptions[k] == nil then _G.g_vipserver_ESPOptions[k] = v end
 end
+if type(_G.g_vipserver_ESPOptions.CounterOpacity) ~= "number" then _G.g_vipserver_ESPOptions.CounterOpacity = 100 end
+if type(_G.g_vipserver_ESPOptions.CounterScale) ~= "number" then _G.g_vipserver_ESPOptions.CounterScale = 100 end
 local g_vipserver_ESPSettingsFile = "VIP_SERVER_UMG_ESP_settings.lua"
 local function g_vipserver_ESPSettingsPaths()
     local paths = {
