@@ -12601,12 +12601,13 @@ end
 if (tonumber(_G.g_vipserver_VIPShotESP.DistanceFontSize) or 0) < 20 then
     _G.g_vipserver_VIPShotESP.DistanceFontSize = 20
 end
--- Upgrade only the shipped 30 Hz default on the first performance revision.
-if not _G.g_vipserver_VIPShotESP.PerformanceRevision then
-    _G.g_vipserver_VIPShotESP.UpdateInterval = 0.033
-    _G.g_vipserver_VIPShotESP.ScanInterval = 0.45
-    _G.g_vipserver_VIPShotESP.TransformInterval = 1.0
-    _G.g_vipserver_VIPShotESP.PerformanceRevision = 1
+-- Upgrade ESP intervals and widget build budget to eliminate micro-stutters.
+if (_G.g_vipserver_VIPShotESP.PerformanceRevision or 0) < 2 then
+    _G.g_vipserver_VIPShotESP.UpdateInterval = 0.038
+    _G.g_vipserver_VIPShotESP.ScanInterval = 0.65
+    _G.g_vipserver_VIPShotESP.TransformInterval = 1.2
+    _G.g_vipserver_VIPShotESP.WidgetBuildBudget = 24
+    _G.g_vipserver_VIPShotESP.PerformanceRevision = 2
 end
 _G.VIPShotESP = _G.g_vipserver_VIPShotESP
 
@@ -12983,9 +12984,9 @@ local function cheCreate(canvas, centerX, topY)
     end)
     if not slot then return false end
     local realText, realSlot = cheAddText(canvas, CHE_LBL1.." 0",
-        centerX - CHE_W * 0.25, topY + CHE_H * CHE_TEXTY)
+        centerX - CHE_W * 0.25, topY + CHE_H * CHE_TEXTY + 5.0)
     local botText, botSlot = cheAddText(canvas, CHE_LBL2.." 0",
-        centerX + CHE_W * 0.15, topY + CHE_H * CHE_TEXTY)
+        centerX + CHE_W * 0.17, topY + CHE_H * CHE_TEXTY + 5.0)
     if not realText or not botText then return false end
     d.Img, d.Slot = img, slot
     d.TxtReal, d.SlotReal = realText, realSlot
@@ -13040,11 +13041,11 @@ function ChetanCounter.Update(realCount, botCount, canvas, centerX, topY)
         end
         if d.SlotReal then
             d.SlotReal:SetPosition(g_vipserver_ESPV2(centerX - CHE_W * 0.25 + CHE_OFFX,
-                topY + CHE_H * CHE_TEXTY + CHE_OFFY))
+                topY + CHE_H * CHE_TEXTY + 5.0 + CHE_OFFY))
         end
         if d.SlotBot then
-            d.SlotBot:SetPosition(g_vipserver_ESPV2(centerX + CHE_W * 0.15 + CHE_OFFX,
-                topY + CHE_H * CHE_TEXTY + CHE_OFFY))
+            d.SlotBot:SetPosition(g_vipserver_ESPV2(centerX + CHE_W * 0.17 + CHE_OFFX,
+                topY + CHE_H * CHE_TEXTY + 5.0 + CHE_OFFY))
         end
         local now = os.clock and os.clock() or 0
         if not d.Loaded and (now - d.LastRetry > 2.0) then
@@ -17307,7 +17308,9 @@ do
         local owned=W.Pawns[pawn]
         if not owned then owned={};W.Pawns[pawn]=owned end
         owned[mesh]=true
-        if original.ColorGen == W.ColorGen and original.LastApply and (os.clock() - original.LastApply) < 2.0 then
+        local isDyed = false
+        pcall(function() isDyed = mesh.bDrawDyeing == true end)
+        if isDyed and original.ColorGen == W.ColorGen and original.LastApply and (os.clock() - original.LastApply) < 2.0 then
             return
         end
         for _,call in ipairs(colorCalls) do
@@ -17339,6 +17342,11 @@ do
         local world=g_vipserver_ESPWorld()
         local fighting = false
         pcall(function() fighting = GameStatus and GameStatus.IsInFightingStatus and GameStatus.IsInFightingStatus() == true end)
+        if fighting and not W.WasFighting then
+            W.ColorGen = (W.ColorGen or 0) + 1
+            W.CompAt = setmetatable({}, {__mode = "k"})
+            W.ConsoleWorld = nil
+        end
         if world~=W.ConsoleWorld or (fighting and not W.WasFighting) or (not W.LastCvarTime or (now - W.LastCvarTime) >= 3.0) then
             local ok=pcall(function()
                 if not world or not UKismetSystemLibrary.ExecuteConsoleCommand then return end
@@ -17781,13 +17789,53 @@ _G.AimTouch = function()
             end
         end)
 
-        if not isMortar and predVal > 0 then
+        if not isMortar then
+            local zoomFov = 75.0
             pcall(function()
-                if tVelocity and (tVelocity.X ~= 0 or tVelocity.Y ~= 0) then
-                    local distToEnemy = player:GetDistanceTo(bestTarget) / 100.0
-                    local ToF = (distToEnemy / 800.0) * (predVal / 50.0) 
-                    finalBonePos.X = finalBonePos.X + (tVelocity.X * ToF)
-                    finalBonePos.Y = finalBonePos.Y + (tVelocity.Y * ToF)
+                if camManager and type(camManager.GetFOVAngle) == "function" then
+                    local okF, fV = pcall(camManager.GetFOVAngle, camManager)
+                    if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
+                end
+            end)
+            if boneIdx == 1 and isADS and zoomFov < 45.0 then
+                finalBonePos.Z = finalBonePos.Z - 4.5
+            end
+            pcall(function()
+                local distCm = 0
+                if type(player.GetDistanceTo) == "function" then
+                    distCm = tonumber(player:GetDistanceTo(bestTarget)) or 0
+                end
+                if distCm <= 0 and camLoc then
+                    local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
+                    distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local bulletSpeedCm = 82000.0
+                if slua.isValid(weapon) then
+                    if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
+                        local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
+                        if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
+                    elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
+                        bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
+                    end
+                end
+                local tofBase = distCm / bulletSpeedCm
+                if tVelocity then
+                    local vx = tonumber(tVelocity.X) or 0
+                    local vy = tonumber(tVelocity.Y) or 0
+                    local vz = tonumber(tVelocity.Z) or 0
+                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
+                        local leadMult = 1.0
+                        if predVal and predVal > 0 then
+                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
+                        end
+                        local tof = tofBase * leadMult
+                        finalBonePos.X = finalBonePos.X + (vx * tof)
+                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
+                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
+                    end
+                end
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
                 end
             end)
         end
@@ -18874,13 +18922,53 @@ A.AimTouch = function()
             end
         end)
 
-        if not isMortar and predVal > 0 then
+        if not isMortar then
+            local zoomFov = 75.0
             pcall(function()
-                if tVelocity and (tVelocity.X ~= 0 or tVelocity.Y ~= 0) then
-                    local distToEnemy = player:GetDistanceTo(bestTarget) / 100.0
-                    local ToF = (distToEnemy / 800.0) * (predVal / 50.0) 
-                    finalBonePos.X = finalBonePos.X + (tVelocity.X * ToF)
-                    finalBonePos.Y = finalBonePos.Y + (tVelocity.Y * ToF)
+                if camManager and type(camManager.GetFOVAngle) == "function" then
+                    local okF, fV = pcall(camManager.GetFOVAngle, camManager)
+                    if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
+                end
+            end)
+            if boneIdx == 1 and isADS and zoomFov < 45.0 then
+                finalBonePos.Z = finalBonePos.Z - 4.5
+            end
+            pcall(function()
+                local distCm = 0
+                if type(player.GetDistanceTo) == "function" then
+                    distCm = tonumber(player:GetDistanceTo(bestTarget)) or 0
+                end
+                if distCm <= 0 and camLoc then
+                    local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
+                    distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local bulletSpeedCm = 82000.0
+                if slua.isValid(weapon) then
+                    if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
+                        local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
+                        if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
+                    elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
+                        bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
+                    end
+                end
+                local tofBase = distCm / bulletSpeedCm
+                if tVelocity then
+                    local vx = tonumber(tVelocity.X) or 0
+                    local vy = tonumber(tVelocity.Y) or 0
+                    local vz = tonumber(tVelocity.Z) or 0
+                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
+                        local leadMult = 1.0
+                        if predVal and predVal > 0 then
+                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
+                        end
+                        local tof = tofBase * leadMult
+                        finalBonePos.X = finalBonePos.X + (vx * tof)
+                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
+                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
+                    end
+                end
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
                 end
             end)
         end
@@ -19232,9 +19320,9 @@ local options={
   {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.ShadowQuality',0,3},
   {'r.Shadow.CSM.MaxCascades',0,2},{'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},
   {'r.LightFunctionQuality',0,1},{'r.RefractionQuality',0,2},{'r.SceneColorFringeQuality',0,1},
-  {'r.DepthOfFieldQuality',0,2},{'r.MotionBlurQuality',0,3},{'r.ParticleLODBias',2,0},
+  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},{'r.ParticleLODBias',2,0},
   {'r.DetailMode',0,2},{'r.EnableSSSM',0,1},
-  {'r.DefaultFeature.AntiAliasing',0,2},{'r.PostProcessAAQuality',0,2},
+  {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
   {'r.MaxAnisotropy',0,4},{'r.EmitterSpawnRateScale',0.25,1.0},
   {'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
   {'r.DecalCullDistanceScale',0.2,1.0}
@@ -19258,6 +19346,7 @@ local function console(name,value)
 end
 
 local nextFpsAssert = 0
+local nextBoostAssert = 0
 function E.OptimizationTick()
  local changed=false
  local nowOpt = os.clock()
@@ -19272,52 +19361,69 @@ function E.OptimizationTick()
    if type(ls) == 'table' then
     if type(ls.GetMaxFPS) == 'function' then ls.GetMaxFPS = function() return 120 end end
     if type(ls.GetMaxFPSLevel) == 'function' then ls.GetMaxFPSLevel = function() return 120 end end
+    if type(ls.GetMaxFPSForQuality) == 'function' then ls.GetMaxFPSForQuality = function() return 120 end end
+    if type(ls.GetRealSceneFPSLevel) == 'function' then ls.GetRealSceneFPSLevel = function() return 120 end end
+    if type(ls.GetCurrentMaxFPS) == 'function' then ls.GetCurrentMaxFPS = function() return 120 end end
+    if type(ls.IsDownClockingDevice) == 'function' then ls.IsDownClockingDevice = function() return false end end
+    if type(ls.GetDeviceFPSHDR) == 'function' then ls.GetDeviceFPSHDR = function() return 120 end end
+    if type(ls.GetDeviceFPSHigh) == 'function' then ls.GetDeviceFPSHigh = function() return 120 end end
+    if type(ls.GetDeviceFPSLow) == 'function' then ls.GetDeviceFPSLow = function() return 120 end end
     if type(ls.SetFPS) == 'function' then pcall(ls.SetFPS, 120) end
    end
   end)
-  -- Full 120 FPS selection unlock (GraphicSettingDB + GraphicHelperUtil + GSC_FPS + GSC_FPSFT)
+  -- Full 120 FPS selection unlock (GraphicSettingDB + GraphicHelperUtil + GSC_FPS + Setting_GraphicsNew_UIBP + GSC_FPSFT)
   pcall(function()
+   local function patchFpsTable(tbl)
+    if type(tbl) ~= 'table' or tbl.__aye120Patched then return end
+    tbl.__aye120Patched = true
+    for _, fnName in ipairs({'GetMaxFPSLevel','GetMaxFPSForQuality','GetRealSceneFPSLevel','GetCurrentMaxFPS','GetDeviceFPSHDR','GetDeviceFPSHigh','GetDeviceFPSLow'}) do
+     if type(tbl[fnName]) == 'function' then tbl[fnName] = function() return 120 end end
+    end
+    for _, fnName in ipairs({'IsSupportFPS','CheckFPSSupport','CheckQualityAndFPS','GetCanSelectFPS','IsFPSSupport'}) do
+     if type(tbl[fnName]) == 'function' then tbl[fnName] = function() return true end end
+    end
+    if type(tbl.IsDownClockingDevice) == 'function' then tbl.IsDownClockingDevice = function() return false end end
+   end
    local db = package.loaded['client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB'] or require('client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB')
    if type(db) == 'table' then
-    if not db.__aye120Patched then
-     db.__aye120Patched = true
-     if type(db.GetMaxFPSLevel) == 'function' then db.GetMaxFPSLevel = function() return 120 end end
-     if type(db.IsSupportFPS) == 'function' then db.IsSupportFPS = function() return true end end
-     if type(db.CheckFPSSupport) == 'function' then db.CheckFPSSupport = function() return true end end
-     if type(db.CheckQualityAndFPS) == 'function' then db.CheckQualityAndFPS = function() return true end end
-     if type(db.GetCanSelectFPS) == 'function' then db.GetCanSelectFPS = function() return true end end
-    end
+    patchFpsTable(db)
     if type(db.RealSupportFPS) == 'table' then
-     db.RealSupportFPS[60] = true; db.RealSupportFPS[90] = true; db.RealSupportFPS[120] = true
+     db.RealSupportFPS[30] = true; db.RealSupportFPS[40] = true; db.RealSupportFPS[60] = true; db.RealSupportFPS[90] = true; db.RealSupportFPS[120] = true
     end
     db.SelectedFPS = 120
    end
    local helper = package.loaded['client.slua.umg.NewSetting.GraphicsNew.GraphicHelperUtil'] or require('client.slua.umg.NewSetting.GraphicsNew.GraphicHelperUtil')
-   if type(helper) == 'table' and not helper.__aye120Patched then
-    helper.__aye120Patched = true
-    if type(helper.GetMaxFPSLevel) == 'function' then helper.GetMaxFPSLevel = function() return 120 end end
-    if type(helper.IsSupportFPS) == 'function' then helper.IsSupportFPS = function() return true end end
-    if type(helper.CheckQualityAndFPS) == 'function' then helper.CheckQualityAndFPS = function() return true end end
-   end
+   patchFpsTable(helper)
+   local uiBP = package.loaded['client.slua.umg.NewSetting.GraphicsNew.Setting_GraphicsNew_UIBP'] or package.loaded['Setting_GraphicsNew_UIBP']
+   patchFpsTable(uiBP)
    local gsc = package.loaded['client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPS'] or require('client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPS')
    if type(gsc) == 'table' then
     local impl = rawget(gsc, '__inner_impl') or gsc
     if not impl.__aye120Patched then
-     impl.__aye120Patched = true
-     if type(impl.GetMaxFPSLevel) == 'function' then impl.GetMaxFPSLevel = function() return 120 end end
-     if type(impl.IsSupportFPS) == 'function' then impl.IsSupportFPS = function() return true end end
-     if type(impl.CheckFPSSupport) == 'function' then impl.CheckFPSSupport = function() return true end end
-     if type(impl.GetCanSelectFPS) == 'function' then impl.GetCanSelectFPS = function() return true end end
+     patchFpsTable(impl)
      if type(impl.InitRealSupportFPS) == 'function' then
       local origInit = impl.InitRealSupportFPS
       impl.InitRealSupportFPS = function(self, ...)
        pcall(origInit, self, ...)
-       if type(self) == 'table' and type(self.RealSupportFPS) == 'table' then
-        self.RealSupportFPS[90] = true; self.RealSupportFPS[120] = true
-       end
+       pcall(function()
+        if type(self) == 'table' then
+         if type(self.RealSupportFPS) == 'table' then
+          self.RealSupportFPS[60] = true; self.RealSupportFPS[90] = true; self.RealSupportFPS[120] = true
+         end
+         if self.Canvas_Panel_UnClickable and self.Canvas_Panel_UnClickable.SetVisibility and UEnums and UEnums.ESlateVisibility then
+          self.Canvas_Panel_UnClickable:SetVisibility(UEnums.ESlateVisibility.Collapsed)
+         end
+         if self.SetIsEnabled then self:SetIsEnabled(true) end
+        end
+       end)
       end
      end
     end
+    pcall(function()
+     if impl.Canvas_Panel_UnClickable and impl.Canvas_Panel_UnClickable.SetVisibility and UEnums and UEnums.ESlateVisibility then
+      impl.Canvas_Panel_UnClickable:SetVisibility(UEnums.ESlateVisibility.Collapsed)
+     end
+    end)
     if type(impl.SetFPS) == 'function' then pcall(impl.SetFPS, impl, 120) end
     if type(impl.UpdateSelectedFPSState) == 'function' then pcall(impl.UpdateSelectedFPSState, impl, 120) end
    end
@@ -19345,7 +19451,16 @@ function E.OptimizationTick()
      if not yes or type(n)~='number'then yes,n=pcall(function()return k.GetConsoleVariableIntValue(name)end)end
      if yes and type(n)=='number'and n==n and math.abs(n)<1e12 then original[name]=n end
     end
-    local target=wanted and value or original[name] or command[3]
+    local target
+    if wanted then
+     target=value
+    else
+     if key=='BoostFPS' and (name=='r.DefaultFeature.AntiAliasing' or name=='r.PostProcessAAQuality' or name=='r.DepthOfFieldQuality' or name=='r.MotionBlurQuality' or name=='r.MobileContentScaleFactor' or name=='r.ScreenPercentage') then
+      target=command[3]
+     else
+      target=original[name] or command[3]
+     end
+    end
     if target~=nil then
      local sent=console(name,target)
      if sent then worked=worked+1;if not wanted then original[name]=nil end end
@@ -19353,6 +19468,12 @@ function E.OptimizationTick()
    end
    if worked==#commands then applied[key]=wanted end
    E.OptimizationStatus=worked>0 and'Команды отправлены; сравните изображение и FPS' or'Команды недоступны в этой версии игры'
+  end
+ end
+ if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 8.0) then
+  nextBoostAssert = nowOpt + 4.0
+  for _,command in ipairs(options.BoostFPS) do
+   pcall(console, command[1], command[2])
   end
  end
  local label=_G.Aye641OptimizationStatusLabel
@@ -19477,15 +19598,20 @@ local function step()
 end
 step()
 -- SKINMODE Extras: Floating FPS HUD (UIContainers.Top), Purple Radiation, Collection Hall, Special Garage
-local fpsLastClock, fpsFrames, fpsDisplay = os.clock(), 0, 60
+local fpsSmooth, fpsDisplay = 60.0, 60
 _G.Aye641TickFPSHUD = function()
- local nowC = os.clock()
- fpsFrames = fpsFrames + 1
- local dt = nowC - fpsLastClock
- if dt >= 0.5 then
-  fpsDisplay = math.max(1, math.floor((fpsFrames / dt) + 0.5))
-  fpsFrames = 0
-  fpsLastClock = nowC
+ local dt = nil
+ pcall(function()
+  local gs = import('GameplayStatics')
+  local w = slua and slua.getWorld and slua.getWorld()
+  if gs and gs.GetWorldDeltaSeconds and w then
+   dt = tonumber(gs.GetWorldDeltaSeconds(w))
+  end
+ end)
+ if dt and dt > 0.001 and dt < 1.0 then
+  local instFps = math.min(240, math.max(1, 1.0 / dt))
+  fpsSmooth = fpsSmooth * 0.75 + instFps * 0.25
+  fpsDisplay = math.floor(fpsSmooth + 0.5)
  end
  local w = _G.__Aye641FPSWidget
  if not (w and slua and slua.isValid and slua.isValid(w)) then
@@ -20147,13 +20273,53 @@ A.AimTouch = function()
             end
         end)
 
-        if not isMortar and predVal > 0 then
+        if not isMortar then
+            local zoomFov = 75.0
             pcall(function()
-                if tVelocity and (tVelocity.X ~= 0 or tVelocity.Y ~= 0) then
-                    local distToEnemy = player:GetDistanceTo(bestTarget) / 100.0
-                    local ToF = (distToEnemy / 800.0) * (predVal / 50.0) 
-                    finalBonePos.X = finalBonePos.X + (tVelocity.X * ToF)
-                    finalBonePos.Y = finalBonePos.Y + (tVelocity.Y * ToF)
+                if camManager and type(camManager.GetFOVAngle) == "function" then
+                    local okF, fV = pcall(camManager.GetFOVAngle, camManager)
+                    if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
+                end
+            end)
+            if boneIdx == 1 and isADS and zoomFov < 45.0 then
+                finalBonePos.Z = finalBonePos.Z - 4.5
+            end
+            pcall(function()
+                local distCm = 0
+                if type(player.GetDistanceTo) == "function" then
+                    distCm = tonumber(player:GetDistanceTo(bestTarget)) or 0
+                end
+                if distCm <= 0 and camLoc then
+                    local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
+                    distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local bulletSpeedCm = 82000.0
+                if slua.isValid(weapon) then
+                    if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
+                        local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
+                        if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
+                    elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
+                        bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
+                    end
+                end
+                local tofBase = distCm / bulletSpeedCm
+                if tVelocity then
+                    local vx = tonumber(tVelocity.X) or 0
+                    local vy = tonumber(tVelocity.Y) or 0
+                    local vz = tonumber(tVelocity.Z) or 0
+                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
+                        local leadMult = 1.0
+                        if predVal and predVal > 0 then
+                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
+                        end
+                        local tof = tofBase * leadMult
+                        finalBonePos.X = finalBonePos.X + (vx * tof)
+                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
+                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
+                    end
+                end
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
                 end
             end)
         end
@@ -20544,6 +20710,84 @@ local function earlyBypassStep()
  end
 end
 pcall(earlyBypassStep)
+
+local bannerTries = 0
+local bannerShown = false
+local function startupBannerStep()
+ if _G.Aye641RuntimeGeneration ~= generation or bannerShown then return end
+ bannerTries = bannerTries + 1
+ pcall(function()
+  if not (CGame and CGame.NewObjectFromPath and slua and slua.isValid) then return end
+  local hudOk, hud = pcall(require, "game_frontend_hud")
+  local attached = false
+  local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock")
+  if not txt or not slua.isValid(txt) then return end
+  if hudOk and hud and hud.AddToContainer and UIContainers and UIContainers.Top then
+   hud.AddToContainer(UIContainers.Top, txt, 9999)
+   attached = true
+  elseif type(g_vipserver_ESPGetCanvas) == "function" then
+   local okC, canvas = pcall(g_vipserver_ESPGetCanvas)
+   if okC and canvas and slua.isValid(canvas) then
+    canvas:AddChildToCanvas(txt)
+    attached = true
+   end
+  end
+  if not attached then return end
+  txt:SetText("Bypass Active @aye641")
+  pcall(function()
+   if FSlateColor and FLinearColor then
+    txt:SetColorAndOpacity(FSlateColor(FLinearColor(0.20, 1.0, 0.45, 1.0)))
+   elseif LinearColor then
+    txt:SetColorAndOpacity(LinearColor(0.20, 1.0, 0.45, 1.0))
+   end
+  end)
+  if txt.Font then
+   pcall(function()
+    local f = txt.Font
+    f.Size = 14
+    f.TypefaceFontName = "Bold"
+    txt.Font = f
+   end)
+  end
+  pcall(function()
+   if txt.SetShadowOffset and FVector2D then txt:SetShadowOffset(FVector2D(1, 1)) end
+   if txt.SetShadowColorAndOpacity and FLinearColor then txt:SetShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.9)) end
+  end)
+  pcall(function()
+   local WL = import("WidgetLayoutLibrary")
+   if WL and WL.SlotAsCanvasSlot then
+    local slot = WL.SlotAsCanvasSlot(txt)
+    if slot then
+     if FAnchors then slot:SetAnchors(FAnchors(0.5, 0, 0.5, 0)) end
+     if FVector2D then
+      slot:SetAlignment(FVector2D(0.5, 0))
+      slot:SetPosition(FVector2D(0, 32))
+      slot:SetSize(FVector2D(360, 36))
+     end
+    end
+   end
+  end)
+  if UEnums and UEnums.ESlateVisibility and txt.SetWidgetVisibility then
+   pcall(txt.SetWidgetVisibility, txt, UEnums.ESlateVisibility.HitTestInvisible)
+  end
+  bannerShown = true
+  local okT, t = pcall(require, "common.time_ticker")
+  if okT and t and type(t.AddTimerOnce) == "function" then
+   t.AddTimerOnce(6.0, function()
+    pcall(function()
+     if slua.isValid(txt) then txt:RemoveFromParent() end
+    end)
+   end)
+  end
+ end)
+ if not bannerShown and bannerTries < 60 then
+  local okT, t = pcall(require, "common.time_ticker")
+  if okT and t and type(t.AddTimerOnce) == "function" then
+   t.AddTimerOnce(0.25, startupBannerStep)
+  end
+ end
+end
+pcall(startupBannerStep)
 
 report("waiting_match")
 step()
