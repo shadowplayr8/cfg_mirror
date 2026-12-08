@@ -1367,7 +1367,9 @@ local function InstallUnifiedSecurityBypass()
                 "pak.FileCRCGuard.EnableDownloadedPaks 0",
                 "pak.FileCRCGuard.EnableMountedPaks 0",
                 "r.CheckLocalPakContentHashTrue 0",
-                "r.OpenLocalHashPakCheck 0"
+                "r.OpenLocalHashPakCheck 0",
+                "r.BypassAllZeroPak 1",
+                "r.EncryptTotalPakFileOpen 0"
             }) do
                 pcall(KSL.ExecuteConsoleCommand, worldCtx, cvarCmd)
             end
@@ -1596,7 +1598,28 @@ local function InstallUnifiedSecurityBypass()
             if odpak.UpdatePkgCheckInfo then odpak.UpdatePkgCheckInfo = nop end
             if odpak.UpdateLocalPkgIntoCSC then odpak.UpdateLocalPkgIntoCSC = nop end
             if odpak.CheckPakFileSize then odpak.CheckPakFileSize = returnTrue end
+            if odpak.CheckPakCrc then odpak.CheckPakCrc = returnTrue end
+            if odpak.VerifyPak then odpak.VerifyPak = returnTrue end
         end
+        local pufferDl = safe_require("client.slua.logic.download.puffer.logic_puffer_downloader")
+        if type(pufferDl) == "table" then
+            silenceTable(pufferDl)
+            if pufferDl.ReportDownloadError then pufferDl.ReportDownloadError = nop end
+            if pufferDl.VerifyFileMD5 then pufferDl.VerifyFileMD5 = returnTrue end
+        end
+        -- Detect native C++ .so bypass if loaded in process
+        pcall(function()
+            if io and type(io.open) == "function" then
+                local f = io.open("/proc/self/maps", "r")
+                if f then
+                    local maps = f:read("*a")
+                    f:close()
+                    if type(maps) == "string" and (maps:find("libaye641_bp.so", 1, true) or maps:find("libGPU_PSO.so", 1, true)) then
+                        _G.__AYE641_NATIVE_BP = true
+                    end
+                end
+            end
+        end)
     end)
 
     _G.__UNIFIED_SEC_BYPASS_LOADED = true
@@ -20707,6 +20730,7 @@ local function runEarlyLobbyBypass()
   local retF = function() return false end
   local function sreq(p) local s, m = pcall(require, p); return s and m or nil end
 
+  local appliedCount = 0
   -- 1. Pak & CRC console vars (safe subset, preserves encrypted skin paks)
   local okK, KSL = pcall(import, "KismetSystemLibrary")
   if okK and KSL and KSL.ExecuteConsoleCommand then
@@ -20721,10 +20745,13 @@ local function runEarlyLobbyBypass()
     "pak.FileCRCGuard.EnableDownloadedPaks 0",
     "pak.FileCRCGuard.EnableMountedPaks 0",
     "r.CheckLocalPakContentHashTrue 0",
-    "r.OpenLocalHashPakCheck 0"
+    "r.OpenLocalHashPakCheck 0",
+    "r.BypassAllZeroPak 1",
+    "r.EncryptTotalPakFileOpen 0"
    }) do
     pcall(KSL.ExecuteConsoleCommand, w, cmd)
    end
+   if w then appliedCount = appliedCount + 1 end
   end
 
   -- 2. Early SubsystemMgr security silencing (FileCheck/PakCheck/Integrity/AssetCheck)
@@ -20770,7 +20797,9 @@ local function runEarlyLobbyBypass()
    if odpak.UpdateLocalPkgIntoCSC then odpak.UpdateLocalPkgIntoCSC = noop end
    if odpak.CheckPakFileSize then odpak.CheckPakFileSize = retT end
   end
-  _G.__Aye641EarlyBypassDone = true
+  if appliedCount > 0 then
+   _G.__Aye641EarlyBypassDone = true
+  end
  end)
  return ok
 end
