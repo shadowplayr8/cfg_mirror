@@ -19872,13 +19872,22 @@ A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallba
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
 A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
 do
-local AimV2,AimGameplayStatics,AimMath,AimUI,AimLayout
+local AimV2,AimV3,AimRotator,AimGameplayStatics,AimMath,AimUI,AimLayout
 local function ResolveAimDeps()
     if not AimV2 then pcall(function() AimV2=import("Vector2D") or Vector2D end) end
+    if not AimV3 then pcall(function() AimV3=import("Vector") or Vector end) end
+    if not AimRotator then pcall(function() AimRotator=import("Rotator") or Rotator end) end
     if not AimGameplayStatics then pcall(function() AimGameplayStatics=import("GameplayStatics") or import("/Script/Engine.GameplayStatics") end) end
     if not AimMath then pcall(function() AimMath=import("KismetMathLibrary") or import("/Script/Engine.KismetMathLibrary") end) end
     if not AimLayout then pcall(function() AimLayout=import("WidgetLayoutLibrary") end) end
     if not AimUI then pcall(function() AimUI=require("client.common.ui_util") end) end
+end
+local function MakeV3(x,y,z)
+    if AimV3 then
+        local ok,v=pcall(AimV3,x,y,z)
+        if ok and v then return v end
+    end
+    return {X=x,Y=y,Z=z}
 end
 ResolveAimDeps()
 local function GetSafePlayerAndPC()
@@ -20345,7 +20354,11 @@ A.AimTouch = function()
                 A.VisibilityCache = A.VisibilityCache or {}
                 if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
                     local isHidden = true
-                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
+                    pcall(function()
+                        local okLos, vis = pcall(pc.LineOfSightTo, pc, target)
+                        if not okLos then okLos, vis = pcall(pc.LineOfSightTo, pc, target, camLoc, false) end
+                        if okLos and vis then isHidden = false end
+                    end)
                     A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
                 end
                 if A.VisibilityCache[tId].hidden then break end
@@ -20370,8 +20383,8 @@ A.AimTouch = function()
             end
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
             
-            local screen = FVector2D()
-            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
+            local screen = FVector2D(0, 0)
+            local success,outScreen = pc:ProjectWorldLocationToScreen(MakeV3(tPos.X, tPos.Y, tPos.Z), screen, false)
             if outScreen then screen=outScreen end
             if not success or screen.X <= 0 or screen.Y <= 0 then break end
             
@@ -20533,7 +20546,7 @@ A.AimTouch = function()
 
         -- World Z subtraction removed (broke 6x scopes at 100-300m)
 
-        local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
+        local rot = KismetMathLibrary.FindLookAtRotation(MakeV3(camLoc.X, camLoc.Y, camLoc.Z), MakeV3(finalBonePos.X, finalBonePos.Y, finalBonePos.Z))
         if not rot then return end
         
         local currentRot = pc:GetControlRotation()
@@ -20632,9 +20645,20 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out)
+        local okSet = pcall(pc.SetControlRotation, pc, out)
+        if not okSet and AimRotator then
+            local okR, rObj = pcall(AimRotator, out.Pitch, out.Yaw, out.Roll or 0)
+            if okR and rObj then pcall(pc.SetControlRotation, pc, rObj) end
+        end
+        A.Diagnostics.SkipReason = "ok"
     end)
-    if not ok then A.Error("Aim",err) end
+    if not ok then
+        A.Error("Aim",err)
+        if not A._NotifiedErr then
+            A._NotifiedErr = true
+            pcall(Notify, "AimV3 ERR: " .. tostring(err))
+        end
+    end
 end
 
 
@@ -20709,7 +20733,9 @@ function A.Set(key,value)
   if f and type(f.SetAim)=='function'then pcall(f.SetAim,false)end
   if f and type(f.SetAim2)=='function'then pcall(f.SetAim2,false)end
  end
- A.Sync();return true
+ A.Sync()
+ if key=='AimEnabled' and value==true then pcall(Notify, "AimV3 ON (spd="..tostring(A.Settings.AimSpeed)..", fov="..tostring(A.Settings.AimFOV)..")") end
+ return true
 end
 local prior=_G.LunarFeatures
 if prior then for _,key in ipairs({'SetAim','SetAim2'})do
