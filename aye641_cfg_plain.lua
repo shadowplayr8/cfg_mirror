@@ -19400,9 +19400,10 @@ local function flagsForName(name)
   or name:find('smokefield',1,true)or name:find('smokearea',1,true)or name:find('smokebomb',1,true)
   or name:find('radsmoke',1,true)or name:find('gascloud',1,true)or name:find('heightfog',1,true)or name:find('exponentialheightfog',1,true)
  local isRad = name:find('radiation',1,true)or name:find('radioactive',1,true)or name:find('radiantfog',1,true)
-  or name:find('radzone',1,true)or name:find('rad_zone',1,true)or name:find('radarea',1,true)
+  or name:find('radzone',1,true)or name:find('rad_zone',1,true)or name:find('radarea',1,true)or name:find('radfog',1,true)
   or name:find('poisonzone',1,true)or name:find('toxic',1,true)or name:find('deadzone',1,true)
-  or (name:find('postprocess',1,true) and (name:find('rad',1,true) or name:find('zone',1,true) or name:find('poison',1,true)))
+  or name:find('infection',1,true)or name:find('miasma',1,true)or name:find('fogvolume',1,true)
+  or name:find('postprocess',1,true)
  return {
   NoSmoke=isSmoke,
   NoRadiation=isRad,
@@ -19418,6 +19419,7 @@ local function restoreActor(actor,r)
  end
  savedActors[actor]=nil
 end
+local nextFastRadScan = 0
 function N.SceneTick()
  for actor,r in pairs(savedActors)do
   local keep=false;for key in pairs(r.flags)do if S[key]then keep=true;break end end
@@ -19425,8 +19427,29 @@ function N.SceneTick()
  end
  if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoTrees)then sceneQueue=nil;return end
  local now=os.clock()
+ if S.PurpleRadiation and not S.NoRadiation and now >= nextFastRadScan then
+  nextFastRadScan = now + 2.5
+  pcall(function()
+   local gs = N._cachedGS or import('GameplayStatics'); N._cachedGS = gs
+   local w = slua and slua.getWorld and slua.getWorld()
+   if not (gs and w) then return end
+   for _, clsName in ipairs({'ExponentialHeightFog', 'PostProcessVolume'}) do
+    pcall(function()
+     local cls = import(clsName)
+     if cls then
+      local out = slua.Array(UEnums.EPropertyClass.Object, cls)
+      local res = gs.GetAllActorsOfClass(w, cls, out)
+      local list = each((type(res)=='table' or type(res)=='userdata') and res or out)
+      for _, a in ipairs(list) do
+       if valid(a) and _G.Aye641TintRadiationActor then _G.Aye641TintRadiationActor(a) end
+      end
+     end
+    end)
+   end
+  end)
+ end
  if not sceneQueue or sceneCursor>#sceneQueue then
-  if now<nextSceneScan then return end;nextSceneScan=now+12
+  if now<nextSceneScan then return end;nextSceneScan=now+10
   local ok,objects=pcall(function()
    local cls=N._cachedActorCls or import('Actor'); N._cachedActorCls=cls
    local gs=N._cachedGS or import('GameplayStatics'); N._cachedGS=gs
@@ -19437,12 +19460,13 @@ function N.SceneTick()
   if not ok then N.LastSceneError='API объектов окружения недоступен';return end
   sceneQueue=each(objects);sceneCursor=1
  end
- local stop=math.min(#sceneQueue,sceneCursor+7)
+ local stop=math.min(#sceneQueue,sceneCursor+63)
  for i=sceneCursor,stop do
   local actor=sceneQueue[i];local ok,name=call(actor,'GetName')
   if ok and valid(actor)then
    local matches=flagsForName(name)
-   local isRadLike = matches.NoRadiation or tostring(name):lower():find('exponentialheightfog',1,true)
+   local lname = tostring(name):lower()
+   local isRadLike = matches.NoRadiation or lname:find('exponentialheightfog',1,true) or lname:find('heightfog',1,true)
    if S.PurpleRadiation and not S.NoRadiation and isRadLike then
     pcall(function()
      if _G.Aye641TintRadiationActor then _G.Aye641TintRadiationActor(actor) end
@@ -19585,14 +19609,19 @@ _G.Aye641TickFPSHUD = function()
 end
 
 local tintedRadActors = setmetatable({}, {__mode='k'})
+local savedRadProps = setmetatable({}, {__mode='k'})
 _G.Aye641TintRadiationActor = function(actor)
  if not valid(actor) or tintedRadActors[actor] then return end
- tintedRadActors[actor] = true
- pcall(function()
-  local purple = FLinearColor and FLinearColor(0.65, 0.12, 1.0, 1.0) or LinearColor(0.65, 0.12, 1.0, 1.0)
-  local fogPurple = FLinearColor and FLinearColor(0.55, 0.08, 0.95, 1.0) or LinearColor(0.55, 0.08, 0.95, 1.0)
-  local tintPP = FLinearColor and FLinearColor(0.82, 0.45, 1.0, 1.0) or LinearColor(0.82, 0.45, 1.0, 1.0)
-  local pVec = V3 and V3(0.65, 0.12, 1.0) or (FVector and FVector(0.65, 0.12, 1.0))
+ local okTint = pcall(function()
+  local LC = _G.FLinearColor
+  if not LC then pcall(function() LC = import('LinearColor') end) end
+  local FV = _G.FVector
+  if not FV then pcall(function() FV = import('Vector') end) end
+  if not LC then return end
+  local purple = LC(0.65, 0.12, 1.0, 1.0)
+  local fogPurple = LC(0.55, 0.08, 0.95, 1.0)
+  local tintPP = LC(0.82, 0.45, 1.0, 1.0)
+  local pVec = FV and FV(0.65, 0.12, 1.0) or nil
   local comps = nil
   pcall(function()
    local acCls = import('ActorComponent')
@@ -19604,8 +19633,12 @@ _G.Aye641TintRadiationActor = function(actor)
   for _, c in ipairs(list) do
    if valid(c) then
     pcall(function()
+     if c.FogInscatteringColor ~= nil and not savedRadProps[c] then
+      savedRadProps[c] = { fogColor = c.FogInscatteringColor }
+     end
      if c.SetFogInscatteringColor then c:SetFogInscatteringColor(fogPurple) end
      if c.FogInscatteringColor ~= nil then c.FogInscatteringColor = fogPurple end
+     if c.SetDirectionalInscatteringColor then c:SetDirectionalInscatteringColor(fogPurple) end
      if c.SetLightColor then c:SetLightColor(purple, true) end
      if c.SetColorParameter then
       c:SetColorParameter('Color', purple)
@@ -19633,6 +19666,9 @@ _G.Aye641TintRadiationActor = function(actor)
      end
      if c.Settings then
       pcall(function()
+       if not savedRadProps[c] then
+        savedRadProps[c] = { pp = true, ov = c.Settings.bOverride_SceneColorTint, col = c.Settings.SceneColorTint }
+       end
        c.Settings.bOverride_SceneColorTint = true
        c.Settings.SceneColorTint = tintPP
       end)
@@ -19642,15 +19678,36 @@ _G.Aye641TintRadiationActor = function(actor)
   end
   if actor.Settings then
    pcall(function()
+    if not savedRadProps[actor] then
+     savedRadProps[actor] = { pp = true, ov = actor.Settings.bOverride_SceneColorTint, col = actor.Settings.SceneColorTint }
+    end
     actor.Settings.bOverride_SceneColorTint = true
     actor.Settings.SceneColorTint = tintPP
    end)
   end
+  tintedRadActors[actor] = true
  end)
+ if not okTint then tintedRadActors[actor] = nil end
 end
 
 _G.Aye641RestoreRadiationTint = function()
+ for obj, st in pairs(savedRadProps) do
+  if valid(obj) then
+   pcall(function()
+    if st.fogColor ~= nil then
+     if obj.SetFogInscatteringColor then obj:SetFogInscatteringColor(st.fogColor) end
+     if obj.FogInscatteringColor ~= nil then obj.FogInscatteringColor = st.fogColor end
+    end
+    if st.pp and obj.Settings then
+     obj.Settings.bOverride_SceneColorTint = st.ov == true
+     if st.col ~= nil then obj.Settings.SceneColorTint = st.col end
+    end
+   end)
+  end
+ end
+ savedRadProps = setmetatable({}, {__mode='k'})
  tintedRadActors = setmetatable({}, {__mode='k'})
+ nextFastRadScan = 0
 end
 
 _G.Aye641InstallCollectionHall = function()
@@ -19697,7 +19754,7 @@ N.Settings=S
 end)()
 
 ;(function()
-local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=300,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
@@ -19831,6 +19888,7 @@ A.AimTouch = function()
         if A.Settings.MortarEnabled and weapon and weapon.MortarState==2 then return end
         local isShotgun = false
         local isSniper = false
+        local isDMR = false
         local isMortar = false
         local currentAmmo = 1
         
@@ -19845,7 +19903,10 @@ A.AimTouch = function()
                 or wLower:find("shotgun") or wLower:find("shot_gun") or wLower:find("sawed") then
                 isShotgun = true
             end
-            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
+            if wLower:find("sks") or wLower:find("slr") or wLower:find("mini") or wLower:find("mk14") or wLower:find("qbu") or wLower:find("mk12") or wLower:find("vss") then
+                isDMR = true
+            end
+            if wLower:find("kar98") or wLower:find("m24") or wLower:find("awm") or wLower:find("mosin") or wLower:find("win94") or wLower:find("amr") or isDMR then
                 isSniper = true
             end
             if wLower:find("mortar") or wLower:find("cối") then
@@ -20025,9 +20086,12 @@ A.AimTouch = function()
             if okFov and type(fVal) == "number" and fVal > 1 and fVal < 160 then camFOV = fVal end
         end
         local isZoomScope = isADS and camFOV < 45.0
+        if isZoomScope and currentMaxDist < 25000 then
+            currentMaxDist = 25000
+        end
         local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
         if isZoomScope then
-            FOV_RADIUS = math.max(FOV_RADIUS, viewportSize.X * 0.16)
+            FOV_RADIUS = math.max(FOV_RADIUS, viewportSize.X * 0.22)
         end
         
         local bestTarget = nil
@@ -20077,18 +20141,6 @@ A.AimTouch = function()
                 if tIsBot then break end
             end
             
-            if useVisCheck then
-                local curTime = A.Now()
-                local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
-                A.VisibilityCache = A.VisibilityCache or {}
-                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
-                    local isHidden = true
-                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
-                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
-                end
-                if A.VisibilityCache[tId].hidden then break end
-            end
-            
             local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
                 if type(target.GetSocketLocation) == "function" then
@@ -20107,6 +20159,69 @@ A.AimTouch = function()
                 end
             end
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
+
+            if useVisCheck then
+                local curTime = A.Now()
+                local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
+                local dxC = (tonumber(tPos.X) or 0) - (tonumber(camLoc.X) or 0)
+                local dyC = (tonumber(tPos.Y) or 0) - (tonumber(camLoc.Y) or 0)
+                local dzC = (tonumber(tPos.Z) or 0) - (tonumber(camLoc.Z) or 0)
+                local distSqC = dxC*dxC + dyC*dyC + dzC*dzC
+                local isCloseRange = distSqC < (1800.0 * 1800.0)
+                local cacheTTL = isCloseRange and 0.02 or 0.05
+                A.VisibilityCache = A.VisibilityCache or {}
+                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > cacheTTL then
+                    local isHidden = true
+                    local traced = false
+                    pcall(function()
+                        local KSL = import("KismetSystemLibrary")
+                        local world = slua and slua.getWorld and slua.getWorld()
+                        local FV = _G.FVector or import("Vector")
+                        if KSL and KSL.LineTraceSingle and world and FV then
+                            local eyeStart = camLoc
+                            if isCloseRange then
+                                local pHead = (player.GetBonePos and player:GetBonePos("head", {X=0, Y=0, Z=0}))
+                                    or (type(player.GetSocketLocation) == "function" and player:GetSocketLocation("head"))
+                                if pHead and ((tonumber(pHead.X) or 0) ~= 0 or (tonumber(pHead.Y) or 0) ~= 0) then
+                                    eyeStart = pHead
+                                end
+                            end
+                            local startV = FV(tonumber(eyeStart.X) or 0, tonumber(eyeStart.Y) or 0, tonumber(eyeStart.Z) or 0)
+                            local endV = FV(tonumber(tPos.X) or 0, tonumber(tPos.Y) or 0, tonumber(tPos.Z) or 0)
+                            local ignoreArr = slua.Array(UEnums.EPropertyClass.Object, import("Actor"))
+                            ignoreArr:Add(player)
+                            ignoreArr:Add(target)
+                            if slua.isValid(weapon) then ignoreArr:Add(weapon) end
+                            local hitRes = nil
+                            pcall(function() local FHR = import("HitResult"); if FHR then hitRes = FHR() end end)
+                            local traceChan = (UEnums and UEnums.ETraceTypeQuery and UEnums.ETraceTypeQuery.TraceTypeQuery1) or 0
+                            local drawNone = (UEnums and UEnums.EDrawDebugTrace and UEnums.EDrawDebugTrace.None) or 0
+                            local bHit = KSL.LineTraceSingle(world, startV, endV, traceChan, false, ignoreArr, drawNone, hitRes, true)
+                            if type(bHit) == "boolean" then
+                                traced = true
+                                isHidden = bHit
+                            end
+                        end
+                    end)
+                    if not traced then
+                        pcall(function()
+                            if isCloseRange then
+                                local pHead = (player.GetBonePos and player:GetBonePos("head", {X=0, Y=0, Z=0}))
+                                    or (type(player.GetSocketLocation) == "function" and player:GetSocketLocation("head"))
+                                if pHead and ((tonumber(pHead.X) or 0) ~= 0 or (tonumber(pHead.Y) or 0) ~= 0) then
+                                    if pc:LineOfSightTo(target, pHead, false) then isHidden = false end
+                                else
+                                    if pc:LineOfSightTo(target) then isHidden = false end
+                                end
+                            else
+                                if pc:LineOfSightTo(target) then isHidden = false end
+                            end
+                        end)
+                    end
+                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
+                end
+                if A.VisibilityCache[tId].hidden then break end
+            end
             
             local screen = FVector2D()
             local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
@@ -20197,10 +20312,15 @@ A.AimTouch = function()
                 end
             end
         end)
-        -- Empirical position-delta fallback (holds velocity across duplicate 20-30Hz replicated frames)
+        -- Empirical position-delta fallback (smoothed & clamped to prevent sideways spikes)
         do
             local vNow = A.Now()
             local vc = A.VelCache
+            local inVehicle = false
+            pcall(function()
+                if bestTarget.CurrentVehicle and slua.isValid(bestTarget.CurrentVehicle) then inVehicle = true end
+            end)
+            local maxSpd = inVehicle and 3500.0 or 800.0
             local useEmp = (vx*vx + vy*vy + vz*vz) < 25.0
             if vc and vc.target == bestTarget and vNow > vc.time and (vNow - vc.time) < 0.35 then
                 local dtV = vNow - vc.time
@@ -20209,32 +20329,44 @@ A.AimTouch = function()
                 local dzV = finalBonePos.Z - vc.z
                 local movedSq = dxV*dxV + dyV*dyV + dzV*dzV
                 if useEmp then
-                    if movedSq > 4.0 and dtV >= 0.015 then
+                    if movedSq > 9.0 and dtV >= 0.045 then
                         local evx, evy, evz = dxV / dtV, dyV / dtV, dzV / dtV
                         local spdSq = evx*evx + evy*evy + evz*evz
-                        if spdSq > 25.0 and spdSq < (2500.0 * 2500.0) then
-                            local kV = 0.55
+                        local capSpd = inVehicle and 3600.0 or 1100.0
+                        if spdSq > 25.0 and spdSq < (capSpd * capSpd) then
+                            local kV = 0.35
                             vx = (vc.vx or evx) * (1 - kV) + evx * kV
                             vy = (vc.vy or evy) * (1 - kV) + evy * kV
                             vz = (vc.vz or evz) * (1 - kV) + evz * kV
                             A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
                         else
+                            vx, vy, vz = 0, 0, 0
                             A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = 0, vy = 0, vz = 0, time = vNow}
                         end
-                    elseif dtV >= 0.14 then
-                        -- Target truly stationary for >= 140ms
+                    elseif dtV >= 0.12 then
                         vx, vy, vz = 0, 0, 0
                         A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = 0, vy = 0, vz = 0, time = vNow}
                     else
-                        -- Hold last measured velocity between network replication updates
-                        vx, vy, vz = vc.vx or 0, vc.vy or 0, vc.vz or 0
+                        vx = (vc.vx or 0) * 0.70
+                        vy = (vc.vy or 0) * 0.70
+                        vz = (vc.vz or 0) * 0.50
                     end
                 else
+                    local kNat = 0.50
+                    vx = (vc.vx or vx) * (1 - kNat) + vx * kNat
+                    vy = (vc.vy or vy) * (1 - kNat) + vy * kNat
+                    vz = (vc.vz or vz) * (1 - kNat) + vz * kNat
                     A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
                 end
             else
                 A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
             end
+            local hSpd = math.sqrt(vx*vx + vy*vy)
+            if hSpd > maxSpd then
+                local s = maxSpd / hSpd
+                vx = vx * s; vy = vy * s
+            end
+            if math.abs(vz) < 120.0 then vz = 0 end
         end
 
         -- V9.6: low-pass the BASE bone position BEFORE adding ballistic lead,
@@ -20275,7 +20407,7 @@ A.AimTouch = function()
                 end
                 local nf = _G.Aye641NewFeatures
                 local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
-                if isFiring and not isSniper and not isShotgun and not noRecoilOn then
+                if isFiring and (not isSniper or isDMR) and not isShotgun and not noRecoilOn then
                     local baseDeg = isADS and 0.55 or 0.35
                     if isZoomScope then baseDeg = 0.65 end
                     if boneIdx == 2 then baseDeg = baseDeg * 0.90
@@ -20284,28 +20416,47 @@ A.AimTouch = function()
                 elseif boneIdx == 1 and isADS and zoomFov < 45.0 then
                     finalBonePos.Z = finalBonePos.Z - 3.5
                 end
-                local bulletSpeedCm = 82000.0
+                local bulletSpeedCm = 85000.0
                 if slua.isValid(weapon) then
                     if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
                         local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
                         if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
                     elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
                         bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
+                    else
+                        pcall(function()
+                            local swc = (type(weapon.GetShootWeaponEntityComponent) == "function" and weapon:GetShootWeaponEntityComponent())
+                                or weapon.ShootWeaponEntityComp or weapon.ShootWeaponEntity
+                            if swc and tonumber(swc.BulletFireSpeed) and tonumber(swc.BulletFireSpeed) > 10000 then
+                                bulletSpeedCm = tonumber(swc.BulletFireSpeed)
+                            end
+                        end)
                     end
                 end
                 local tofBase = distCm / bulletSpeedCm
                 if predVal and predVal > 0 and (vx*vx + vy*vy + vz*vz) > 25.0 then
-                    local leadMult = 1.15
+                    local leadMult = 0.85
                     if predVal <= 3 then
-                        leadMult = (predVal == 1) and 1.15 or ((predVal == 2) and 1.50 or 1.90)
+                        leadMult = (predVal == 1) and 0.85 or ((predVal == 2) and 1.00 or 1.18)
                     else
-                        leadMult = predVal / 50.0
+                        leadMult = predVal / 65.0
                     end
-                    local lagComp = smoothIdle and 0.035 or 0.0
+                    local distM = distCm / 100.0
+                    if distM > 120.0 then
+                        leadMult = leadMult * math.max(0.76, 1.0 - (distM - 120.0) * 0.0008)
+                    end
+                    local lagComp = smoothIdle and 0.025 or 0.0
                     local tof = (tofBase * leadMult) + lagComp
-                    finalBonePos.X = finalBonePos.X + (vx * tof)
-                    finalBonePos.Y = finalBonePos.Y + (vy * tof)
-                    finalBonePos.Z = finalBonePos.Z + (vz * tof)
+                    local ox, oy, oz = vx * tof, vy * tof, vz * tof
+                    local maxLeadCm = math.min(350.0, distCm * 0.035)
+                    local oLen = math.sqrt(ox*ox + oy*oy)
+                    if oLen > maxLeadCm and oLen > 0.001 then
+                        local sc = maxLeadCm / oLen
+                        ox = ox * sc; oy = oy * sc; oz = oz * sc
+                    end
+                    finalBonePos.X = finalBonePos.X + ox
+                    finalBonePos.Y = finalBonePos.Y + oy
+                    finalBonePos.Z = finalBonePos.Z + oz
                 end
                 if distCm > 10000 then
                     finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
