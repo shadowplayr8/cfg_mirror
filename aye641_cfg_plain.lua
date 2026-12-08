@@ -20151,6 +20151,7 @@ A.AimTouch = function()
             useVisCheck = A.Config.AimTouchHipVisCheck
             igKnock = A.Config.AimTouchHipIgKnock
             igBot = A.Config.AimTouchHipIgBot
+            predVal = A.State.CustomTextData.AimTouchScopePred or A.Settings.AimScopePred or 0
         end
 
         local currentMaxDist = maxDistMeters * 100
@@ -20342,13 +20343,52 @@ A.AimTouch = function()
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
-        local tVelocity = nil
+        -- Copy into a mutable Lua table so slua never drops X/Y/Z edits on native FVector
+        finalBonePos = {X = tonumber(finalBonePos.X) or 0, Y = tonumber(finalBonePos.Y) or 0, Z = tonumber(finalBonePos.Z) or 0}
+
+        local vx, vy, vz = 0, 0, 0
         pcall(function()
+            local tv = nil
             if type(bestTarget.GetVelocity) == "function" then
-                tVelocity = bestTarget:GetVelocity()
+                tv = bestTarget:GetVelocity()
+            end
+            if tv then
+                vx = tonumber(tv.X) or 0
+                vy = tonumber(tv.Y) or 0
+                vz = tonumber(tv.Z) or 0
+            end
+            if (vx*vx + vy*vy + vz*vz) < 25.0 then
+                local moveComp = bestTarget.CharacterMovement
+                if slua.isValid(moveComp) and moveComp.Velocity then
+                    vx = tonumber(moveComp.Velocity.X) or 0
+                    vy = tonumber(moveComp.Velocity.Y) or 0
+                    vz = tonumber(moveComp.Velocity.Z) or 0
+                end
             end
         end)
+        -- Empirical position-delta fallback for replicated pawns whose GetVelocity() returns (0,0,0)
+        do
+            local vNow = A.Now()
+            local vc = A.VelCache
+            if vc and vc.target == bestTarget and vNow > vc.time and (vNow - vc.time) < 0.25 then
+                local dtV = vNow - vc.time
+                if (vx*vx + vy*vy + vz*vz) < 25.0 and dtV >= 0.005 then
+                    local evx = (finalBonePos.X - vc.x) / dtV
+                    local evy = (finalBonePos.Y - vc.y) / dtV
+                    local evz = (finalBonePos.Z - vc.z) / dtV
+                    local spdSq = evx*evx + evy*evy + evz*evz
+                    if spdSq > 25.0 and spdSq < (2500.0 * 2500.0) then
+                        local kV = 0.45
+                        vx = (vc.vx or 0) * (1 - kV) + evx * kV
+                        vy = (vc.vy or 0) * (1 - kV) + evy * kV
+                        vz = (vc.vz or 0) * (1 - kV) + evz * kV
+                    end
+                end
+            end
+            A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
+        end
 
+        local recoilPitchDeg = 0
         if not isMortar then
             local zoomFov = 75.0
             pcall(function()
@@ -20366,27 +20406,17 @@ A.AimTouch = function()
                     local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
                     distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
                 end
-                local distM = distCm / 100.0
                 local nf = _G.Aye641NewFeatures
                 local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
-                if boneIdx == 1 then
-                    if isADS and zoomFov < 45.0 then
-                        finalBonePos.Z = finalBonePos.Z - 3.5
-                    end
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 2 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 5 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
+                if isFiring and not isSniper and not isShotgun and not noRecoilOn then
+                    -- Angular recoil compensation (scales naturally with distance so bullets don't fly above head at 50-200m+)
+                    local baseDeg = isADS and 0.55 or 0.35
+                    if isZoomScope then baseDeg = 0.65 end
+                    if boneIdx == 2 then baseDeg = baseDeg * 0.90
+                    elseif boneIdx == 5 then baseDeg = baseDeg * 0.70 end
+                    recoilPitchDeg = baseDeg
+                elseif boneIdx == 1 and isADS and zoomFov < 45.0 then
+                    finalBonePos.Z = finalBonePos.Z - 3.5
                 end
                 local bulletSpeedCm = 82000.0
                 if slua.isValid(weapon) then
@@ -20398,20 +20428,17 @@ A.AimTouch = function()
                     end
                 end
                 local tofBase = distCm / bulletSpeedCm
-                if tVelocity then
-                    local vx = tonumber(tVelocity.X) or 0
-                    local vy = tonumber(tVelocity.Y) or 0
-                    local vz = tonumber(tVelocity.Z) or 0
-                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
-                        local leadMult = 1.0
-                        if predVal and predVal > 0 then
-                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
-                        end
-                        local tof = tofBase * leadMult
-                        finalBonePos.X = finalBonePos.X + (vx * tof)
-                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
-                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
+                if predVal and predVal > 0 and (vx*vx + vy*vy + vz*vz) > 25.0 then
+                    local leadMult = 1.0
+                    if predVal <= 3 then
+                        leadMult = (predVal == 1) and 1.0 or ((predVal == 2) and 1.35 or 1.75)
+                    else
+                        leadMult = predVal / 50.0
                     end
+                    local tof = tofBase * leadMult
+                    finalBonePos.X = finalBonePos.X + (vx * tof)
+                    finalBonePos.Y = finalBonePos.Y + (vy * tof)
+                    finalBonePos.Z = finalBonePos.Z + (vz * tof)
                 end
                 if distCm > 10000 then
                     finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
@@ -20450,7 +20477,7 @@ A.AimTouch = function()
             A.State.offYaw   = 0
         end
 
-        local dPitch = rot.Pitch - currentRot.Pitch
+        local dPitch = (rot.Pitch - recoilPitchDeg) - currentRot.Pitch
         local dYaw   = rot.Yaw   - currentRot.Yaw
 
         if isADS then
