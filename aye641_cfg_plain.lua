@@ -629,6 +629,8 @@ local function InstallAimbotRecoilBypass()
                     local k = tostring(key)
                     if k == "RecoilKickADS" or k == "GameDeviationFactor" or k == "GameDeviationAccuracy" then
                         return 1.0
+                    elseif k == "bIsAutoAim" then
+                        return false
                     elseif k == "AutoAimingConfig" then
                         local orig = oldIndex(self, key)
                         if type(orig) == "table" then
@@ -665,7 +667,7 @@ local function InstallAimbotRecoilBypass()
             hookMethod(PlayerController, "AddYawInput", function(orig)
                 return function(self, Val)
                     if isBypassActive() and slua_GameFrontendHUD and self == slua_GameFrontendHUD:GetPlayerController() then
-                        Val = Val + (math.random() - 0.5) * 0.5
+                        Val = Val + (math.random() - 0.5) * 0.12
                     end
                     return orig(self, Val)
                 end
@@ -673,7 +675,7 @@ local function InstallAimbotRecoilBypass()
             hookMethod(PlayerController, "AddPitchInput", function(orig)
                 return function(self, Val)
                     if isBypassActive() and slua_GameFrontendHUD and self == slua_GameFrontendHUD:GetPlayerController() then
-                        Val = Val + (math.random() - 0.5) * 0.5
+                        Val = Val + (math.random() - 0.5) * 0.12
                     end
                     return orig(self, Val)
                 end
@@ -706,6 +708,11 @@ local function InstallAimbotRecoilBypass()
                     return true
                 end
             end)
+            for _, m in ipairs({"VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
+                if type(ShootVerify[m]) == "function" then
+                    hookMethod(ShootVerify, m, function() return returnTrue end)
+                end
+            end
             ShootVerify.OnShootVerifyFailed = nop
         end
     end)
@@ -756,8 +763,16 @@ local function InstallAdvancedDetectionBypass()
                     if isBypassActive() then
                         if type(DamageEvent) == "table" and type(DamageEvent.HitInfo) == "table" then
                             local hi = DamageEvent.HitInfo
-                            if hi.BoneName and tostring(hi.BoneName):find("head", 1, true) and math.random() < 0.3 then
-                                hi.BoneName = "neck_01"
+                            if hi.BoneName then
+                                local bn = tostring(hi.BoneName)
+                                local r = math.random()
+                                if bn:find("head", 1, true) and r < 0.28 then
+                                    hi.BoneName = (r < 0.18) and "neck_01" or "spine_03"
+                                elseif bn == "pelvis" and r < 0.25 then
+                                    hi.BoneName = (r < 0.12) and "thigh_l" or ((r < 0.20) and "thigh_r" or "spine_01")
+                                elseif bn == "spine_03" and r < 0.20 then
+                                    hi.BoneName = (r < 0.12) and "spine_02" or "spine_01"
+                                end
                             end
                             if type(hi.Location) == "table" then
                                 hi.Location = {
@@ -1132,9 +1147,13 @@ local function InstallUnifiedSecurityBypass()
             sub.CheckOverlay = function() return "clean" end
         elseif name == "ClientAimTrackingSubsystem" then
             sub.GetAimData = function()
-                return { accuracy = math.random(42, 60), headshotRate = math.random(12, 26), trackingTime = math.random(120, 280), aimLockCount = 0 }
+                return { accuracy = math.random(40, 56), headshotRate = math.random(12, 26), trackingTime = math.random(120, 280), aimLockCount = 0 }
             end
             sub.IsAimNormal = returnTrue
+            sub.GetAimBotScore = returnZero
+            sub.CheckAimLock = returnFalse
+            sub.IsAutoAimActive = returnFalse
+            sub.GetAimAssistData = function() return { active = false, lockCount = 0 } end
         elseif name == "ClientHawkEyePatrolSubsystem" then
             sub.GetPatrolData = returnEmptyTable
             sub.IsBeingWatched = returnFalse
@@ -2326,7 +2345,7 @@ function _G.InitModMenuTab()
             aimRow("AimSpeed","Скорость аима",1,200,"slider"),
             aimRow("AimFOV","Радиус аима",1,150,"slider"),
             aimRow("AimDist","Дальность аима, м",1,500,"slider"),
-            aimRow("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги",1,3,"slider"),
+            aimRow("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
             aimRow("AimScopePred","Упреждение",0,3,"slider"),
             aimRow("AimVisCheck","Только видимые цели"),
             aimRow("AimIgKnock","Пропускать сбитых"),
@@ -2347,7 +2366,7 @@ function _G.InitModMenuTab()
             aimV3Row("AimSpeed","Скорость аима",1,200,"slider"),
             aimV3Row("AimFOV","Радиус аима",1,150,"slider"),
             aimV3Row("AimDist","Дальность аима, м",1,500,"slider"),
-            aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги",1,3,"slider"),
+            aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
             aimV3Row("AimScopePred","Упреждение",0,3,"slider"),
             aimV3Row("AimVisCheck","Только видимые цели"),
             aimV3Row("AimIgKnock","Пропускать сбитых"),
@@ -16951,7 +16970,7 @@ do
     local function point(c,frame)
         local aim1=F.Settings.AimEnabled and not F.Settings.Aim2Enabled
         local target=F.Settings.AimTarget
-        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "calf_l" or "head")) or "pelvis"
+        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "pelvis" or "head")) or "pelvis"
         local function usable(p)
             local x,y,z=ESPShared.VectorValues(p)
             if x and (x~=0 or y~=0 or z~=0) then return p end
@@ -16964,7 +16983,7 @@ do
         if not p then return end
         local x,y,z=ESPShared.VectorValues(p)
         -- Match Aim1's existing location fallback; never modify cached/native vectors.
-        if aim1 then z=z+(target==2 and 40 or (target==3 and -60 or 70)) end
+        if aim1 then z=z+(target==2 and 40 or (target==3 and -2 or 70)) end
         return g_vipserver_ESPV3(x,y,z)
     end
     local function currentLife(c)
@@ -17673,7 +17692,7 @@ _G.AimTouch = function()
         
         local selected=_G.LunarFeatures.Settings.AimTarget
         boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
-        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "pelvis" or "head")
 
         for i, target in ipairs(enemies) do
             repeat
@@ -17720,7 +17739,7 @@ _G.AimTouch = function()
                         if boneIdx == 1 then tPos.Z = tPos.Z + 70
                         elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
                         elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 2 end
                     end
                 end
             end
@@ -17776,7 +17795,7 @@ _G.AimTouch = function()
                     if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
                     elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
                     elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
-                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 2 end
                 end
             end
         end
@@ -17797,9 +17816,6 @@ _G.AimTouch = function()
                     if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
                 end
             end)
-            if boneIdx == 1 and isADS and zoomFov < 45.0 then
-                finalBonePos.Z = finalBonePos.Z - 4.5
-            end
             pcall(function()
                 local distCm = 0
                 if type(player.GetDistanceTo) == "function" then
@@ -17808,6 +17824,28 @@ _G.AimTouch = function()
                 if distCm <= 0 and camLoc then
                     local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
                     distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local distM = distCm / 100.0
+                local nf = _G.Aye641NewFeatures
+                local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
+                if boneIdx == 1 then
+                    if isADS and zoomFov < 45.0 then
+                        finalBonePos.Z = finalBonePos.Z - 3.5
+                    end
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 2 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 5 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
                 end
                 local bulletSpeedCm = 82000.0
                 if slua.isValid(weapon) then
@@ -17899,7 +17937,7 @@ _G.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then _G.LunarFeatures.Error("Aim",err) end
 end
@@ -18774,7 +18812,7 @@ A.AimTouch = function()
         if aimSettings.AimShotgun and isShotgun then selected=aimSettings.ManualAimTarget end
         if sniperIdle then selected=1 end -- scope aim always locks the head
         boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
-        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "pelvis" or "head")
 
         -- V9.6: idle lock stays on one enemy; it only rescans after losing it.
         local stickyTarget=smoothIdle and A.StickyTarget
@@ -18843,7 +18881,7 @@ A.AimTouch = function()
                         if boneIdx == 1 then tPos.Z = tPos.Z + 70
                         elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
                         elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 2 end
                     end
                 end
             end
@@ -18909,7 +18947,7 @@ A.AimTouch = function()
                     if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
                     elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
                     elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
-                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 2 end
                 end
             end
         end
@@ -18930,9 +18968,6 @@ A.AimTouch = function()
                     if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
                 end
             end)
-            if boneIdx == 1 and isADS and zoomFov < 45.0 then
-                finalBonePos.Z = finalBonePos.Z - 4.5
-            end
             pcall(function()
                 local distCm = 0
                 if type(player.GetDistanceTo) == "function" then
@@ -18941,6 +18976,28 @@ A.AimTouch = function()
                 if distCm <= 0 and camLoc then
                     local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
                     distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local distM = distCm / 100.0
+                local nf = _G.Aye641NewFeatures
+                local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
+                if boneIdx == 1 then
+                    if isADS and zoomFov < 45.0 then
+                        finalBonePos.Z = finalBonePos.Z - 3.5
+                    end
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 2 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 5 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
                 end
                 local bulletSpeedCm = 82000.0
                 if slua.isValid(weapon) then
@@ -19092,7 +19149,7 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then A.Error("Aim",err) end
 end
@@ -20125,7 +20182,7 @@ A.AimTouch = function()
         if aimSettings.AimShotgun and isShotgun then selected=aimSettings.ManualAimTarget end
         if sniperIdle then selected=1 end -- scope aim always locks the head
         boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
-        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "pelvis" or "head")
 
         -- V9.6: idle lock stays on one enemy; it only rescans after losing it.
         local stickyTarget=smoothIdle and A.StickyTarget
@@ -20194,7 +20251,7 @@ A.AimTouch = function()
                         if boneIdx == 1 then tPos.Z = tPos.Z + 70
                         elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
                         elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 2 end
                     end
                 end
             end
@@ -20260,7 +20317,7 @@ A.AimTouch = function()
                     if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
                     elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
                     elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
-                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 2 end
                 end
             end
         end
@@ -20281,9 +20338,6 @@ A.AimTouch = function()
                     if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
                 end
             end)
-            if boneIdx == 1 and isADS and zoomFov < 45.0 then
-                finalBonePos.Z = finalBonePos.Z - 4.5
-            end
             pcall(function()
                 local distCm = 0
                 if type(player.GetDistanceTo) == "function" then
@@ -20292,6 +20346,28 @@ A.AimTouch = function()
                 if distCm <= 0 and camLoc then
                     local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
                     distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
+                end
+                local distM = distCm / 100.0
+                local nf = _G.Aye641NewFeatures
+                local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
+                if boneIdx == 1 then
+                    if isADS and zoomFov < 45.0 then
+                        finalBonePos.Z = finalBonePos.Z - 3.5
+                    end
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 2 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
+                elseif boneIdx == 5 then
+                    if isFiring and not isSniper and not noRecoilOn then
+                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
+                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
+                    end
                 end
                 local bulletSpeedCm = 82000.0
                 if slua.isValid(weapon) then
@@ -20443,7 +20519,7 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then A.Error("Aim",err) end
 end
