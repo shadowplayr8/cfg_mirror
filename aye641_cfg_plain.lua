@@ -20366,26 +20366,62 @@ A.AimTouch = function()
                 end
             end
         end)
-        -- Empirical position-delta fallback for replicated pawns whose GetVelocity() returns (0,0,0)
+        -- Empirical position-delta fallback (holds velocity across duplicate 20-30Hz replicated frames)
         do
             local vNow = A.Now()
             local vc = A.VelCache
-            if vc and vc.target == bestTarget and vNow > vc.time and (vNow - vc.time) < 0.25 then
+            local useEmp = (vx*vx + vy*vy + vz*vz) < 25.0
+            if vc and vc.target == bestTarget and vNow > vc.time and (vNow - vc.time) < 0.35 then
                 local dtV = vNow - vc.time
-                if (vx*vx + vy*vy + vz*vz) < 25.0 and dtV >= 0.005 then
-                    local evx = (finalBonePos.X - vc.x) / dtV
-                    local evy = (finalBonePos.Y - vc.y) / dtV
-                    local evz = (finalBonePos.Z - vc.z) / dtV
-                    local spdSq = evx*evx + evy*evy + evz*evz
-                    if spdSq > 25.0 and spdSq < (2500.0 * 2500.0) then
-                        local kV = 0.45
-                        vx = (vc.vx or 0) * (1 - kV) + evx * kV
-                        vy = (vc.vy or 0) * (1 - kV) + evy * kV
-                        vz = (vc.vz or 0) * (1 - kV) + evz * kV
+                local dxV = finalBonePos.X - vc.x
+                local dyV = finalBonePos.Y - vc.y
+                local dzV = finalBonePos.Z - vc.z
+                local movedSq = dxV*dxV + dyV*dyV + dzV*dzV
+                if useEmp then
+                    if movedSq > 4.0 and dtV >= 0.015 then
+                        local evx, evy, evz = dxV / dtV, dyV / dtV, dzV / dtV
+                        local spdSq = evx*evx + evy*evy + evz*evz
+                        if spdSq > 25.0 and spdSq < (2500.0 * 2500.0) then
+                            local kV = 0.55
+                            vx = (vc.vx or evx) * (1 - kV) + evx * kV
+                            vy = (vc.vy or evy) * (1 - kV) + evy * kV
+                            vz = (vc.vz or evz) * (1 - kV) + evz * kV
+                            A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
+                        else
+                            A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = 0, vy = 0, vz = 0, time = vNow}
+                        end
+                    elseif dtV >= 0.14 then
+                        -- Target truly stationary for >= 140ms
+                        vx, vy, vz = 0, 0, 0
+                        A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = 0, vy = 0, vz = 0, time = vNow}
+                    else
+                        -- Hold last measured velocity between network replication updates
+                        vx, vy, vz = vc.vx or 0, vc.vy or 0, vc.vz or 0
                     end
+                else
+                    A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
                 end
+            else
+                A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
             end
-            A.VelCache = {target = bestTarget, x = finalBonePos.X, y = finalBonePos.Y, z = finalBonePos.Z, vx = vx, vy = vy, vz = vz, time = vNow}
+        end
+
+        -- V9.6: low-pass the BASE bone position BEFORE adding ballistic lead,
+        -- so the smoothing filter never eats the forward prediction offset.
+        if smoothIdle then
+            local fNow=A.Now()
+            local filter=A.Filter
+            if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
+                local elapsed=math.max(0.001,math.min(0.05,fNow-filter.time))
+                local k=1.0-math.exp(-elapsed/0.045)
+                filter.x=filter.x+(finalBonePos.X-filter.x)*k
+                filter.y=filter.y+(finalBonePos.Y-filter.y)*k
+                filter.z=filter.z+(finalBonePos.Z-filter.z)*k
+                filter.time=fNow
+                finalBonePos.X=filter.x;finalBonePos.Y=filter.y;finalBonePos.Z=filter.z
+            else
+                A.Filter={target=bestTarget,x=finalBonePos.X,y=finalBonePos.Y,z=finalBonePos.Z,time=fNow}
+            end
         end
 
         local recoilPitchDeg = 0
@@ -20409,7 +20445,6 @@ A.AimTouch = function()
                 local nf = _G.Aye641NewFeatures
                 local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
                 if isFiring and not isSniper and not isShotgun and not noRecoilOn then
-                    -- Angular recoil compensation (scales naturally with distance so bullets don't fly above head at 50-200m+)
                     local baseDeg = isADS and 0.55 or 0.35
                     if isZoomScope then baseDeg = 0.65 end
                     if boneIdx == 2 then baseDeg = baseDeg * 0.90
@@ -20429,13 +20464,14 @@ A.AimTouch = function()
                 end
                 local tofBase = distCm / bulletSpeedCm
                 if predVal and predVal > 0 and (vx*vx + vy*vy + vz*vz) > 25.0 then
-                    local leadMult = 1.0
+                    local leadMult = 1.15
                     if predVal <= 3 then
-                        leadMult = (predVal == 1) and 1.0 or ((predVal == 2) and 1.35 or 1.75)
+                        leadMult = (predVal == 1) and 1.15 or ((predVal == 2) and 1.50 or 1.90)
                     else
                         leadMult = predVal / 50.0
                     end
-                    local tof = tofBase * leadMult
+                    local lagComp = smoothIdle and 0.035 or 0.0
+                    local tof = (tofBase * leadMult) + lagComp
                     finalBonePos.X = finalBonePos.X + (vx * tof)
                     finalBonePos.Y = finalBonePos.Y + (vy * tof)
                     finalBonePos.Z = finalBonePos.Z + (vz * tof)
@@ -20444,24 +20480,6 @@ A.AimTouch = function()
                     finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
                 end
             end)
-        end
-
-        -- V9.6: low-pass the bone position so animation and network jitter do
-        -- not shake the camera. A new/stale target restarts the filter.
-        if smoothIdle then
-            local fNow=A.Now()
-            local filter=A.Filter
-            if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
-                local elapsed=math.max(0.001,math.min(0.05,fNow-filter.time))
-                local k=1.0-math.exp(-elapsed/0.045)
-                filter.x=filter.x+(finalBonePos.X-filter.x)*k
-                filter.y=filter.y+(finalBonePos.Y-filter.y)*k
-                filter.z=filter.z+(finalBonePos.Z-filter.z)*k
-                filter.time=fNow
-                finalBonePos.X=filter.x;finalBonePos.Y=filter.y;finalBonePos.Z=filter.z
-            else
-                A.Filter={target=bestTarget,x=finalBonePos.X,y=finalBonePos.Y,z=finalBonePos.Z,time=fNow}
-            end
         end
 
         -- World Z subtraction removed (broke 6x scopes at 100-300m)
