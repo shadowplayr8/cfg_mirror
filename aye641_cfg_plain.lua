@@ -1958,94 +1958,12 @@ local function DisableNativePakMountChecksEarly()
     end)
 end
 
--- ⚡ KENT BYPASS PACK: MATERIAL EVASION + MD5 + HIGGS + ESP REPORT FILTER
-local function InstallMaterialEvasionBypass()
-    if _G.__KENT_MAT_EVASION_LOADED then return end
-    _G.__KENT_MAT_EVASION_LOADED = true
-    pcall(function()
-        local UMaterial = tryImport("Material")
-        local UMaterialInstance = tryImport("MaterialInstance")
-        local UMaterialInstanceDynamic = tryImport("MaterialInstanceDynamic")
-        local UPrimitiveComponent = tryImport("PrimitiveComponent")
-        local UMeshComponent = tryImport("MeshComponent")
-        if UMaterial then
-            UMaterial.GetDisableDepthTest = returnFalse
-            UMaterial.GetBlendMode = returnZero
-            UMaterial.GetMaterialHash = function() return "FAKE_HASH" end
-            UMaterial.VerifyMaterial = returnTrue
-        end
-        if UMaterialInstance then
-            UMaterialInstance.GetDisableDepthTest = returnFalse
-            UMaterialInstance.GetBlendMode = returnZero
-            UMaterialInstance.GetBaseMaterial = function() return nil end
-        end
-        if UMaterialInstanceDynamic then
-            hookMethod(UMaterialInstanceDynamic, "K2_GetVectorParameterValue", function(orig)
-                return function(self, name)
-                    local n = tostring(name or "")
-                    if isBypassActive() and (n:find("Color", 1, true) or n:find("Emissive", 1, true)) then
-                        return { R = 255, G = 255, B = 255, A = 255 }
-                    end
-                    return orig(self, name)
-                end
-            end)
-            UMaterialInstanceDynamic.GetFullName = function() return "DefaultMaterial" end
-        end
-        if UPrimitiveComponent then
-            UPrimitiveComponent.IsRenderedOnCustomDepth = returnFalse
-            UPrimitiveComponent.GetRenderCustomDepth = returnFalse
-            UPrimitiveComponent.GetCustomDepthStencilValue = returnZero
-            UPrimitiveComponent.GetCustomDepthStencilWriteMask = returnZero
-            UPrimitiveComponent.GetVisibleFlag = returnTrue
-        end
-        if UMeshComponent then
-            UMeshComponent.ShouldRender = returnTrue
-            UMeshComponent.GetShouldRender = returnTrue
-            UMeshComponent.IsVisible = returnTrue
-        end
-    end)
-end
-
+-- ⚡ KENT BYPASS PACK (SURGICAL: SUBSYSTEMS + TSS + ESP REPORT FILTER, ZERO UE4 MATH/MATERIAL OVERWRITES)
 local function InstallMD5Bypass()
     if _G.__KENT_MD5_BYPASS_LOADED then return end
     _G.__KENT_MD5_BYPASS_LOADED = true
     local FAKE_MD5 = "7b1c7b5608da3083097816106fc331f9"
     local function returnFakeMD5() return FAKE_MD5 end
-    local function patchFunctionsInTable(tbl)
-        if type(tbl) ~= "table" then return end
-        for k, v in pairs(tbl) do
-            if type(v) == "function" then
-                local lk = tostring(k):lower()
-                if lk:match("md5") or lk:match("hash") or lk:match("crc") or
-                   lk:match("sha") or lk:match("integrity") or lk:match("signature") or
-                   lk:match("verifyfile") or lk:match("checkfile") then
-                    tbl[k] = lk:match("md5") and returnFakeMD5 or returnTrue
-                end
-            end
-        end
-    end
-    for _, name in ipairs({
-        "CreativeModeBlueprintLibrary", "STExtraBlueprintFunctionLibrary",
-        "GameplayStatics", "KismetMathLibrary", "KismetSystemLibrary",
-        "FFileHelper", "GameplayData", "AvatarUtils", "TssSdk",
-        "slua.loader", "slua.serialize"
-    }) do
-        pcall(function()
-            local mod = package.loaded[name] or _G[name]
-            if mod then patchFunctionsInTable(mod) end
-        end)
-    end
-    for _, fn in ipairs({
-        "MD5Hash", "CRC32", "SHA1", "SHA256", "HMAC",
-        "CheckFileIntegrity", "VerifySignature", "FileMismatchReport",
-        "OnFileCorrupted", "slua_verify", "check_slua_integrity",
-        "GetMD5", "ComputeMD5", "VerifyFileIntegrity",
-        "CheckMD5", "CheckFileMD5", "GetFileMD5"
-    }) do
-        if type(_G[fn]) == "function" then
-            _G[fn] = (fn:lower():match("md5") or fn:lower():match("hash")) and returnFakeMD5 or returnTrue
-        end
-    end
     pcall(function()
         if _G.TssSdk then
             _G.TssSdk.GetFileMD5 = returnFakeMD5
@@ -2073,37 +1991,6 @@ local function InstallMD5Bypass()
             end
         end
     end)
-end
-
-local function InstallHiggsBypass()
-    if _G.__KENT_HIGGS_BYPASS_LOADED then return end
-    _G.__KENT_HIGGS_BYPASS_LOADED = true
-    pcall(function()
-        local ok, Higgs = pcall(require, "GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent")
-        if ok and Higgs then
-            local origInit = Higgs.Initialize or Higgs.ctor
-            if origInit then
-                Higgs.Initialize = function(self, ...)
-                    self.bMHActive = false
-                    self.bCallPreReplication = false
-                    return origInit(self, ...)
-                end
-            else
-                rawset(Higgs, "bMHActive", false)
-                rawset(Higgs, "bCallPreReplication", false)
-            end
-        end
-    end)
-    local function poison_class(cls)
-        if type(cls) ~= "table" then return end
-        setmetatable(cls, { __index = function() return nop end, __newindex = nop, __call = nop })
-        rawset(cls, "bMHActive", false)
-        rawset(cls, "bCallPreReplication", false)
-        rawset(cls, "BlackList", {})
-    end
-    pcall(function() if type(_G.AvatarCheckCallback) == "table" then poison_class(_G.AvatarCheckCallback) end end)
-    pcall(function() if type(_G.GameSafeCallbacks) == "table" then poison_class(_G.GameSafeCallbacks) end end)
-    _G.BlackList = {}
 end
 
 local function InstallStrongEspReportBypass()
@@ -2141,7 +2028,6 @@ local function InstallStrongEspReportBypass()
         end
     end)
 end
-
 _G.WHABypass = {
     Init = function()
         InstallUltimateWallhackBypass()
@@ -2152,9 +2038,7 @@ _G.WHABypass = {
         InstallZaletikMagicBypass()
         InstallLakichMergedWatcher()
         InstallGokubaAkmodBypass()
-        InstallMaterialEvasionBypass()
         InstallMD5Bypass()
-        InstallHiggsBypass()
         InstallStrongEspReportBypass()
         DisableNativePakMountChecksEarly()
         ShowBypassActiveBanner6s()
@@ -2691,9 +2575,9 @@ function _G.InitModMenuTab()
             { Key = "ModMenu_IpadVeh_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора в транспорте"), ExpandHandle = "ModMenu_IpadVeh_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_G.LexusState.CustomTextData.IpadViewVehicleFOV or 120) - 90 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewVehicleFOV = 90 + v return true end },
             { Key = "ModMenu_IpadScope_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Уменьшенный прицел"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadViewScope end, SetFunc = function(c,v) _G.LexusConfig.IpadViewScope = v return true end },
             { Key = "ModMenu_IpadScope_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора прицела (30-120)"), ExpandHandle = "ModMenu_IpadScope_Ex", MinValue = 30, MaxValue = 120, min = 30, max = 120, GetFunc = function() return _G.LexusState.CustomTextData.IpadViewScopeFOV or 60 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewScopeFOV = v return true end },
-            { Key = "ModMenu_165FPS", UI = AliasMap.Switcher, Text = "Разблокировка 165 FPS", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.UnlockFPS == true end, SetFunc = function(c, v) local on = (v == true or v == 1); if _G.LexusConfig then _G.LexusConfig.UnlockFPS = on end; if _G.Apply165FPSState then _G.Apply165FPSState(on) end; return true end },
-            { Key = "ModMenu_BugMan_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Растяжение экрана (Широкий персонаж)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.BugManEnable == true end, SetFunc = function(c, v) if _G.LexusConfig then _G.LexusConfig.BugManEnable = (v == true or v == 1) end; return true end },
-            { Key = "ModMenu_BugMan_Ratio", UI = AliasMap.Slider, Text = "   Степень растяжения", ExpandHandle = "ModMenu_BugMan_Ex", MinValue = 100, MaxValue = 200, min = 100, max = 200, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.BugManRatio) or 133 end, SetFunc = function(c, v) if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.BugManRatio = v end return true end },
+            { Key = "ModMenu_165FPS", UI = AliasMap.Switcher, Text = "Разблокировка 165 FPS", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.UnlockFPS == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; local on = (val == true or val == 1); if _G.LexusConfig then _G.LexusConfig.UnlockFPS = on end; if _G.Apply165FPSState then _G.Apply165FPSState(on) end; return true end },
+            { Key = "ModMenu_BugMan_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Растяжение экрана (Широкий персонаж)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.BugManEnable == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.BugManEnable = (val == true or val == 1) end; return true end },
+            { Key = "ModMenu_BugMan_Ratio", UI = AliasMap.Slider, Text = "   Степень растяжения", ExpandHandle = "ModMenu_BugMan_Ex", Min = 100, Max = 200, MinValue = 100, MaxValue = 200, min = 100, max = 200, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.BugManRatio) or 133 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.BugManRatio = tonumber(val) or 133 end return true end },
         }
 
         local StackSpeed = {
@@ -2813,10 +2697,10 @@ function _G.InitModMenuTab()
                     if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                     return true
                 end },
-            { Key = "ModMenu_ModEmote", UI = AliasMap.Switcher, Text = "Открыть все VIP-эмоции (Emotes)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.ModEmote == true end, SetFunc = function(c, v) if _G.LexusConfig then _G.LexusConfig.ModEmote = (v == true or v == 1) end; return true end },
-            { Key = "ModMenu_WeaponGlow_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Свечение оружия (HDR Glow)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WeaponGlow == true end, SetFunc = function(c, v) if _G.LexusConfig then _G.LexusConfig.WeaponGlow = (v == true or v == 1) end; return true end },
-            { Key = "ModMenu_WeaponGlowColor", UI = AliasMap.Slider, Text = "   Цвет (1:Крас 2:Зел 3:Син 4:Жёлт 5:Радуга)", ExpandHandle = "ModMenu_WeaponGlow_Ex", MinValue = 1, MaxValue = 5, min = 1, max = 5, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowColor) or 5 end, SetFunc = function(c, v) if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowColor = v end return true end },
-            { Key = "ModMenu_WeaponGlowThick", UI = AliasMap.Slider, Text = "   Толщина свечения", ExpandHandle = "ModMenu_WeaponGlow_Ex", MinValue = 1, MaxValue = 10, min = 1, max = 10, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowThickness) or 3 end, SetFunc = function(c, v) if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowThickness = v end return true end },
+            { Key = "ModMenu_ModEmote", UI = AliasMap.Switcher, Text = "Открыть все VIP-эмоции (Emotes)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.ModEmote == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.ModEmote = (val == true or val == 1) end; return true end },
+            { Key = "ModMenu_WeaponGlow_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Свечение оружия (HDR Glow)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WeaponGlow == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.WeaponGlow = (val == true or val == 1) end; return true end },
+            { Key = "ModMenu_WeaponGlowColor", UI = AliasMap.Slider, Text = "   Цвет (1:Крас 2:Зел 3:Син 4:Жёлт 5:Радуга)", ExpandHandle = "ModMenu_WeaponGlow_Ex", Min = 1, Max = 5, MinValue = 1, MaxValue = 5, min = 1, max = 5, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowColor) or 5 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowColor = tonumber(val) or 5 end return true end },
+            { Key = "ModMenu_WeaponGlowThick", UI = AliasMap.Slider, Text = "   Толщина свечения", ExpandHandle = "ModMenu_WeaponGlow_Ex", Min = 1, Max = 10, MinValue = 1, MaxValue = 10, min = 1, max = 10, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowThickness) or 3 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowThickness = tonumber(val) or 3 end return true end },
             { Key = "ModMenu_SkinOpenLink", UI = AliasMap.Switcher, Text = T("Инструкция по скинам (Telegram)", "Инструкция по скинам (Telegram)"), GetFunc = function() return _G.LexusConfig.SkinOpenLink end, SetFunc = function(c,v) _G.LexusConfig.SkinOpenLink = v; if v == true then pcall(function() local Web = require("client.slua.logic.url.logic_webview_sdk"); if Web and Web.OpenURL then Web:OpenURL("https://t.me/aye641") end end) end return true end },
         }
 
@@ -2901,11 +2785,11 @@ function _G.InitModMenuTab()
             if item.Key=="Aye641New_NoRecoil"or item.Key=="Aye641New_SmallCrosshair"then
                 StackDanger[#StackDanger+1]=item
                 if item.Key=="Aye641New_NoRecoil" then
-                    StackDanger[#StackDanger+1]={ Key = "ModMenu_NoRecoilReduction", UI = AliasMap.Slider, Text = "   Снижение отдачи (%)", MinValue = 0, MaxValue = 100, Step = 5, GetFunc = function() return tonumber(_G.NoRecoilReduction) or 65 end, SetFunc = function(c, v) _G.NoRecoilReduction = math.max(0, math.min(100, tonumber(v) or 65)); return true end }
+                    StackDanger[#StackDanger+1]={ Key = "ModMenu_NoRecoilReduction", UI = AliasMap.Slider, Text = "   Снижение отдачи (%)", Min = 0, Max = 85, MinValue = 0, MaxValue = 85, min = 0, max = 85, Step = 5, GetFunc = function() return tonumber(_G.NoRecoilReduction) or 65 end, SetFunc = function(c, v) local val = (v == nil) and c or v; _G.NoRecoilReduction = math.max(0, math.min(85, tonumber(val) or 65)); return true end }
                 end
             else StackIpad[#StackIpad+1]=item end
         end
-        StackDanger[#StackDanger+1]={ Key = "ModMenu_WallClimb", UI = AliasMap.Switcher, Text = "Ходьба по стенам (Wall Climb)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WallClimb == true end, SetFunc = function(c, v) if _G.LexusConfig then _G.LexusConfig.WallClimb = (v == true or v == 1) end; return true end }
+        StackDanger[#StackDanger+1]={ Key = "ModMenu_WallClimb", UI = AliasMap.Switcher, Text = "Ходьба по стенам (Wall Climb)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WallClimb == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.WallClimb = (val == true or val == 1) end; return true end }
         for _,item in ipairs(StackFeedback)do StackIpad[#StackIpad+1]=item end
         StackESP[#StackESP+1]={Key="ModMenu_GrenadeWarning",UI=AliasMap.Switcher,Text="Предупреждение о гранатах",
             GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true end,
@@ -18655,9 +18539,7 @@ _G.AimTouch = function()
                         finalBonePos.Z = finalBonePos.Z + (vz * tof)
                     end
                 end
-                if distCm > 10000 then
-                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
-                end
+                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
             end)
         end
 
@@ -19810,9 +19692,7 @@ A.AimTouch = function()
                         finalBonePos.Z = finalBonePos.Z + (vz * tof)
                     end
                 end
-                if distCm > 10000 then
-                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
-                end
+                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
             end)
         end
 
@@ -21264,9 +21144,7 @@ A.AimTouch = function()
                     finalBonePos.Y = finalBonePos.Y + oy
                     finalBonePos.Z = finalBonePos.Z + oz
                 end
-                if distCm > 10000 then
-                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
-                end
+                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
             end)
         end
 
