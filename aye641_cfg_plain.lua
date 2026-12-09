@@ -18194,7 +18194,7 @@ _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
         end)
     end
     if pos and (pos.X ~= 0 or pos.Y ~= 0 or pos.Z ~= 0) then
-        local zOff = (boneIdx == 1) and -3.5 or 0.0
+        local zOff = (boneIdx == 1) and -5.5 or 0.0
         return {X = pos.X, Y = pos.Y, Z = pos.Z + zOff}
     end
     local loc = nil
@@ -18457,9 +18457,10 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
         tof = distCm / bulletSpeed
     end
-    -- Calibrated for PUBGM 100m zeroing: no artificial lift inside ~100m, mild drop beyond 100m.
-    local dropTof = math.max(0.0, tof - 0.125)
-    local dropComp = 0.5 * (420.0 * gravScale) * dropTof * dropTof
+    -- Calibrated for PUBGM 100m zeroing: no lift inside ~120m, controlled drop beyond.
+    local gEff = math.max(0.5, math.min(1.35, gravScale))
+    local dropTof = math.max(0.0, tof - 0.15)
+    local dropComp = 0.5 * (380.0 * gEff) * dropTof * dropTof
     out.X = rawPos.X + vx * tof * leadMul
     out.Y = rawPos.Y + vy * tof * leadMul
     out.Z = rawPos.Z + vz * tof * leadMul + dropComp
@@ -18475,7 +18476,7 @@ _G.AimTouch = function()
         local pc = player:GetPlayerControllerSafety()
         if not (slua and slua.isValid and slua.isValid(pc)) then return end
         
-        local isFiring = player.bIsWeaponFiring
+        local isFiring = player.bIsWeaponFiring or (player.WeaponManagerComponent and player.WeaponManagerComponent.bIsWeaponFiring)
         local isADS = player.bIsGunADS
         -- Both supplied hip/scope modes require firing. Return before scanning,
         -- weapon classification, visibility checks or imports during idle play.
@@ -18757,12 +18758,11 @@ _G.AimTouch = function()
         local strength=0.38+0.54*normalized
         local maxTurnRate=420.0+780.0*normalized
         local alphaCap=0.88
-        if isFiring then
-            strength=math.max(strength,0.82)
-            maxTurnRate=math.max(maxTurnRate,1100.0)
-            alphaCap=0.96
-        end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
+        if isFiring then
+            maxTurnRate=math.max(maxTurnRate,2400.0)
+            alpha=1.0
+        end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
         -- Repeatedly accumulating target error causes windup and unwanted swipes.
@@ -19974,7 +19974,7 @@ A.AimTouch = function()
         local pc = player:GetPlayerControllerSafety()
         if not (slua and slua.isValid and slua.isValid(pc)) then return end
         
-        local isFiring = player.bIsWeaponFiring
+        local isFiring = player.bIsWeaponFiring or (player.WeaponManagerComponent and player.WeaponManagerComponent.bIsWeaponFiring)
         local isADS = player.bIsGunADS
         -- Firing gate moved below weapon classification so the V9.4 idle modes
         -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
@@ -20355,12 +20355,11 @@ A.AimTouch = function()
             maxTurnRate=math.max(maxTurnRate,850.0+400.0*normalized)
             alphaCap=0.82
         end
-        if isFiring then
-            strength=math.max(strength,0.85)
-            maxTurnRate=math.max(maxTurnRate,1200.0)
-            alphaCap=0.96
-        end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
+        if isFiring then
+            maxTurnRate=math.max(maxTurnRate,2400.0)
+            alpha=1.0
+        end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
         -- Repeatedly accumulating target error causes windup and unwanted swipes.
@@ -20631,7 +20630,7 @@ A.AimTouch = function()
         local pc = player:GetPlayerControllerSafety()
         if not (slua and slua.isValid and slua.isValid(pc)) then return end
         
-        local isFiring = player.bIsWeaponFiring
+        local isFiring = player.bIsWeaponFiring or (player.WeaponManagerComponent and player.WeaponManagerComponent.bIsWeaponFiring)
         local isADS = player.bIsGunADS
         -- Firing gate moved below weapon classification so the V9.4 idle modes
         -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
@@ -21012,12 +21011,11 @@ A.AimTouch = function()
             maxTurnRate=math.max(maxTurnRate,850.0+400.0*normalized)
             alphaCap=0.82
         end
-        if isFiring then
-            strength=math.max(strength,0.85)
-            maxTurnRate=math.max(maxTurnRate,1200.0)
-            alphaCap=0.96
-        end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
+        if isFiring then
+            maxTurnRate=math.max(maxTurnRate,2400.0)
+            alpha=1.0
+        end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
         -- Repeatedly accumulating target error causes windup and unwanted swipes.
