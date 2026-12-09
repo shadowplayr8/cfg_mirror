@@ -1898,7 +1898,6 @@ local function ShowBypassActiveBanner6s()
         if not (okHud and hud and hud.AddToContainer and UIContainers and UIContainers.Top and txt and slua and slua.isValid(txt)) then
             return
         end
-        pcall(function() txt.ESPWidget = true end)
         hud.AddToContainer(UIContainers.Top, txt, 9999)
         txt:SetText("Bypass Active @aye641")
         if FSlateColor and FLinearColor then
@@ -1958,7 +1957,6 @@ local function DisableNativePakMountChecksEarly()
     end)
 end
 
--- ⚡ KENT BYPASS PACK (SURGICAL: SUBSYSTEMS + TSS + ESP REPORT FILTER, ZERO UE4 MATH/MATERIAL OVERWRITES)
 local function InstallMD5Bypass()
     if _G.__KENT_MD5_BYPASS_LOADED then return end
     _G.__KENT_MD5_BYPASS_LOADED = true
@@ -2028,6 +2026,7 @@ local function InstallStrongEspReportBypass()
         end
     end)
 end
+
 _G.WHABypass = {
     Init = function()
         InstallUltimateWallhackBypass()
@@ -2576,8 +2575,6 @@ function _G.InitModMenuTab()
             { Key = "ModMenu_IpadScope_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Уменьшенный прицел"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadViewScope end, SetFunc = function(c,v) _G.LexusConfig.IpadViewScope = v return true end },
             { Key = "ModMenu_IpadScope_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора прицела (30-120)"), ExpandHandle = "ModMenu_IpadScope_Ex", MinValue = 30, MaxValue = 120, min = 30, max = 120, GetFunc = function() return _G.LexusState.CustomTextData.IpadViewScopeFOV or 60 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewScopeFOV = v return true end },
             { Key = "ModMenu_165FPS", UI = AliasMap.Switcher, Text = "Разблокировка 165 FPS", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.UnlockFPS == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; local on = (val == true or val == 1); if _G.LexusConfig then _G.LexusConfig.UnlockFPS = on end; if _G.Apply165FPSState then _G.Apply165FPSState(on) end; return true end },
-            { Key = "ModMenu_BugMan_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Растяжение экрана (Широкий персонаж)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.BugManEnable == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.BugManEnable = (val == true or val == 1) end; return true end },
-            { Key = "ModMenu_BugMan_Ratio", UI = AliasMap.Slider, Text = "   Степень растяжения", ExpandHandle = "ModMenu_BugMan_Ex", Min = 100, Max = 200, MinValue = 100, MaxValue = 200, min = 100, max = 200, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.BugManRatio) or 133 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.BugManRatio = tonumber(val) or 133 end return true end },
         }
 
         local StackSpeed = {
@@ -13164,7 +13161,7 @@ local function InstallMissingBypasses()
         end
     end)
 
-    -- silent install (no log output)
+    -- silent install
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
@@ -13443,7 +13440,7 @@ end
 -- Config: COUNTER_CONFIG.ini/.txt
 --   W, H, FONT, OFFX, OFFY, TEXTY, LABEL1, LABEL2
 -- =============================================================================
-local CHE_IMAGE_URLS = {}
+local CHE_IMAGE_URLS = {"https://files.catbox.moe/gggoq8.png"}
 local CHE_W, CHE_H, CHE_FONT = 420.0, 105.0, 20
 local CHE_OFFX, CHE_OFFY, CHE_TEXTY = 0.0, 0.0, 0.56
 local CHE_LBL1, CHE_LBL2 = "ИГРОКИ", "БОТЫ"
@@ -13459,10 +13456,7 @@ local cheCfgPaths = {
     "/sdcard/COUNTER/COUNTER_CONFIG.txt",
 }
 
-local cheCfgLoadedOnce = false
 local function cheLoadCfg()
-    if cheCfgLoadedOnce then return end
-    cheCfgLoadedOnce = true
     local f
     for _,p in ipairs(cheCfgPaths) do
         local ok, ff = pcall(io.open, p, "r")
@@ -13532,21 +13526,145 @@ local function cheSetBrush(widget, texture, tag, data)
 end
 
 local function cheApplyTexture(widget, urls, tag, data)
-    -- Disabled external catbox.moe AsyncTaskDownloadImage / Paks probing (caused AC telemetry bans); using native Border pill
-    if data then data.Loaded = true end
-    return true
+    if not g_vipserver_ESPValid(widget) then return end
+    local cached = cheTextureCache[tag]
+    if g_vipserver_ESPValid(cached) then
+        cheSetBrush(widget, cached, tag, data)
+        return
+    end
+    for _,path in ipairs(cheAssetPaths("ic_danger_enemy.png")) do
+        if cheFileExists(path) then
+            local tex = nil
+            pcall(function()
+                local util = package.loaded["common.asset_util"] or require("common.asset_util")
+                if util and util.GetAssetSync then tex = util.GetAssetSync(path) end
+            end)
+            if not g_vipserver_ESPValid(tex) then
+                pcall(function()
+                    if CGame and CGame.LoadObject then tex = CGame:LoadObject(path) end
+                end)
+            end
+            if g_vipserver_ESPValid(tex) and cheSetBrush(widget, tex, tag, data) then return end
+        end
+    end
+    local function tryDownload(i)
+        if i > #urls then return end
+        local url = urls[i]
+        local done = false
+        pcall(function()
+            local task = import("AsyncTaskDownloadImage") or import("/Script/UMG.AsyncTaskDownloadImage")
+            if task and task.DownloadImage then
+                local op = task.DownloadImage(url)
+                if op and op.OnSuccess then
+                    op.OnSuccess:Add(function(tex)
+                        if not done and g_vipserver_ESPValid(tex) then
+                            done = true
+                            cheSetBrush(widget, tex, tag, data)
+                        end
+                    end)
+                end
+                if op and op.OnFail then
+                    op.OnFail:Add(function() if not done then tryDownload(i + 1) end end)
+                end
+            end
+        end)
+        if not done then
+            pcall(function()
+                local mm = _G.ModuleManager or package.loaded["GameLua.GameCore.Module.ModuleManager"]
+                if not mm then pcall(function() mm = require("GameLua.GameCore.Module.ModuleManager") end) end
+                local mgr = nil
+                if mm and mm.GetModule and mm.CommonModuleConfig then
+                    mgr = mm.GetModule(mm.CommonModuleConfig.image_download_mgr)
+                end
+                if not mgr then pcall(function() mgr = require("client.slua.logic.image_download.image_download_mgr") end) end
+                if mgr and mgr.DownloadImageByHttpWrapper then
+                    mgr:DownloadImageByHttpWrapper(url,
+                        function(tex)
+                            if not done and g_vipserver_ESPValid(tex) then
+                                done = true
+                                cheSetBrush(widget, tex, tag, data)
+                            end
+                        end,
+                        function() if not done then tryDownload(i + 1) end end)
+                end
+            end)
+        end
+        if not done then
+            pcall(function()
+                local util = package.loaded["client.slua_ui_framework.util"]
+                if not util then pcall(function() util = require("client.slua_ui_framework.util") end) end
+                if util and util.SetTexture then
+                    util.SetTexture(widget, url, {sync=false, onDownloadSuccess=function(tex)
+                        if not done and g_vipserver_ESPValid(tex) then
+                            done = true
+                            cheSetBrush(widget, tex, tag, data)
+                        end
+                    end})
+                end
+            end)
+        end
+    end
+    tryDownload(1)
 end
+
+local ChetanCounter = {
+    bShowCounter = true,
+    Data = {
+        Img=nil, Slot=nil, TxtReal=nil, SlotReal=nil, TxtBot=nil, SlotBot=nil,
+        LastReal=-1, LastBot=-1, Loaded=false, BotLoaded=false,
+        LastRetry=0, bCreated=false, LastFont=nil,
+        LastLbl1=nil, LastLbl2=nil, LastTextY=nil,
+    },
+}
+_G.ChetanESP = ChetanCounter
+
+local function cheAddText(canvas, label, x, y)
+    local text = nil
+    pcall(function() text = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas) end)
+    if not g_vipserver_ESPValid(text) then return nil, nil end
+    local slot = nil
+    pcall(function()
+        text:SetText(label)
+        if text.Font then
+            local f = text.Font
+            f.Size = CHE_FONT
+            if f.OutlineSettings then
+                f.OutlineSettings.OutlineSize = 3.0
+                f.OutlineSettings.OutlineColor = g_vipserver_ESPColor(0,0,0,1)
+            end
+            text.Font = f
+        end
+        if text.SetFontSize then text:SetFontSize(CHE_FONT) end
+        text:SetJustification(1)
+        pcall(function() text:SetAutoWrapText(false) end)
+        pcall(function()
+            if SlateColor then
+                text:SetColorAndOpacity(SlateColor(g_vipserver_ESPColor(1,1,1,1)))
+            else
+                text:SetColorAndOpacity(g_vipserver_ESPColor(1,1,1,1))
+            end
+        end)
+        text:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+        slot = canvas:AddChildToCanvas(text)
+        if slot then
+            slot:SetAutoSize(true)
+            slot:SetAlignment(g_vipserver_ESPV2(0.5, 0.5))
+            slot:SetPosition(g_vipserver_ESPV2(x, y))
+            slot:SetZOrder(1010)
+        end
+    end)
+    return text, slot
+end
+
 local function cheCreate(canvas, centerX, topY)
     local d = ChetanCounter.Data
     if g_vipserver_ESPValid(d.Img) then return true end
     local img = nil
-    pcall(function() img = CGame:NewObjectFromPath("/Script/UMG.Border", canvas) end)
+    pcall(function() img = CGame:NewObjectFromPath("/Script/UMG.Image", canvas) end)
     if not g_vipserver_ESPValid(img) then return false end
-    pcall(function() img.ESPWidget = true end)
     local slot = nil
     pcall(function()
         img:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-        if img.SetBrushColor then img:SetBrushColor(g_vipserver_ESPColor(0.06, 0.07, 0.10, 0.78)) end
         slot = canvas:AddChildToCanvas(img)
         if not slot then return end
         slot:SetAutoSize(false)
@@ -13631,7 +13749,7 @@ function ChetanCounter.Update(realCount, botCount, canvas, centerX, topY)
         if g_vipserver_ESPValid(d.Img) and d.LastBgAlpha ~= bgAlpha then
             pcall(function()
                 if d.Img.SetRenderOpacity then d.Img:SetRenderOpacity(bgAlpha) end
-                if d.Img.SetBrushColor then d.Img:SetBrushColor(g_vipserver_ESPColor(0.06, 0.07, 0.10, 0.78 * bgAlpha)) end
+                if d.Img.SetColorAndOpacity then d.Img:SetColorAndOpacity(g_vipserver_ESPColor(1,1,1,bgAlpha)) end
             end)
             d.LastBgAlpha = bgAlpha
         end
@@ -15033,7 +15151,6 @@ local function g_vipserver_ESPCreateLine(color,parent)
     local border = nil
     pcall(function() border = CGame:NewObjectFromPath("/Script/UMG.Border", canvas) end)
     if not g_vipserver_ESPValid(border) then return nil end
-    pcall(function() border.ESPWidget = true end)
     pcall(function()
         border:SetBrushColor(color)
         border:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
@@ -15244,7 +15361,6 @@ local function g_vipserver_ESPCreateDecorationRoot(poolKind)
     local root=nil
     pcall(function() root=CGame:NewObjectFromPath("/Script/UMG.CanvasPanel",canvas) end)
     if not g_vipserver_ESPValid(root) then return nil end
-    pcall(function() root.ESPWidget = true end)
     local slot=nil
     pcall(function() slot=canvas:AddChildToCanvas(root) end)
     if not slot then g_vipserver_ESPDestroyWidgetData({Widget=root}) return nil end
@@ -15625,7 +15741,6 @@ local function g_vipserver_ESPCreateNameTag(isBot)
     local container, nameText, distanceText = nil, nil, nil
     pcall(function() container = CGame:NewObjectFromPath("/Script/UMG.CanvasPanel", canvas) end)
     if not g_vipserver_ESPValid(container) then return nil end
-    pcall(function() container.ESPWidget = true end)
     pcall(function() nameText = CGame:NewObjectFromPath("/Script/UMG.TextBlock", container) end)
     pcall(function() distanceText = CGame:NewObjectFromPath("/Script/UMG.TextBlock", container) end)
     if not g_vipserver_ESPValid(nameText) or not g_vipserver_ESPValid(distanceText) then
@@ -16056,10 +16171,6 @@ local function GrenadeGetRemaining(entity, info, firstSeen, now)
 end
 
 local function GrenadeHookEvents()
-    -- Safe read-only mode: do not hook GrenadeThrowComponent.__inner_impl or EventSystem grenade events (caused AC detections)
-    GrenadeESP.EventsHooked = true
-    GrenadeESP.ThrowHooked = true
-    if true then return end
     if not GrenadeESP.EventsHooked and EventSystem and type(EventSystem.registEvent) == "function" then
         GrenadeESP.EventsHooked = true
         local function onSpawnOrThrow(_, _, arg1, arg2)
@@ -16147,7 +16258,7 @@ end
 
 local function GrenadeScanWorldActors(now)
     if now < GrenadeESP.NextScanAt then return end
-    GrenadeESP.NextScanAt = now + 0.65
+    GrenadeESP.NextScanAt = now + 0.35
     if not GrenadeESP.Classes then
         GrenadeESP.Classes = {}
         for _, clsName in ipairs({"STExtraGrenadeBase", "STProjectileBase"}) do
@@ -16222,7 +16333,6 @@ local function GrenadeEnsureBanner(canvas)
     pcall(function()
         txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
         if not g_vipserver_ESPValid(txt) then return end
-        pcall(function() txt.ESPWidget = true end)
         slot = canvas:AddChildToCanvas(txt)
         if not slot then return end
         slot:SetAutoSize(true)
@@ -16258,7 +16368,6 @@ local function GrenadeEnsureItem(idx, canvas)
         pcall(function()
             local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
             if not g_vipserver_ESPValid(txt) then return end
-            pcall(function() txt.ESPWidget = true end)
             local slot = canvas:AddChildToCanvas(txt)
             if not slot then return end
             slot:SetAutoSize(true)
@@ -16366,7 +16475,8 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         end
         local wpn = nil
         pcall(function()
-            if pawn.WeaponManagerComponent then wpn = pawn.WeaponManagerComponent.CurrentWeaponReplicated end
+            if pawn.GetCurrentWeapon then wpn = pawn:GetCurrentWeapon() end
+            if not wpn and pawn.WeaponManagerComponent then wpn = pawn.WeaponManagerComponent.CurrentWeaponReplicated end
         end)
         if g_vipserver_ESPValid(wpn) then
             local wName = GrenadeExtractName(wpn)
@@ -16657,23 +16767,6 @@ local function g_vipserver_ESPUpdate()
     for index,item in ipairs(g_vipserver_ShotESP.Enemies) do
         if index>maxRendered then break end
         local c,key=item.Character,item.Key
-        pcall(function()
-            local eMesh = c and (c.Mesh or c.SkeletalMeshComponent)
-            if g_vipserver_ESPValid(eMesh) and eMesh.SetRelativeScale3D then
-                local targetScale = 1.0
-                if _G.LexusConfig and _G.LexusConfig.BugManEnable and _G.LexusState and _G.LexusState.CustomTextData then
-                    targetScale = 177.0 / (_G.LexusState.CustomTextData.BugManRatio or 133)
-                    if targetScale < 1.0 then targetScale = 1.0 end
-                    if targetScale > 2.0 then targetScale = 2.0 end
-                end
-                _G.__BugManLastScale = _G.__BugManLastScale or setmetatable({}, {__mode="k"})
-                if _G.__BugManLastScale[eMesh] ~= targetScale then
-                    local FV = import("Vector") or FVector
-                    if FV then eMesh:SetRelativeScale3D(FV(targetScale, targetScale, 1.0)) end
-                    _G.__BugManLastScale[eMesh] = targetScale
-                end
-            end
-        end)
         local headScreen,footScreen,onScreen=ESPShared.Events.Project(pc,c,g_vipserver_ShotESP)
         if onScreen then
             if renderedCount<maxRendered then
@@ -17207,7 +17300,6 @@ do
         C.Rings[spec.Key]=r -- own the partial widget before any native call can fail
         r.Widget=CGame:NewObjectFromPath("/Script/UMG.CanvasPanel",p)
         assert(valid(r.Widget),"circle container unavailable")
-        pcall(function() r.Widget.ESPWidget = true end)
         r.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
         r.Slot=p:AddChildToCanvas(r.Widget)
         local ok,a=pcall(function()return Anchors()end)
@@ -18539,7 +18631,9 @@ _G.AimTouch = function()
                         finalBonePos.Z = finalBonePos.Z + (vz * tof)
                     end
                 end
-                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
+                end
             end)
         end
 
@@ -18843,7 +18937,6 @@ local function CreateCreditText()
 
       local hud = require("game_frontend_hud")
       if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
-        pcall(function() txt.ESPWidget = true end)
         hud.AddToContainer(UIContainers.Top, txt, 9999)
       end
 
@@ -19692,7 +19785,9 @@ A.AimTouch = function()
                         finalBonePos.Z = finalBonePos.Z + (vz * tof)
                     end
                 end
-                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
+                end
             end)
         end
 
@@ -21144,7 +21239,9 @@ A.AimTouch = function()
                     finalBonePos.Y = finalBonePos.Y + oy
                     finalBonePos.Z = finalBonePos.Z + oz
                 end
-                -- Disabled artificial Z lift >100m (caused aiming above head at distance)
+                if distCm > 10000 then
+                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
+                end
             end)
         end
 
