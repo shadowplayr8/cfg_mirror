@@ -1516,6 +1516,420 @@ local function InstallLakichMergedWatcher()
     pcall(runWatchPass)
 end
 
+
+-- ============================================================================
+-- GOKUBA / AKMOD LOW-OVERHEAD BYPASS (from game_patch_4.7.0.21758.pak)
+-- Lazy 10s heartbeat re-arm + Gokuba.ForwardFeature short-circuit (anti-lag)
+-- ============================================================================
+local function InstallGokubaAkmodBypass()
+    if _G.__GOKUBA_AKMOD_LOADED then return end
+    _G.__GOKUBA_AKMOD_LOADED = true
+
+    local AK_HEARTBEAT_SEC = 10.0
+    local AK_LAZY_REARM = true
+    local AK_TEA_KEY = "7vu#CH5aJjs1Jjj5"
+
+    local AK_BLOCKED_REPORTS = {
+        report_unrealnet_exception = true,
+        report_dh_calc_key_error = true,
+        report_client_net_continuous_saturate = true,
+        report_player_ip = true,
+        report_unrealnet_clientstats = true,
+        shutdown_after_error = true,
+        report_hawkeye_patrol = true,
+        report_client_memory_dump = true,
+        report_client_hook_detected = true,
+        report_client_lua_tamper = true,
+        report_integrity_check = true,
+        report_signature_mismatch = true,
+        report_pak_hash_mismatch = true,
+        report_ds_saturation = true,
+        report_frame_anomaly = true,
+        report_device_fingerprint_mismatch = true,
+        send_godzilla_ban_req = true,
+        send_access_restriction_req = true,
+        report_abnormal_hit = true,
+        report_bullet_trace = true,
+        report_magic_bullet = true,
+        report_aimbot = true,
+        report_speedhack = true,
+        report_wallhack = true,
+    }
+
+    local akHookedFns = setmetatable({}, { __mode = "k" })
+    local function markHooked(fn)
+        if type(fn) == "function" then akHookedFns[fn] = true end
+        return fn
+    end
+
+    local function getLoadedOrGlobal(modPath, globalKey)
+        if package and package.loaded and type(package.loaded[modPath]) == "table" then
+            return package.loaded[modPath]
+        end
+        if globalKey and type(_G[globalKey]) == "table" then
+            return _G[globalKey]
+        end
+        return nil
+    end
+
+    local function isReportBlocked(pktName)
+        if not isBypassActive() or not pktName then return false end
+        return AK_BLOCKED_REPORTS[tostring(pktName)] == true
+    end
+
+    local function hookNetUtil()
+        local nu = _G.NetUtil
+        if type(nu) ~= "table" then return false end
+        if nu._AKHooked then return true end
+        if type(nu.SendPacket) == "function" then
+            local origSendPacket = nu.SendPacket
+            nu.SendPacket = markHooked(function(pname, ...)
+                if isReportBlocked(pname) then return nil end
+                return origSendPacket(pname, ...)
+            end)
+        end
+        if type(nu.SendPkg) == "function" then
+            local origSendPkg = nu.SendPkg
+            nu.SendPkg = markHooked(function(pname, ...)
+                if isReportBlocked(pname) then return nil end
+                return origSendPkg(pname, ...)
+            end)
+        end
+        nu._AKHooked = true
+        return true
+    end
+
+    local function hookGokuba()
+        local gok = getLoadedOrGlobal("GameLua.Mod.BaseMod.Client.Security.Gokuba", "GokubaLogic")
+        if type(gok) ~= "table" then return false end
+        gok.ForwardFeature = markHooked(function(self, ...)
+            if not isBypassActive() then return end
+            local nu = _G.NetUtil
+            if type(nu) == "table" and type(nu.SendPkg) == "function" then
+                pcall(nu.SendPkg, "battle_client_sync_allstar_auth_check_result_req", 1, 0, 2, 3, 4, 5)
+            end
+        end)
+        return true
+    end
+
+    local function hookLobbyHandler()
+        local lh = getLoadedOrGlobal("client.network.Protocol.LobbyHandler", "LobbyHandler")
+        if type(lh) ~= "table" then return false end
+        lh.on_posidon_update_ntf = markHooked(function() end)
+        lh.on_on_hades_update_ntf = markHooked(function(self)
+            pcall(function()
+                if _G.slua and _G.slua.LuaArchiverEncode and _G.LuaStateWrapper and _G.LuaStateWrapper.Client and _G.LuaStateWrapper.Client.Tea2Encrypt then
+                    local payload = _G.LuaStateWrapper.Client.Tea2Encrypt(_G.slua.LuaArchiverEncode({}), AK_TEA_KEY)
+                    if type(lh.send_on_hades_update_rsp) == "function" then
+                        lh.send_on_hades_update_rsp(payload)
+                    end
+                end
+            end)
+        end)
+        lh.on_on_zeus_update_ntf = markHooked(function(self, ...)
+            pcall(function()
+                if _G.slua and _G.slua.LuaArchiverEncode and _G.LuaStateWrapper and _G.LuaStateWrapper.Client and _G.LuaStateWrapper.Client.Tea2Encrypt then
+                    local payload = _G.LuaStateWrapper.Client.Tea2Encrypt(_G.slua.LuaArchiverEncode({}), AK_TEA_KEY)
+                    if type(lh.send_on_zeus_update_rsp) == "function" then
+                        lh.send_on_zeus_update_rsp(payload)
+                    end
+                end
+            end)
+        end)
+        return true
+    end
+
+    local function hookPakMonitor()
+        local lm = getLoadedOrGlobal("client.logic.login.login_module", nil)
+        if type(lm) ~= "table" then return false end
+        lm.PakMonitorStart = markHooked(function() end)
+        return true
+    end
+
+    local function hookTss()
+        local tss = _G.Tss
+        if type(tss) ~= "table" then return false end
+        tss.GetUserTag4Lua = markHooked(function() return "" end)
+        tss.GetDeviceFeature = markHooked(function() return "VALID_DEVICE" end)
+        tss.EigenArrayObfuscationVerify = markHooked(function() return "VALID" end)
+        tss.SendEigeninfoData = markHooked(function() return 0 end)
+        tss.SaveSendEigeninfoCode = markHooked(function() end)
+        tss.SendEigeninfo = markHooked(function() return 0 end)
+        return true
+    end
+
+    local function hookCrewSafety()
+        local cs = getLoadedOrGlobal("client.slua.umg.complaint.crew_safety_detection_base", nil)
+        if type(cs) ~= "table" then return false end
+        cs.PerformCheckWithObfuscation = markHooked(function(self)
+            if type(self) == "table" and type(self.SendCheckResult) == "function" then
+                pcall(self.SendCheckResult, self, "SAFE_OBFUSCATION")
+            end
+        end)
+        cs.PerformCheckWithoutObfuscation = markHooked(function(self)
+            if type(self) == "table" and type(self.SendCheckResult) == "function" then
+                pcall(self.SendCheckResult, self, 1, 0, 2, 3, 4, 5)
+            end
+        end)
+        return true
+    end
+
+    local function hookGameplayCB()
+        local cb = _G.GameplayCallbacks
+        if type(cb) ~= "table" then return false end
+        local noop = markHooked(function() end)
+        for _, fnName in ipairs({
+            "ReportPlayerIP", "SendClientStats", "ReportPlayerFramePingRecord",
+            "OnDSConnectionSaturated", "ReportDSNetSaturation", "ReportNetContinuousSaturate",
+            "ReportDSNetRate", "SendDSErrorLogToLobby", "SendDSHawkEyePatrolLogToLobby"
+        }) do
+            cb[fnName] = noop
+        end
+        cb.SendTssSdkAntiDataToLobby = markHooked(function(...)
+            local nu = _G.NetUtil
+            if type(nu) == "table" and type(nu.SendPacket) == "function" then
+                pcall(nu.SendPacket, "on_tss_sdk_anti_data", { ErrorCode = 0, ReportLog = "" })
+            end
+        end)
+        return true
+    end
+
+    local function hookPuffer()
+        local pf = getLoadedOrGlobal("client.slua.logic.download.puffer.logic_puffer_common", nil)
+        if type(pf) ~= "table" then return false end
+        pf._GetKickOutList = markHooked(function() return {} end)
+        pf.HandleKickOutList = markHooked(function() end)
+        return true
+    end
+
+    local function installDebugAndDumpShield()
+        pcall(function()
+            if type(debug) == "table" and type(debug.getinfo) == "function" and not debug._concealedGetinfo then
+                local origGetinfo = debug.getinfo
+                local concealed = function(fn, what)
+                    local res = origGetinfo(fn, what)
+                    if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
+                        res.source = "=[C]"
+                        res.short_src = "[C]"
+                        res.what = "C"
+                        res.linedefined = -1
+                        res.lastlinedefined = -1
+                    end
+                    return res
+                end
+                debug._concealedGetinfo = concealed
+                debug.getinfo = concealed
+            end
+        end)
+        pcall(function()
+            if not _G._akDumpShielded and type(string) == "table" and type(string.dump) == "function" then
+                local origDump = string.dump
+                string.dump = function(fn, strip)
+                    if type(fn) == "function" and akHookedFns[fn] then
+                        return origDump(function() end, true)
+                    end
+                    return origDump(fn, strip)
+                end
+                _G._akDumpShielded = true
+            end
+        end)
+    end
+
+    local function needsRearm()
+        if not (_G.NetUtil and _G.NetUtil._AKHooked) then return true end
+        local lh = getLoadedOrGlobal("client.network.Protocol.LobbyHandler", "LobbyHandler")
+        if lh and lh.on_posidon_update_ntf and type(debug) == "table" and type(debug.getinfo) == "function" then
+            local ok, info = pcall(debug.getinfo, lh.on_posidon_update_ntf, "S")
+            if ok and type(info) == "table" and info.short_src ~= "[C]" and info.short_src ~= "=[C]" then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function installProcMapsShield()
+        if _G.__AK_PROC_SHIELDED then return end
+        _G.__AK_PROC_SHIELDED = true
+        pcall(function()
+            if type(io) ~= "table" or type(io.open) ~= "function" then return end
+            local origOpen = io.open
+            local badMapTokens = {
+                "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
+                "zygisk", "magisk", "substrate", "gameguardian", "cheatengine"
+            }
+            local function isSuspiciousLine(line)
+                local low = line:lower()
+                for i = 1, #badMapTokens do
+                    if low:find(badMapTokens[i], 1, true) then return true end
+                end
+                return false
+            end
+            io.open = markHooked(function(path, mode)
+                local f, err = origOpen(path, mode)
+                if not f or not isBypassActive() or type(path) ~= "string" then
+                    return f, err
+                end
+                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true)) then
+                    local okR, content = pcall(f.read, f, "*a")
+                    pcall(f.close, f)
+                    if not okR or type(content) ~= "string" then
+                        return origOpen(path, mode)
+                    end
+                    local clean = {}
+                    for line in content:gmatch("[^\n]+") do
+                        if not isSuspiciousLine(line) then
+                            clean[#clean + 1] = line
+                        end
+                    end
+                    local out = table.concat(clean, "\n")
+                    local pos = 1
+                    return {
+                        read = function(_, fmt)
+                            if fmt == "*a" or fmt == "*all" then
+                                if pos > #out then return nil end
+                                local s = out:sub(pos)
+                                pos = #out + 1
+                                return s
+                            elseif fmt == "*l" or fmt == nil then
+                                if pos > #out then return nil end
+                                local nl = out:find("\n", pos, true)
+                                if nl then
+                                    local s = out:sub(pos, nl - 1)
+                                    pos = nl + 1
+                                    return s
+                                end
+                                local s = out:sub(pos)
+                                pos = #out + 1
+                                return s
+                            end
+                            return nil
+                        end,
+                        lines = function(self)
+                            return function() return self:read("*l") end
+                        end,
+                        close = function() return true end,
+                    }
+                end
+                return f, err
+            end)
+        end)
+    end
+
+    local function tuneLuaGC()
+        pcall(function()
+            if type(collectgarbage) == "function" then
+                collectgarbage("setpause", 160)
+                collectgarbage("setstepmul", 220)
+            end
+        end)
+    end
+
+    local function applyAll()
+        if not isBypassActive() then return end
+        tuneLuaGC()
+        installDebugAndDumpShield()
+        installProcMapsShield()
+        pcall(hookNetUtil)
+        pcall(hookGokuba)
+        pcall(hookLobbyHandler)
+        pcall(hookPakMonitor)
+        pcall(hookTss)
+        pcall(hookCrewSafety)
+        pcall(hookGameplayCB)
+        pcall(hookPuffer)
+    end
+
+    applyAll()
+
+    -- Lazy heartbeat re-arm (10s interval) instead of per-frame scanning
+    pcall(function()
+        local okT, ticker = pcall(require, "common.time_ticker")
+        if okT and type(ticker) == "table" and type(ticker.AddTimerLoop) == "function" then
+            if _G.__AKMOD_TIMER and type(ticker.RemoveTimer) == "function" then
+                pcall(ticker.RemoveTimer, _G.__AKMOD_TIMER)
+            end
+            _G.__AKMOD_TIMER = ticker.AddTimerLoop(AK_HEARTBEAT_SEC, function()
+                if AK_LAZY_REARM and needsRearm() then
+                    applyAll()
+                end
+            end, -1)
+        end
+    end)
+end
+
+
+local function ShowBypassActiveBanner6s()
+    if _G.__AYE641_BP_BANNER_SHOWN then return end
+    if not (_G.__GOKUBA_AKMOD_LOADED and isBypassActive()) then return end
+    _G.__AYE641_BP_BANNER_SHOWN = true
+    pcall(function()
+        if type(_G.Notify) == "function" then
+            pcall(_G.Notify, "Bypass Active @aye641")
+        end
+        local okHud, hud = pcall(require, "game_frontend_hud")
+        local txt = CGame and CGame.NewObjectFromPath and CGame:NewObjectFromPath("/Script/UMG.TextBlock")
+        if not (okHud and hud and hud.AddToContainer and UIContainers and UIContainers.Top and txt and slua and slua.isValid(txt)) then
+            return
+        end
+        hud.AddToContainer(UIContainers.Top, txt, 9999)
+        txt:SetText("Bypass Active @aye641")
+        if FSlateColor and FLinearColor then
+            txt:SetColorAndOpacity(FSlateColor(FLinearColor(0.2, 1.0, 0.35, 1.0)))
+        end
+        if txt.Font then
+            local font = txt.Font
+            font.Size = 11
+            font.TypefaceFontName = "Bold"
+            txt.Font = font
+        end
+        local WidgetLayoutLibrary = import("WidgetLayoutLibrary")
+        if WidgetLayoutLibrary then
+            local slot = WidgetLayoutLibrary.SlotAsCanvasSlot(txt)
+            if slot then
+                slot:SetAnchors(FAnchors(0.5, 0.0, 0.5, 0.0))
+                slot:SetAlignment(FVector2D(0.5, 0.0))
+                slot:SetPosition(FVector2D(0, 35))
+                slot:SetSize(FVector2D(320, 32))
+            end
+        end
+        if UEnums and UEnums.ESlateVisibility then
+            txt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+        end
+        local okT, ticker = pcall(require, "common.time_ticker")
+        if okT and ticker and type(ticker.AddTimerOnce) == "function" then
+            ticker.AddTimerOnce(6.0, function()
+                pcall(function()
+                    if slua.isValid(txt) then
+                        if type(txt.RemoveFromParent) == "function" then
+                            txt:RemoveFromParent()
+                        elseif UEnums and UEnums.ESlateVisibility then
+                            txt:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
+                        end
+                    end
+                end)
+            end)
+        end
+    end)
+end
+
+local function DisableNativePakMountChecksEarly()
+    pcall(function()
+        local ksl = import("KismetSystemLibrary")
+        local world = slua and slua.getWorld and slua.getWorld()
+        if ksl and type(ksl.ExecuteConsoleCommand) == "function" and world then
+            for _, cmd in ipairs({
+                "pak.FileCRCGuard.EnableObbFiles 0",
+                "pak.FileCRCGuard.EnableDownloadedPaks 0",
+                "pak.FileCRCGuard.EnableMountedPaks 0",
+                "r.CheckLocalPakContentHashTrue 0",
+                "r.OpenLocalHashPakCheck 0"
+            }) do
+                pcall(ksl.ExecuteConsoleCommand, world, cmd, nil)
+            end
+        end
+    end)
+end
+
 _G.WHABypass = {
     Init = function()
         InstallUltimateWallhackBypass()
@@ -1525,6 +1939,9 @@ _G.WHABypass = {
         InstallUnifiedSecurityBypass()
         InstallZaletikMagicBypass()
         InstallLakichMergedWatcher()
+        InstallGokubaAkmodBypass()
+        DisableNativePakMountChecksEarly()
+        ShowBypassActiveBanner6s()
     end
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
@@ -1910,8 +2327,9 @@ function _G.InitModMenuTab()
     end
 
     local LocUtil = _G.LocUtil
-    if not LocUtil and package.loaded["client.common.LocUtil"] then
-        LocUtil = require("client.common.LocUtil")
+    if not LocUtil then
+        local okLoc, loadedLoc = pcall(require, "client.common.LocUtil")
+        if okLoc and type(loadedLoc) == "table" then LocUtil = loadedLoc end
     end
     
     -- 1. TẠO BẢNG ID ẢO VỚI TEXT MỚI (Hỗ trợ 2 ngôn ngữ)
@@ -1953,11 +2371,14 @@ function _G.InitModMenuTab()
         LocUtil._IsModMenuHooked_V2 = true
     end
 
-    local SettingPageDefine = require("client.logic.NewSetting.SettingPageDefine")
-    local SettingCatalog = require("client.logic.NewSetting.SettingCatalog")
+    local okPD, SettingPageDefine = pcall(require, "client.logic.NewSetting.SettingPageDefine")
+    local okSC, SettingCatalog = pcall(require, "client.logic.NewSetting.SettingCatalog")
+    local okAM, AliasMap = pcall(require, "client.slua.umg.NewSetting.Item.AliasMap")
+    if not (okPD and type(SettingPageDefine) == "table" and okSC and type(SettingCatalog) == "table" and okAM and type(AliasMap) == "table") then
+        return
+    end
     
     if not SettingPageDefine.ModMenu then
-        local AliasMap = require("client.slua.umg.NewSetting.Item.AliasMap")
         
         -- Kept features: ESP (former ESP2), iPad View, Fast Speed, Premium Aim, Skins.
         -- Former ESP2 is the sole main ESP category (all existing controls).
@@ -3285,11 +3706,7 @@ end
 -- File load par turant license check (BeginPlay ka wait nahi)
 pcall(function()
     local okT2, tkr2 = pcall(require, "common.time_ticker")
-    if okT2 and tkr2 and tkr2.AddTimerOnce then
-        tkr2.AddTimerOnce(1.5, function()
-            if _G.License_Validate then _G.License_Validate(function() end) end
-        end)
-    end
+    if _G.License_Validate then pcall(_G.License_Validate, function() end) end
 end)
 
 -- Old autostart ab FastTick polling se handle hota hai (duplicate loop avoid)
@@ -3334,7 +3751,21 @@ pcall(function()
             require("common.time_ticker").AddTimerOnce(1.0, TryInitSystems)
         end
     end
-    require("common.time_ticker").AddTimerOnce(0.5, TryInitSystems)
+    pcall(TryInitSystems)
+    local menuRetries = 0
+    local function EnsureModMenuLoaded()
+        if _G.ModMenuInitialized then return end
+        if type(_G.InitModMenuTab) == "function" then pcall(_G.InitModMenuTab) end
+        if _G.ModMenuInitialized then return end
+        menuRetries = menuRetries + 1
+        if menuRetries < 24 then
+            local okT, ticker = pcall(require, "common.time_ticker")
+            if okT and ticker and type(ticker.AddTimerOnce) == "function" then
+                ticker.AddTimerOnce(0.5, EnsureModMenuLoaded)
+            end
+        end
+    end
+    pcall(EnsureModMenuLoaded)
 end)
 
 -- ==============================================================================
@@ -17419,7 +17850,7 @@ _G.XthrlenState.CustomTextData.AimTouchScopePrio   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeBone   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeCond   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeSpeed  = _G.LunarFeatures.Settings.AimSpeed
-_G.XthrlenState.CustomTextData.AimTouchScopeDist   = 120
+_G.XthrlenState.CustomTextData.AimTouchScopeDist   = 400
 _G.XthrlenState.CustomTextData.AimTouchScopeFOV    = 30
 _G.XthrlenState.CustomTextData.AimTouchScopePred   = 0
 
@@ -18179,7 +18610,7 @@ local function CreateCreditText()
       end
 
       -- Isme [ ] pehle se theek dikh rahe the, isliye wahi rakha hai
-      txt2:SetText("LikotarfCfg V1")
+      txt2:SetText("LikotarfCfg V3")
       txt2:SetColorAndOpacity(FSlateColor(FLinearColor(0.65, 0.2, 1, 1)))  -- PURPLE
 
       if txt2.Font then
@@ -18604,9 +19035,10 @@ A.AimTouch = function()
         -- V9.4/V9.5: idle aim permission. Sniper = ADS with a sniper rifle,
         -- shotgun = any shotgun (hipfire preferred). Both run without firing.
         local idleSettings=A.Settings
-        local sniperIdle=idleSettings.AimSniperScope==true and isSniper and isADS
-        local shotgunIdle=idleSettings.AimShotgun==true and isShotgun
-        if (not isFiring) and (not sniperIdle) and (not shotgunIdle) then return end
+        local sniperIdle=idleSettings.AimSniperScope==true and isSniper and isADS and (not isFiring)
+        local shotgunIdle=idleSettings.AimShotgun==true and isShotgun and (not isFiring)
+        local allowAim = isFiring or sniperIdle or shotgunIdle
+        if not allowAim then return end
 
         -- V9.6: idle modes glide instead of snapping. Reset the smoothing state
         -- as soon as both idle modes are off so firing aim stays untouched.
@@ -18713,6 +19145,7 @@ A.AimTouch = function()
             igBot = A.Config.AimTouchHipIgBot
         end
 
+        if isADS and maxDistMeters < 400 then maxDistMeters = 400 end
         local currentMaxDist = maxDistMeters * 100
         -- V9.6: reuse the scan briefly in idle modes. Rescanning every actor at
         -- 100 Hz is what made the lock stutter on crowded maps.
@@ -19045,15 +19478,15 @@ A.AimTouch = function()
         end
         A.AimLastClock=now
         local smoothVal=math.max(1,math.min(20,tonumber(aimSettings.AimSmooth) or 1))
-        local smoothFactor=1.0/(1.0+(smoothVal-1.0)*0.28)
+        local smoothFactor=1.0/(1.0+(smoothVal-1.0)*0.16)
         local normalized=A.Clamp(speedVal,1,200,100)/200.0
-        local strength=(0.14+0.52*normalized)*smoothFactor
-        local maxTurnRate=(45.0+180.0*normalized)*smoothFactor
-        local alphaCap=0.68
+        local strength=(0.28+0.60*normalized)*smoothFactor
+        local maxTurnRate=(110.0+320.0*normalized)*smoothFactor
+        local alphaCap=0.85
         if isZoomScope then
-            local zoomScale=math.max(0.22,math.min(1.0,camFOV/55.0))
-            strength=math.min(0.75,strength*(0.85+(1.0-zoomScale)*0.65))
-            maxTurnRate=math.max(25.0,maxTurnRate*zoomScale)
+            local zoomScale=math.max(0.35,math.min(1.0,camFOV/55.0))
+            strength=math.min(0.88,strength*(0.95+(1.0-zoomScale)*0.55))
+            maxTurnRate=math.max(55.0,maxTurnRate*zoomScale)
         end
         if smoothIdle then
             -- V9.6: fast but continuous. Moderate alpha + a turn-rate cap gives
@@ -20268,57 +20701,16 @@ A.AimTouch = function()
                 local dyC = (tonumber(tPos.Y) or 0) - (tonumber(camLoc.Y) or 0)
                 local dzC = (tonumber(tPos.Z) or 0) - (tonumber(camLoc.Z) or 0)
                 local distSqC = dxC*dxC + dyC*dyC + dzC*dzC
-                local isCloseRange = distSqC < (1800.0 * 1800.0)
-                local cacheTTL = isCloseRange and 0.02 or 0.05
+                local isCloseRange = distSqC < (3200.0 * 3200.0)
+                local cacheTTL = isCloseRange and 0.015 or 0.04
                 A.VisibilityCache = A.VisibilityCache or {}
                 if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > cacheTTL then
                     local isHidden = true
-                    local traced = false
                     pcall(function()
-                        local KSL = import("KismetSystemLibrary")
-                        local world = slua and slua.getWorld and slua.getWorld()
-                        local FV = _G.FVector or import("Vector")
-                        if KSL and KSL.LineTraceSingle and world and FV then
-                            local eyeStart = camLoc
-                            if isCloseRange then
-                                local pHead = (player.GetBonePos and player:GetBonePos("head", {X=0, Y=0, Z=0}))
-                                    or (type(player.GetSocketLocation) == "function" and player:GetSocketLocation("head"))
-                                if pHead and ((tonumber(pHead.X) or 0) ~= 0 or (tonumber(pHead.Y) or 0) ~= 0) then
-                                    eyeStart = pHead
-                                end
-                            end
-                            local startV = FV(tonumber(eyeStart.X) or 0, tonumber(eyeStart.Y) or 0, tonumber(eyeStart.Z) or 0)
-                            local endV = FV(tonumber(tPos.X) or 0, tonumber(tPos.Y) or 0, tonumber(tPos.Z) or 0)
-                            local ignoreArr = slua.Array(UEnums.EPropertyClass.Object, import("Actor"))
-                            ignoreArr:Add(player)
-                            ignoreArr:Add(target)
-                            if slua.isValid(weapon) then ignoreArr:Add(weapon) end
-                            local hitRes = nil
-                            pcall(function() local FHR = import("HitResult"); if FHR then hitRes = FHR() end end)
-                            local traceChan = (UEnums and UEnums.ETraceTypeQuery and UEnums.ETraceTypeQuery.TraceTypeQuery1) or 0
-                            local drawNone = (UEnums and UEnums.EDrawDebugTrace and UEnums.EDrawDebugTrace.None) or 0
-                            local bHit = KSL.LineTraceSingle(world, startV, endV, traceChan, false, ignoreArr, drawNone, hitRes, true)
-                            if type(bHit) == "boolean" then
-                                traced = true
-                                isHidden = bHit
-                            end
+                        if pc:LineOfSightTo(target) then
+                            isHidden = false
                         end
                     end)
-                    if not traced then
-                        pcall(function()
-                            if isCloseRange then
-                                local pHead = (player.GetBonePos and player:GetBonePos("head", {X=0, Y=0, Z=0}))
-                                    or (type(player.GetSocketLocation) == "function" and player:GetSocketLocation("head"))
-                                if pHead and ((tonumber(pHead.X) or 0) ~= 0 or (tonumber(pHead.Y) or 0) ~= 0) then
-                                    if pc:LineOfSightTo(target, pHead, false) then isHidden = false end
-                                else
-                                    if pc:LineOfSightTo(target) then isHidden = false end
-                                end
-                            else
-                                if pc:LineOfSightTo(target) then isHidden = false end
-                            end
-                        end)
-                    end
                     A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
                 end
                 if A.VisibilityCache[tId].hidden then break end
