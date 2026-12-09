@@ -2096,22 +2096,31 @@ _G.SaveModSettings = function()
         local parts = {"return {\nLexusConfig = {\n"}
         local function sortedKeys(tbl)
             local ks = {}
-            for k in pairs(tbl or {}) do ks[#ks+1] = tostring(k) end
+            for k in pairs(tbl or {}) do
+                if type(k) == "string" then ks[#ks+1] = k end
+            end
             table.sort(ks)
             return ks
         end
+        local function serializePrimitive(v)
+            if type(v) == "boolean" then return tostring(v) end
+            if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
+                return string.format("%.17g", v)
+            end
+            return nil
+        end
         for _, k in ipairs(sortedKeys(_G.LexusConfig)) do
-            local v = _G.LexusConfig[k]
-            if type(v) == "boolean" or type(v) == "number" then
-                parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
+            local encoded = serializePrimitive(_G.LexusConfig[k])
+            if encoded then
+                parts[#parts+1] = string.format("  [%q] = %s,\n", k, encoded)
             end
         end
         parts[#parts+1] = "},\nCustomTextData = {\n"
         if _G.LexusState and _G.LexusState.CustomTextData then
             for _, k in ipairs(sortedKeys(_G.LexusState.CustomTextData)) do
-                local v = _G.LexusState.CustomTextData[k]
-                if type(v) == "boolean" or type(v) == "number" then
-                    parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
+                local encoded = serializePrimitive(_G.LexusState.CustomTextData[k])
+                if encoded then
+                    parts[#parts+1] = string.format("  [%q] = %s,\n", k, encoded)
                 end
             end
         end
@@ -2120,9 +2129,9 @@ _G.SaveModSettings = function()
             if type(tbl) ~= "table" then return end
             parts[#parts+1] = "  " .. tblName .. " = {\n"
             for _, k in ipairs(sortedKeys(tbl)) do
-                local v = tbl[k]
-                if type(v) == "boolean" or type(v) == "number" then
-                    parts[#parts+1] = "    [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
+                local encoded = serializePrimitive(tbl[k])
+                if encoded then
+                    parts[#parts+1] = string.format("    [%q] = %s,\n", k, encoded)
                 end
             end
             parts[#parts+1] = "  },\n"
@@ -2139,17 +2148,19 @@ _G.SaveModSettings = function()
         parts[#parts+1] = "}\n}"
         local data = table.concat(parts)
         
-        -- Chống giật lag: Chỉ tiến hành ghi file nếu bạn có thay đổi cấu hình
+        -- Skip unchanged data only after a previous write actually succeeded.
         if data == _G.LastConfigSaveStr then return end
-        _G.LastConfigSaveStr = data
 
         local paths = GetConfigPaths(ConfigFileName)
         for _, path in ipairs(paths) do
             local file = io.open(path, "w")
             if file then
-                file:write(data)
-                file:close()
-                break
+                local writeOK = file:write(data)
+                local closeOK = file:close()
+                if writeOK and closeOK then
+                    _G.LastConfigSaveStr = data
+                    return
+                end
             end
         end
     end)
