@@ -1,3 +1,126 @@
+-- Aye641 Safe Match Lifecycle BP
+do
+local parent=_G
+local runtimeKey='Aye641SafeMatch'
+if parent[runtimeKey] then return true end
+local R={phase='waiting_match',ready=false,loaded=false,errors=0};parent[runtimeKey]=R
+local realRequire=require
+local pack=table.pack or function(...)return{n=select('#',...),...}end
+local unpack=table.unpack or unpack
+local env=setmetatable({},{__index=parent});env._G=env
+local ticker=nil
+local function report(stage,err)
+ R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
+ pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
+end
+local function valid(object)
+ if object==nil then return false end
+ if parent.slua and type(parent.slua.isValid)=='function'then
+  local ok,yes=pcall(parent.slua.isValid,object);return ok and yes==true
+ end
+ return false
+end
+local function context()
+ local status=parent.GameStatus
+ if not status or type(status.IsInFightingStatus)~='function'then R.waitReason='game_status_unavailable';return nil end
+ local ok,fighting=pcall(status.IsInFightingStatus)
+ if not ok or fighting~=true then R.waitReason='not_in_match';return nil end
+ local yes,gd=pcall(realRequire,'GameLua.GameCore.Data.GameplayData')
+ if not yes or not gd then R.waitReason='gameplay_data_unavailable';return nil end
+ local pawn,pc,world
+ pcall(function()pawn=gd.GetPlayerCharacter()end)
+ pcall(function()pc=gd.GetPlayerController()end)
+ pcall(function()world=parent.slua.getWorld()end)
+ if not valid(pawn)or not valid(pc)or not valid(world)then R.waitReason='waiting_match_objects';return nil end
+ R.waitReason=nil;return world,pc
+end
+local function active()
+ if not R.ready then return false end
+ local world,pc=context();return world~=nil and world==R.world and pc==R.pc
+end
+env.__Aye641MatchActive=active
+local tickerProxy=nil
+local function guarded(callback,once)
+ return function(...)
+  if active()then return callback(...)end
+  if once and ticker and ticker.AddTimerOnce then
+   local args=pack(...)
+   ticker.AddTimerOnce(.5,function()return guarded(callback,true)(unpack(args,1,args.n))end)
+  end
+ end
+end
+env.require=function(name)
+ local result=realRequire(name)
+ if name~='common.time_ticker'then return result end
+ if tickerProxy then return tickerProxy end
+ ticker=result
+ tickerProxy=setmetatable({},{__index=result})
+ for _,method in ipairs({'AddTimerOnce','AddTimerLoop','AddTimer'})do
+  if type(result[method])=='function'then
+   local methodName=method
+   tickerProxy[methodName]=function(...)
+    local args=pack(...)
+    for i=1,args.n do if type(args[i])=='function'then args[i]=guarded(args[i],methodName=='AddTimerOnce')end end
+    return result[methodName](unpack(args,1,args.n))
+   end
+  end
+ end
+ return tickerProxy
+end
+env.__MatchAddGameTimer=function(owner,delay,repeating,callback,...)
+ if not valid(owner)or type(callback)~='function'then return nil end
+ local function safeCallback(...)
+  if active()and valid(owner)then return callback(...)end
+ end
+ return owner:AddGameTimer(delay,repeating,safeCallback,...)
+end
+local function call(fn,...)
+ if type(fn)=='function'then local ok,why=pcall(fn,...);if not ok then report('cleanup',why)end end
+end
+local saved={}
+local function freeze(config)
+ if type(config)~='table'then return end
+ local snapshot={};for key,value in pairs(config)do if type(value)=='boolean'then snapshot[key]=value;config[key]=false end end
+ saved[#saved+1]={config=config,snapshot=snapshot}
+end
+local function clearMenu()
+ local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
+ if ok and defs then R.menuPage=defs.ModMenu;defs.ModMenu=nil end
+ local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
+ if yes and type(catalog)=='table'then for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end end
+end
+local function hideCredits()
+ call(env.__Aye641HideCredits)
+ call(env.CleanUpPermanentDungCu)
+end
+local function leave()
+ R.ready=false;R.phase='lobby';saved={}
+ freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
+ call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
+ local f=env.LunarFeatures
+ if f then
+  freeze(f.Settings)
+  for _,key in ipairs({'Aim2','Magic','Wall','CircleHUD'})do if f[key]then call(f[key].Stop)end end
+ end
+ for _,key in ipairs({'Aye641AimV2','Aye641AimV3'})do local a=env[key];if a then freeze(a.Settings);call(a.Sync)end end
+ local n=env.Aye641NewFeatures
+ if n then freeze(n.Settings);call(n.Stop)end
+ call(env.__VIPShotESPCleanup)
+ hideCredits();clearMenu()
+end
+local function resume()
+ for _,record in ipairs(saved)do for key,value in pairs(record.snapshot)do record.config[key]=value end end;saved={}
+ local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
+ if ok and defs and R.menuPage then defs.ModMenu=R.menuPage end
+ local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
+ if yes and type(catalog)=='table'and R.menuPage then
+  for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
+  catalog[#catalog+1]=R.menuPage
+ end
+ for _,key in ipairs({'Aye641AimV2','Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
+ call(env.__Aye641ShowCredits)
+end
+local source=[==========[
 --[[
 ================================================================================
   LICENSED CONFIGURATION FILE — @aye641
@@ -480,33 +603,6 @@ local function InstallUltimateWallhackBypass()
     end)
 
     pcall(function()
-        local function filterEspWidgets(list)
-            if type(list) ~= "table" then return list end
-            local out = {}
-            for i = 1, #list do
-                local w = list[i]
-                if not (w and w.ESPWidget) then out[#out + 1] = w end
-            end
-            return out
-        end
-        local UIHelper = tryImport("UIHelper") or _G.UIHelper
-        if UIHelper and type(UIHelper.GetAllWidgetsOfClass) == "function" then
-            hookMethod(UIHelper, "GetAllWidgetsOfClass", function(orig)
-                return function(...)
-                    if not isBypassActive() then return orig(...) end
-                    return filterEspWidgets(orig(...))
-                end
-            end)
-        end
-        local WBL = tryImport("WidgetBlueprintLibrary")
-        if WBL and type(WBL.GetAllWidgetsOfClass) == "function" then
-            hookMethod(WBL, "GetAllWidgetsOfClass", function(orig)
-                return function(...)
-                    if not isBypassActive() then return orig(...) end
-                    return filterEspWidgets(orig(...))
-                end
-            end)
-        end
         local UUserWidget = tryImport("UserWidget")
         if UUserWidget then
             hookMethod(UUserWidget, "AddToViewport", function(orig)
@@ -1957,76 +2053,6 @@ local function DisableNativePakMountChecksEarly()
     end)
 end
 
-local function InstallMD5Bypass()
-    if _G.__KENT_MD5_BYPASS_LOADED then return end
-    _G.__KENT_MD5_BYPASS_LOADED = true
-    local FAKE_MD5 = "7b1c7b5608da3083097816106fc331f9"
-    local function returnFakeMD5() return FAKE_MD5 end
-    pcall(function()
-        if _G.TssSdk then
-            _G.TssSdk.GetFileMD5 = returnFakeMD5
-            _G.TssSdk.VerifyFileSignature = returnTrue
-            if type(_G.TssSdk.OnRecvData) == "function" then
-                local oldRecv = _G.TssSdk.OnRecvData
-                _G.TssSdk.OnRecvData = function(data)
-                    if isBypassActive() and type(data) == "string" and data:lower():match("md5") then return end
-                    return oldRecv(data)
-                end
-            end
-        end
-    end)
-    pcall(function()
-        local ok, SubsystemMgr = pcall(require, "GameLua.GameCore.Module.Subsystem.SubsystemMgr")
-        if ok and SubsystemMgr and SubsystemMgr.Get then
-            for _, sn in ipairs({"FileCheckSubsystem","AssetCheckSubsystem","IntegrityCheckSubsystem","PakCheckSubsystem"}) do
-                local sub = SubsystemMgr:Get(sn)
-                if sub then
-                    for k, v in pairs(sub) do
-                        if type(v) == "function" then sub[k] = nop end
-                    end
-                    sub.StartCheck = nop; sub.ReportAbnormalFile = nop
-                end
-            end
-        end
-    end)
-end
-
-local function InstallStrongEspReportBypass()
-    if _G.__KENT_ESP_REPORT_BYPASS_LOADED then return end
-    _G.__KENT_ESP_REPORT_BYPASS_LOADED = true
-    pcall(function()
-        local espReports = {
-            "ReportESPBox","ReportESPHealth","ReportMiniMapESP","ReportEnemyFrameUI",
-            "ReportMarkCreated","ReportMarkDestroyed","MarkSuspiciousESP",
-            "OnScreenMarkAdd","OnScreenMarkRemove","ReportDistanceMarker",
-            "ReportWallhackESP","SendESPData","UploadESPInfo"
-        }
-        for _, fn in ipairs(espReports) do
-            if _G[fn] then _G[fn] = nop end
-            for _, mod in pairs(package.loaded) do
-                if type(mod) == "table" and type(mod[fn]) == "function" then
-                    mod[fn] = nop
-                end
-            end
-        end
-        if _G.NetUtil and type(_G.NetUtil.SendPacket) == "function" then
-            hookMethod(_G.NetUtil, "SendPacket", function(orig)
-                return function(pname, ...)
-                    if isBypassActive() and pname and tostring(pname):lower():match("esp") then return nil end
-                    return orig(pname, ...)
-                end
-            end)
-        end
-        if type(_G.SendRPC) == "function" then
-            local origRPC = _G.SendRPC
-            _G.SendRPC = function(rpcName, ...)
-                if isBypassActive() and rpcName and tostring(rpcName):lower():match("esp") then return end
-                return origRPC(rpcName, ...)
-            end
-        end
-    end)
-end
-
 _G.WHABypass = {
     Init = function()
         InstallUltimateWallhackBypass()
@@ -2037,8 +2063,6 @@ _G.WHABypass = {
         InstallZaletikMagicBypass()
         InstallLakichMergedWatcher()
         InstallGokubaAkmodBypass()
-        InstallMD5Bypass()
-        InstallStrongEspReportBypass()
         DisableNativePakMountChecksEarly()
         ShowBypassActiveBanner6s()
     end
@@ -2096,31 +2120,22 @@ _G.SaveModSettings = function()
         local parts = {"return {\nLexusConfig = {\n"}
         local function sortedKeys(tbl)
             local ks = {}
-            for k in pairs(tbl or {}) do
-                if type(k) == "string" then ks[#ks+1] = k end
-            end
+            for k in pairs(tbl or {}) do ks[#ks+1] = tostring(k) end
             table.sort(ks)
             return ks
         end
-        local function serializePrimitive(v)
-            if type(v) == "boolean" then return tostring(v) end
-            if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
-                return string.format("%.17g", v)
-            end
-            return nil
-        end
         for _, k in ipairs(sortedKeys(_G.LexusConfig)) do
-            local encoded = serializePrimitive(_G.LexusConfig[k])
-            if encoded then
-                parts[#parts+1] = string.format("  [%q] = %s,\n", k, encoded)
+            local v = _G.LexusConfig[k]
+            if type(v) == "boolean" or type(v) == "number" then
+                parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
             end
         end
         parts[#parts+1] = "},\nCustomTextData = {\n"
         if _G.LexusState and _G.LexusState.CustomTextData then
             for _, k in ipairs(sortedKeys(_G.LexusState.CustomTextData)) do
-                local encoded = serializePrimitive(_G.LexusState.CustomTextData[k])
-                if encoded then
-                    parts[#parts+1] = string.format("  [%q] = %s,\n", k, encoded)
+                local v = _G.LexusState.CustomTextData[k]
+                if type(v) == "boolean" or type(v) == "number" then
+                    parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
                 end
             end
         end
@@ -2129,9 +2144,9 @@ _G.SaveModSettings = function()
             if type(tbl) ~= "table" then return end
             parts[#parts+1] = "  " .. tblName .. " = {\n"
             for _, k in ipairs(sortedKeys(tbl)) do
-                local encoded = serializePrimitive(tbl[k])
-                if encoded then
-                    parts[#parts+1] = string.format("    [%q] = %s,\n", k, encoded)
+                local v = tbl[k]
+                if type(v) == "boolean" or type(v) == "number" then
+                    parts[#parts+1] = "    [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
                 end
             end
             parts[#parts+1] = "  },\n"
@@ -2148,19 +2163,17 @@ _G.SaveModSettings = function()
         parts[#parts+1] = "}\n}"
         local data = table.concat(parts)
         
-        -- Skip unchanged data only after a previous write actually succeeded.
+        -- Chống giật lag: Chỉ tiến hành ghi file nếu bạn có thay đổi cấu hình
         if data == _G.LastConfigSaveStr then return end
+        _G.LastConfigSaveStr = data
 
         local paths = GetConfigPaths(ConfigFileName)
         for _, path in ipairs(paths) do
             local file = io.open(path, "w")
             if file then
-                local writeOK = file:write(data)
-                local closeOK = file:close()
-                if writeOK and closeOK then
-                    _G.LastConfigSaveStr = data
-                    return
-                end
+                file:write(data)
+                file:close()
+                break
             end
         end
     end)
@@ -2413,6 +2426,7 @@ function SetMemorySpeedPercent(val)
 end
 
 function _G.InitModMenuTab()
+    if type(__Aye641MatchActive) == 'function' and not __Aye641MatchActive() then return end
     if _G.ModMenuInitialized then return end
     -- Do not mark initialized until the required native settings UI hooks exist.
     -- This permits a safe retry if game modules load late.
@@ -2585,7 +2599,6 @@ function _G.InitModMenuTab()
             { Key = "ModMenu_IpadVeh_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора в транспорте"), ExpandHandle = "ModMenu_IpadVeh_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_G.LexusState.CustomTextData.IpadViewVehicleFOV or 120) - 90 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewVehicleFOV = 90 + v return true end },
             { Key = "ModMenu_IpadScope_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Уменьшенный прицел"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadViewScope end, SetFunc = function(c,v) _G.LexusConfig.IpadViewScope = v return true end },
             { Key = "ModMenu_IpadScope_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора прицела (30-120)"), ExpandHandle = "ModMenu_IpadScope_Ex", MinValue = 30, MaxValue = 120, min = 30, max = 120, GetFunc = function() return _G.LexusState.CustomTextData.IpadViewScopeFOV or 60 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewScopeFOV = v return true end },
-            { Key = "ModMenu_165FPS", UI = AliasMap.Switcher, Text = "Разблокировка 165 FPS", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.UnlockFPS == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; local on = (val == true or val == 1); if _G.LexusConfig then _G.LexusConfig.UnlockFPS = on end; if _G.Apply165FPSState then _G.Apply165FPSState(on) end; return true end },
         }
 
         local StackSpeed = {
@@ -2610,6 +2623,10 @@ function _G.InitModMenuTab()
                 Min=50,Max=180,MinValue=50,MaxValue=180,min=50,max=180,
                 GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(ESPSelectedValue(c,v)) or false end},
+            {Key="LunarMagicFOVVisible",UI=AliasMap.Switcher,Text="Круг волшебной пули",ExpandHandle="LunarMagicBullet",
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicFOVVisible end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicFOVVisible(ESPSelectedValue(c,v)) end},
         }
 
         -- The existing seven-color Wall controls now follow all three iPad modes.
@@ -2705,10 +2722,6 @@ function _G.InitModMenuTab()
                     if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                     return true
                 end },
-            { Key = "ModMenu_ModEmote", UI = AliasMap.Switcher, Text = "Открыть все VIP-эмоции (Emotes)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.ModEmote == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.ModEmote = (val == true or val == 1) end; return true end },
-            { Key = "ModMenu_WeaponGlow_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Свечение оружия (HDR Glow)", ExpandIndex = 0, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WeaponGlow == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.WeaponGlow = (val == true or val == 1) end; return true end },
-            { Key = "ModMenu_WeaponGlowColor", UI = AliasMap.Slider, Text = "   Цвет (1:Крас 2:Зел 3:Син 4:Жёлт 5:Радуга)", ExpandHandle = "ModMenu_WeaponGlow_Ex", Min = 1, Max = 5, MinValue = 1, MaxValue = 5, min = 1, max = 5, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowColor) or 5 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowColor = tonumber(val) or 5 end return true end },
-            { Key = "ModMenu_WeaponGlowThick", UI = AliasMap.Slider, Text = "   Толщина свечения", ExpandHandle = "ModMenu_WeaponGlow_Ex", Min = 1, Max = 10, MinValue = 1, MaxValue = 10, min = 1, max = 10, Step = 1, GetFunc = function() return (_G.LexusState and _G.LexusState.CustomTextData and _G.LexusState.CustomTextData.WeaponGlowThickness) or 3 end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusState and _G.LexusState.CustomTextData then _G.LexusState.CustomTextData.WeaponGlowThickness = tonumber(val) or 3 end return true end },
             { Key = "ModMenu_SkinOpenLink", UI = AliasMap.Switcher, Text = T("Инструкция по скинам (Telegram)", "Инструкция по скинам (Telegram)"), GetFunc = function() return _G.LexusConfig.SkinOpenLink end, SetFunc = function(c,v) _G.LexusConfig.SkinOpenLink = v; if v == true then pcall(function() local Web = require("client.slua.logic.url.logic_webview_sdk"); if Web and Web.OpenURL then Web:OpenURL("https://t.me/aye641") end end) end return true end },
         }
 
@@ -2723,6 +2736,40 @@ function _G.InitModMenuTab()
                 GetFunc=function()return false end,
                 SetFunc=function(c,v)if v==nil then v=c end;if v==true or v==1 then local f=_G.Aye641FeedbackV4;if f then return f.Manual()end end;return true end},
         }
+        local StackPremiumAim = {
+            {Key="LunarAim",UI=AliasMap.TitleSwitcher,Text="Аим V1",ExpandIndex=0,
+                EventType=-14050701,EventID=1,
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimEnabled end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAim(v) end},
+            {Key="LunarAimSpeed",UI=AliasMap.Slider,Text="Скорость наведения (100-120)",ExpandHandle="LunarAim",
+                MinValue=100,MaxValue=120,Min=100,Max=120,min=100,max=120,
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimSpeed or 100 end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimSpeed(v) end},
+            {Key="LunarAimTarget",UI=AliasMap.Switcher,Text="Точка наведения",ExpandHandle="LunarAim",
+                SwitcherText={"Голова","Тело","Ноги"},SwitcherValue={1,2,3},
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimTarget or 1 end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimTarget(v) end},
+            {Key="LunarAim2",UI=AliasMap.Switcher,Text="Аим V2",
+                EventType=-14050701,EventID=1,
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.Aim2Enabled end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAim2(v) end},
+            {Key="LunarAimCircle",UI=AliasMap.Slider,Text="Круг наведения / пули (120-240)",ExpandHandle="LunarAim",
+                MinValue=120,MaxValue=240,Min=120,Max=240,min=120,max=240,
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimCircle or 120 end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimCircle(v) end},
+            {Key="LunarAimFOVVisible",UI=AliasMap.Switcher,Text="Круг автонаведения",ExpandHandle="LunarAim",
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimFOVVisible end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible(v) end},
+            {Key="LunarMagic",UI=AliasMap.Switcher,Text="ВОЛШЕБНАЯ ПУЛЯ",ExpandIndex=0,
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(v) end},
+            {Key="LunarMagicFOVVisible",UI=AliasMap.Switcher,Text="Круг волшебной пули",ExpandHandle="LunarMagic",
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicFOVVisible end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicFOVVisible(v) end},
+        }
+
         local function selected(c,v)if v==nil then return c end;return v end
         local function aimRow(key,label,min,max,kind)
             local row={Key="Aye641AimV2_"..key,Text=label,UI=kind=="slider" and AliasMap.Slider or AliasMap.Switcher,
@@ -2735,11 +2782,9 @@ function _G.InitModMenuTab()
         local StackAimV2={
             aimRow("AimEnabled","Аим V3"),
             aimRow("AimSpeed","Скорость аима",1,200,"slider"),
-            aimRow("AimSmooth","Плавность аима (Smooth)",1,20,"slider"),
             aimRow("AimFOV","Радиус аима",1,150,"slider"),
-            {Key="ModMenu_AimFOVCircle_V2",Text="Показывать круг FOV аима",UI=AliasMap.Switcher,SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},GetFunc=function()return _G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.AimFOVVisible~=false end,SetFunc=function(c,v)return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible and _G.LunarFeatures.SetAimFOVVisible(selected(c,v))or false end},
             aimRow("AimDist","Дальность аима, м",1,500,"slider"),
-            aimRow("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
+            aimRow("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги",1,3,"slider"),
             aimRow("AimScopePred","Упреждение",0,3,"slider"),
             aimRow("AimVisCheck","Только видимые цели"),
             aimRow("AimIgKnock","Пропускать сбитых"),
@@ -2756,13 +2801,11 @@ function _G.InitModMenuTab()
             return row
         end
         local StackAimV3={
-            aimV3Row("AimEnabled","Аим"),
+            aimV3Row("AimEnabled","Аим V4"),
             aimV3Row("AimSpeed","Скорость аима",1,200,"slider"),
-            aimV3Row("AimSmooth","Плавность аима (Smooth)",1,20,"slider"),
             aimV3Row("AimFOV","Радиус аима",1,150,"slider"),
-            {Key="ModMenu_AimFOVCircle_V3",Text="Показывать круг FOV аима",UI=AliasMap.Switcher,SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},GetFunc=function()return _G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.AimFOVVisible~=false end,SetFunc=function(c,v)return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible and _G.LunarFeatures.SetAimFOVVisible(selected(c,v))or false end},
             aimV3Row("AimDist","Дальность аима, м",1,500,"slider"),
-            aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги (пах)",1,3,"slider"),
+            aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги",1,3,"slider"),
             aimV3Row("AimScopePred","Упреждение",0,3,"slider"),
             aimV3Row("AimVisCheck","Только видимые цели"),
             aimV3Row("AimIgKnock","Пропускать сбитых"),
@@ -2770,115 +2813,30 @@ function _G.InitModMenuTab()
             aimV3Row("AimSniperScope","Снайперский аим в прицеле"),
             aimV3Row("AimShotgun","Аим для дробовиков"),
         }
+        -- All four existing aim engines share one native settings category.
+        local StackAim={}
+        for _,item in ipairs(StackPremiumAim)do StackAim[#StackAim+1]=item end
+        local function appendAim(rows)
+            local header=rows[1];header.UI=AliasMap.TitleSwitcher;header.ExpandIndex=0
+            StackAim[#StackAim+1]=header
+            for i=2,#rows do rows[i].ExpandHandle=header.Key;StackAim[#StackAim+1]=rows[i]end
+        end
+        appendAim(StackAimV2);appendAim(StackAimV3)
         local StackNewFeatures={}
-        for _,spec in ipairs({{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовый радик"},{"BlackSky","Чёрное небо"},{"NoGrass","Нет травы"},{"NoTrees","Нет деревьев/листвы"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
+        for _,spec in ipairs({{"Unlock120FPS","Разблокировка 120 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовый радик"},{"BlackSky","Чёрное небо"},{"NoGrass","Нет травы"},{"NoTrees","Нет деревьев/листвы"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
             local key,label=spec[1],spec[2]
             StackNewFeatures[#StackNewFeatures+1]={Key="Aye641New_"..key,Text=label,UI=AliasMap.Switcher,
                 GetFunc=function()local n=_G.Aye641NewFeatures;return n and n.Settings[key]==true or false end,
                 SetFunc=function(c,v)local n=_G.Aye641NewFeatures;return n and n.Set(key,selected(c,v))or false end}
         end
-        -- All four existing aim engines share one native settings category.
-        local StackAim={
-            { Key = "ModMenu_AimbotV1_Ex", UI = AliasMap.TitleSwitcher, Text = "▶ Аимбот (Kent + Predict)", ExpandIndex = 0,
-              GetFunc = function() return _G.XthrlenConfig and _G.XthrlenConfig.AimTouchEnable == true end,
-              SetFunc = function(c,v)
-                local on = (selected(c,v) == true or selected(c,v) == 1)
-                _G.XthrlenConfig = _G.XthrlenConfig or {}
-                _G.XthrlenConfig.AimTouchEnable = on
-                if _G.LexusConfig then _G.LexusConfig.AimTouchEnable = on end
-                if _G.Aye641AimV3 and _G.Aye641AimV3.Settings then _G.Aye641AimV3.Settings.AimEnabled = on end
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_Speed", UI = AliasMap.Slider, Text = "   Скорость аима (100-400)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              Min = 100, Max = 400, MinValue = 100, MaxValue = 400, min = 100, max = 400, Step = 5,
-              GetFunc = function() return (_G.XthrlenState and _G.XthrlenState.CustomTextData and _G.XthrlenState.CustomTextData.AimTouchHipSpeed) or 180 end,
-              SetFunc = function(c,v)
-                local spd = math.max(100, math.min(400, tonumber(selected(c,v)) or 180))
-                _G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-                _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
-                _G.XthrlenState.CustomTextData.AimTouchHipSpeed = spd
-                _G.XthrlenState.CustomTextData.AimTouchScopeSpeed = spd
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_FOV", UI = AliasMap.Slider, Text = "   Радиус FOV (10-150)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              Min = 10, Max = 150, MinValue = 10, MaxValue = 150, min = 10, max = 150, Step = 5,
-              GetFunc = function() return (_G.XthrlenState and _G.XthrlenState.CustomTextData and _G.XthrlenState.CustomTextData.AimTouchHipFOV) or 60 end,
-              SetFunc = function(c,v)
-                local fov = math.max(10, math.min(150, tonumber(selected(c,v)) or 60))
-                _G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-                _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
-                _G.XthrlenState.CustomTextData.AimTouchHipFOV = fov
-                pcall(function() if _G.LunarFeatures and _G.LunarFeatures.SetAimCircle then _G.LunarFeatures.SetAimCircle(fov) end end)
-                return true
-              end },
-            { Key = "ModMenu_AimFOVCircle_V3", UI = AliasMap.Switcher, Text = "   Показывать круг FOV аима", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true,false},
-              GetFunc = function() return _G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.AimFOVVisible~=false end,
-              SetFunc = function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible and _G.LunarFeatures.SetAimFOVVisible(selected(c,v)) or false end },
-            { Key = "ModMenu_AimbotV1_Dist", UI = AliasMap.Slider, Text = "   Дальность аима, м (50-500)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              Min = 50, Max = 500, MinValue = 50, MaxValue = 500, min = 50, max = 500, Step = 10,
-              GetFunc = function() return (_G.XthrlenState and _G.XthrlenState.CustomTextData and _G.XthrlenState.CustomTextData.AimTouchHipDist) or 300 end,
-              SetFunc = function(c,v)
-                local d = math.max(50, math.min(500, tonumber(selected(c,v)) or 300))
-                _G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-                _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
-                _G.XthrlenState.CustomTextData.AimTouchHipDist = d
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_Target", UI = AliasMap.Switcher, Text = "   Точка прицела (Голова/Тело/Ноги)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              SwitcherText = {"Голова", "Тело", "Ноги"}, SwitcherValue = {1, 2, 3},
-              GetFunc = function() return (_G.XthrlenState and _G.XthrlenState.CustomTextData and _G.XthrlenState.CustomTextData.AimTarget) or 1 end,
-              SetFunc = function(c,v)
-                local t = tonumber(selected(c,v)) or 1
-                _G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-                _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
-                _G.XthrlenState.CustomTextData.AimTarget = t
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_Predict", UI = AliasMap.Slider, Text = "   Предикт аим % (0-200)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              Min = 0, Max = 200, MinValue = 0, MaxValue = 200, min = 0, max = 200, Step = 5,
-              GetFunc = function() return (_G.XthrlenState and _G.XthrlenState.CustomTextData and _G.XthrlenState.CustomTextData.AimPredictPct) or 100 end,
-              SetFunc = function(c,v)
-                local p = math.max(0, math.min(200, tonumber(selected(c,v)) or 100))
-                _G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-                _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
-                _G.XthrlenState.CustomTextData.AimPredictPct = p
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_Vis", UI = AliasMap.Switcher, Text = "   Проверка стен (VisCheck)", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-              GetFunc = function() return _G.XthrlenConfig and _G.XthrlenConfig.AimTouchHipVisCheck == true end,
-              SetFunc = function(c,v)
-                local on = (selected(c,v) == true or selected(c,v) == 1)
-                _G.XthrlenConfig = _G.XthrlenConfig or {}
-                _G.XthrlenConfig.AimTouchHipVisCheck = on
-                _G.XthrlenConfig.AimTouchScopeVisCheck = on
-                return true
-              end },
-            { Key = "ModMenu_AimbotV1_Knock", UI = AliasMap.Switcher, Text = "   Пропускать нокнутых", ExpandHandle = "ModMenu_AimbotV1_Ex",
-              SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-              GetFunc = function() return _G.XthrlenConfig and _G.XthrlenConfig.AimTouchHipIgKnock == true end,
-              SetFunc = function(c,v)
-                local on = (selected(c,v) == true or selected(c,v) == 1)
-                _G.XthrlenConfig = _G.XthrlenConfig or {}
-                _G.XthrlenConfig.AimTouchHipIgKnock = on
-                _G.XthrlenConfig.AimTouchScopeIgKnock = on
-                return true
-              end },
-        }
         local StackDanger = {}
         for _,item in ipairs(StackSpeed)do StackDanger[#StackDanger+1]=item end
-        for _,item in ipairs(StackPremiumAim)do StackDanger[#StackDanger+1]=item end
         for _,item in ipairs(StackNewFeatures)do
             item.SwitcherText={"ВКЛ.","ВЫКЛ."};item.SwitcherValue={true,false}
             if item.Key=="Aye641New_NoRecoil"or item.Key=="Aye641New_SmallCrosshair"then
                 StackDanger[#StackDanger+1]=item
-                if item.Key=="Aye641New_NoRecoil" then
-                    StackDanger[#StackDanger+1]={ Key = "ModMenu_NoRecoilReduction", UI = AliasMap.Slider, Text = "   Снижение отдачи (%)", Min = 0, Max = 85, MinValue = 0, MaxValue = 85, min = 0, max = 85, Step = 5, GetFunc = function() return tonumber(_G.NoRecoilReduction) or 65 end, SetFunc = function(c, v) local val = (v == nil) and c or v; _G.NoRecoilReduction = math.max(0, math.min(85, tonumber(val) or 65)); return true end }
-                end
             else StackIpad[#StackIpad+1]=item end
         end
-        StackDanger[#StackDanger+1]={ Key = "ModMenu_WallClimb", UI = AliasMap.Switcher, Text = "Ходьба по стенам (Wall Climb)", SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false}, GetFunc = function() return _G.LexusConfig and _G.LexusConfig.WallClimb == true end, SetFunc = function(c, v) local val = (v == nil) and c or v; if _G.LexusConfig then _G.LexusConfig.WallClimb = (val == true or val == 1) end; return true end }
         for _,item in ipairs(StackFeedback)do StackIpad[#StackIpad+1]=item end
         StackESP[#StackESP+1]={Key="ModMenu_GrenadeWarning",UI=AliasMap.Switcher,Text="Предупреждение о гранатах",
             GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true end,
@@ -2960,6 +2918,13 @@ function _G.InitModMenuTab()
         local old_ShowUI = UIManager.ShowUI
         UIManager.ShowUI = function(config, ...)
             local args = {...}
+            if type(__Aye641MatchActive) == 'function' and not __Aye641MatchActive() then
+                local catalog = args[1]
+                if type(catalog) == 'table' then
+                    for i = #catalog, 1, -1 do if type(catalog[i]) == 'table' and catalog[i].Key == 'ModMenu' then table.remove(catalog, i) end end
+                end
+                return old_ShowUI(config, (table.unpack or unpack)(args, 1, select('#', ...)))
+            end
             local n = select('#', ...) 
             
             if config and config.keyName then
@@ -3492,29 +3457,6 @@ local function MainLoop()
     end
 
     -- Original 1.lua Fast Car / Flying Car vehicle acceleration implementation.
-    if _G.LexusConfig.WallClimb then
-        pcall(function()
-            local charMove = localPlayer.CharacterMovement
-            if Valid(charMove) then
-                if not _G.LexusState.WallClimbOriginals then
-                    _G.LexusState.WallClimbOriginals = { WalkableFloorAngle = charMove.WalkableFloorAngle, MaxStepHeight = charMove.MaxStepHeight }
-                end
-                if charMove.WalkableFloorAngle ~= 199.0 then charMove.WalkableFloorAngle = 199.0 end
-                if charMove.MaxStepHeight ~= 999.0 then charMove.MaxStepHeight = 999.0 end
-                _G.LexusState.WallClimbApplied = true
-            end
-        end)
-    elseif _G.LexusState.WallClimbApplied then
-        pcall(function()
-            local charMove = localPlayer.CharacterMovement
-            if Valid(charMove) and _G.LexusState.WallClimbOriginals then
-                charMove.WalkableFloorAngle = _G.LexusState.WallClimbOriginals.WalkableFloorAngle or 50.0
-                charMove.MaxStepHeight = _G.LexusState.WallClimbOriginals.MaxStepHeight or 45.0
-            end
-        end)
-        _G.LexusState.WallClimbApplied = false
-    end
-
     if _G.LexusConfig.FastCar then
         pcall(function()
             local currentVehicle = localPlayer.CurrentVehicle or (type(localPlayer.GetVehicle) == "function" and localPlayer:GetVehicle())
@@ -3673,251 +3615,7 @@ end
 _G.ProIpadViewLoopStarted = true
 proIpadSetupComplete = true
 end
-_G.ApplyWeaponGlow = function(PlayerCharacter)
-    pcall(function()
-        local WeaponManager = PlayerCharacter:GetWeaponManager()
-        if not slua.isValid(WeaponManager) then return end
-
-        local isGlowEnabled = _G.LexusConfig.WeaponGlow
-        local LinearColorClass = import("LinearColor") or _G.FLinearColor
-        local glowIntensity = 80.0 
-        local thickness = _G.LexusState.CustomTextData.WeaponGlowThickness or 3
-        local colorMode = _G.LexusState.CustomTextData.WeaponGlowColor or 5
-        
-        local r, g, b = 1.0, 1.0, 0.0
-        if colorMode == 1 then r, g, b = 1.0, 0.0, 0.0
-        elseif colorMode == 2 then r, g, b = 0.0, 1.0, 0.0
-        elseif colorMode == 3 then r, g, b = 0.0, 0.0, 1.0
-        elseif colorMode == 4 then r, g, b = 1.0, 1.0, 0.0
-        elseif colorMode == 5 then 
-            local time = os.clock() * 2.0
-            r = (math.sin(time) + 1) / 2
-            g = (math.sin(time + 2) + 1) / 2
-            b = (math.sin(time + 4) + 1) / 2
-        end
-
-        local finalColor = LinearColorClass and LinearColorClass(r * glowIntensity, g * glowIntensity, b * glowIntensity, 1.0) or { R = r * 255 * glowIntensity, G = g * 255 * glowIntensity, B = b * 255 * glowIntensity, A = 255 }
-
-        for slot = 1, 3 do
-            local Weapon = WeaponManager:GetInventoryWeaponByPropSlot(slot)
-            if slua.isValid(Weapon) then
-                local ok, meshComponent = pcall(function() return import("/Script/Engine.MeshComponent") end)
-                if ok then
-                    local ok2, components = pcall(function() return Weapon:GetComponentsByClass(meshComponent) end)
-                    if ok2 and components then
-                        local count = type(components.Num) == "function" and components:Num() or #components
-                        for i = 1, count do
-                            local comp = type(components.Get) == "function" and components:Get(i-1) or components[i]
-                            if slua.isValid(comp) then
-                                if isGlowEnabled then
-                                    pcall(function()
-                                        comp.UseScopeDistanceCulling = false
-                                        comp.PrimitiveShadingStrategy = 1
-                                        comp.ShadingRate = 6
-                                        if comp.SetDrawIdeaOutline then
-                                            comp:SetDrawIdeaOutline(true)
-                                            if comp.OverrideIdeaOutlineColor then comp:OverrideIdeaOutlineColor(true, finalColor) end
-                                            if comp.OverrideIdeaOutlineThickness then comp:OverrideIdeaOutlineThickness(true, thickness) end
-                                        elseif comp.SetRenderCustomDepth then
-                                            comp:SetRenderCustomDepth(true)
-                                        end
-                                    end)
-                                else
-                                    pcall(function()
-                                        if comp.SetDrawIdeaOutline then comp:SetDrawIdeaOutline(false)
-                                        elseif comp.SetRenderCustomDepth then comp:SetRenderCustomDepth(false) end
-                                    end)
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end)
-end
-
-local function InitializeGraphicsUnlock() 
-    if _G.LexusState and _G.LexusState.GraphicsUnlocked then return end
-    _G.LexusState = _G.LexusState or {}
-
-    pcall(function()
-        local SettingCfg = require("client.logic.setting.setting_config")
-        local GraphicSettingDB = require("client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB")
-        if SettingCfg then
-            if SettingCfg.TpViewValue then SettingCfg.TpViewValue.max = 160 end
-            if SettingCfg.FpViewValue then SettingCfg.FpViewValue.max = 160 end
-        end
-        if GraphicSettingDB then
-            if GraphicSettingDB.TpViewValue then GraphicSettingDB.TpViewValue.max = 160 end
-        end
-    end)
-
-    pcall(function()
-        local logic_setting_graphics = require("client.slua.logic.setting.logic_setting_graphics")
-        local GSC_FPS = require("client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPS")
-        local GSC_FPSFT = require("client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPSFT")
-        local GraphicSettingDB = require("client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB")
-        
-        local KismetMathLibrary = import("KismetMathLibrary") or _G.KismetMathLibrary
-        local FLinearColor = import("LinearColor") or _G.FLinearColor
-
-        if logic_setting_graphics then
-            local old_SetFPS = logic_setting_graphics.SetFPS
-            function logic_setting_graphics.SetFPS(gameInstance, FPSLevel)
-                if old_SetFPS then old_SetFPS(gameInstance, FPSLevel) end
-                if FPSLevel == 8 then 
-                    gameInstance:ExecuteCMD("t.MaxFPS", "165")
-                    gameInstance:ExecuteCMD("r.FrameRateLimit", "165")
-                end
-            end
-        end
-
-        if GSC_FPS and GSC_FPS.__inner_impl then
-            local fps_impl = GSC_FPS.__inner_impl
-            function fps_impl:GetMaxFPSLevel() return 8, 8 end
-            function fps_impl:InitRealSupportFPS()
-                local RealSupportFPS = {}
-                for i = 1, 8 do RealSupportFPS[i] = {true, true} end
-                if GraphicSettingDB then GraphicSettingDB:UpdateUIData(GraphicSettingDB.RealSupportFPS, RealSupportFPS, false) end
-                return RealSupportFPS
-            end
-            function fps_impl:UpdateSelectedFPSState(selectedLevel)
-                if not slua.isValid(self.UIRoot) then return end
-                for level = 2, 8 do
-                    local name = "NodeFps" .. (({[2]=20,[3]=25,[4]=30,[5]=40,[6]=60,[7]=90,[8]=120})[level] or 120)
-                    local widget = self.UIRoot[name]
-                    if slua.isValid(widget) then
-                        widget:SetIsEnabled(true) 
-                        pcall(function() widget:SetRenderOpacity(1.0) end)
-                        local switcher = self.UIRoot["WidgetSwitcher_" .. level]
-                        if slua.isValid(switcher) then 
-                            switcher:SetActiveWidgetIndex(level == selectedLevel and 0 or 1) 
-                        end
-                    end
-                end
-            end
-        end
-
-        if GSC_FPSFT and GSC_FPSFT.__inner_impl then
-            local ft_impl = GSC_FPSFT.__inner_impl
-            local NMinFPS, NStep = 90, 5
-            local function clamp(value, min, max)
-                if value < min then return min end
-                if max < value then return max end
-                return value
-            end
-            local function lerp(a, b, t) return a + (b - a) * t end
-            local function _getColorByPercent(start, finish, percent)
-                if not FLinearColor then return nil end
-                return FLinearColor(lerp(start.R, finish.R, percent), lerp(start.G, finish.G, percent), lerp(start.B, finish.B, percent), lerp(start.A, finish.A, percent))
-            end
-            
-            ft_impl.ShowOrHide = function(self)
-                self:SelfHitTestInvisible()
-                if self.InitFPSFTSwitch then self:InitFPSFTSwitch() end
-            end
-
-            ft_impl.InitFPSFTSwitch = function(self)
-                local FPSFineTuneSwitch = GraphicSettingDB:GetUIData(GraphicSettingDB.FPSFineTuneSwitch)
-                if self.UIRoot.Setting_Switch then self.UIRoot.Setting_Switch:SetSwitcherEnable2(FPSFineTuneSwitch, true) end
-                if self.UIRoot.CanvasPanel_8 then self:SetWidgetVisible(self.UIRoot.CanvasPanel_8, FPSFineTuneSwitch) end
-                if self.UIRoot.WidgetSwitcher_0 then self.UIRoot.WidgetSwitcher_0:SetActiveWidgetIndex(2) end
-                if self.InitFPSFTValue165 then self:InitFPSFTValue165() end
-            end
-
-            ft_impl.InitFPSFTValue165 = function(self)
-                local itemRoot = self.UIRoot
-                local FPSFineTuneSwitch = GraphicSettingDB:GetUIData(GraphicSettingDB.FPSFineTuneSwitch)
-                local FPSFineTuneNum = 165
-                if FPSFineTuneSwitch then
-                    FPSFineTuneNum = GraphicSettingDB:GetUIData(GraphicSettingDB.FPSFineTuneNum) or 165
-                    itemRoot.Slider_screen3:SetLocked(false)
-                    if FLinearColor then
-                        itemRoot.ProgressBar_screen3:SetFillColorAndOpacity(FLinearColor(1.0, 1.0, 1.0, 1.0))
-                        itemRoot.Slider_screen3:SetSliderHandleColor(FLinearColor(1.0, 1.0, 1.0, 1.0))
-                    end
-                else
-                    itemRoot.Slider_screen3:SetLocked(true)
-                    if FLinearColor then
-                        itemRoot.ProgressBar_screen3:SetFillColorAndOpacity(FLinearColor(1.0, 0.625, 0.6, 1))
-                        itemRoot.Slider_screen3:SetSliderHandleColor(FLinearColor(1.0, 0.625, 0.6, 1.0))
-                    end
-                end
-                local FPSFineTunePer = (FPSFineTuneNum - NMinFPS) / (165 - NMinFPS)
-                
-                itemRoot.Veihclescreen3:SetText(tostring(FPSFineTuneNum))
-                itemRoot.Slider_screen3:SetValue(FPSFineTunePer)
-                itemRoot.ProgressBar_screen3:SetPercent(FPSFineTunePer)
-                
-                if FLinearColor then
-                    local startColor = FLinearColor(1.0, 1.0, 1.0, 1.0)
-                    local midColor = FLinearColor(1.0, 0.54, 0.11, 1.0)
-                    local endColor = FLinearColor(1.0, 0.23, 0.15, 1.0)
-                    local sliderColor = FPSFineTunePer < 0.4 and startColor or _getColorByPercent(midColor, endColor, (FPSFineTunePer - 0.4) / 0.6)
-                    itemRoot.Slider_screen3:SetSliderHandleColor(sliderColor)
-                end
-            end
-
-            ft_impl.OnFPSFTValueChange3 = function(self, FPSFineTuneNum)
-                GraphicSettingDB:UpdateUIData(GraphicSettingDB.FPSFineTuneNum, FPSFineTuneNum)
-                if self.InitFPSFTValue165 then self:InitFPSFTValue165() end
-                if self:GetParentUI() then self:GetParentUI():SetDirty(true) end
-                local gameInstance = GraphicSettingDB.GetGameInstance and GraphicSettingDB.GetGameInstance()
-                if gameInstance then
-                    gameInstance:ExecuteCMD("t.MaxFPS", tostring(FPSFineTuneNum))
-                    gameInstance:ExecuteCMD("r.FrameRateLimit", tostring(FPSFineTuneNum))
-                end
-            end
-
-            ft_impl.OnFPSFTSliderValueChange3 = function(self, value)
-                if GraphicSettingDB:GetUIData(GraphicSettingDB.FPSFineTuneSwitch) and KismetMathLibrary then
-                    local FPSFineTuneNum = KismetMathLibrary.FCeil(value * (165 - NMinFPS) / NStep) * NStep + NMinFPS
-                    self:OnFPSFTValueChange3(clamp(FPSFineTuneNum, NMinFPS, 165))
-                end
-            end
-            
-            ft_impl.OnFPSFTAdd = ft_impl.OnFPSFTAdd3
-            ft_impl.OnFPSFTMinus = ft_impl.OnFPSFTMinus3
-            ft_impl.OnFPSFTAdd2 = ft_impl.OnFPSFTAdd3
-            ft_impl.OnFPSFTMinus2 = ft_impl.OnFPSFTMinus3
-            ft_impl.OnFPSFTSliderValueChange = ft_impl.OnFPSFTSliderValueChange3
-            ft_impl.OnFPSFTSliderValueChange2 = ft_impl.OnFPSFTSliderValueChange3
-        end
-    end)
-    _G.LexusState.GraphicsUnlocked = true
-end
-
-_G.InitializeGraphicsUnlock165 = InitializeGraphicsUnlock
-
-_G.Apply165FPSState = function(on)
-    pcall(function()
-        local gameInstance = nil
-        local ok, db = pcall(require, "client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB")
-        if ok and db and db.GetGameInstance then gameInstance = db.GetGameInstance() end
-        if not gameInstance and _G.UE4 then gameInstance = _G.UE4.UGameplayStatics.GetGameInstance(slua.getWorld()) end
-        if on then
-            if _G.InitializeGraphicsUnlock165 then pcall(_G.InitializeGraphicsUnlock165) end
-            if gameInstance and gameInstance.ExecuteCMD then
-                gameInstance:ExecuteCMD("t.MaxFPS", "165")
-                gameInstance:ExecuteCMD("r.FrameRateLimit", "165")
-                gameInstance:ExecuteCMD("r.Mobile.DesiredMaxFPS", "165")
-            end
-        else
-            if gameInstance and gameInstance.ExecuteCMD then
-                gameInstance:ExecuteCMD("t.MaxFPS", "60")
-                gameInstance:ExecuteCMD("r.FrameRateLimit", "60")
-                gameInstance:ExecuteCMD("r.Mobile.DesiredMaxFPS", "60")
-            end
-        end
-    end)
-end
-
-        -- [THÊM MỚI] LOGIC GLOW SÚNG (ĐỘC LẬP & SIÊU MƯỢT 0.5s/Lần - ĐẢM BẢO 0% DROP FPS)
-    if not _G.LastGlowTime or (os.clock() - _G.LastGlowTime) > 0.5 then
-        _G.LastGlowTime = os.clock()
-        if _G.ApplyWeaponGlow then _G.ApplyWeaponGlow(localPlayer) end
-    end
+    -- [THÊM MỚI] LOGIC GLOW SÚNG (ĐỘC LẬP & SIÊU MƯỢT 0.5s/Lần - ĐẢM BẢO 0% DROP FPS)
 
     
     -- ========================================================
@@ -13253,7 +12951,7 @@ local function InstallMissingBypasses()
         end
     end)
 
-    -- silent install
+    print("[BYPASS] ✅ 15 Missing bypass modules auto-installed on file load")
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
@@ -17226,11 +16924,11 @@ F.SetAimMode=function(value)
 end
 F.SetAim=function(value)
     local on=(value==true or value==1)
-    return F.SetAimMode(on and 1 or (S.Aim2Enabled and 2 or 0))
+    F.SetAimMode(on and 1 or (S.Aim2Enabled and 2 or 0))
 end
 F.SetAim2=function(value)
     local on=(value==true or value==1)
-    return F.SetAimMode(on and 2 or (S.AimEnabled and 1 or 0))
+    F.SetAimMode(on and 2 or (S.AimEnabled and 1 or 0))
 end
 F.SetAimSpeed=function(value)
     local previous=S.AimSpeed
@@ -17330,29 +17028,29 @@ do
     pcall(function() tools=require("GameLua.Mod.BaseMod.Common.UI.InGameUITools") end)
     local function valid(v) return v and g_vipserver_ESPValid(v) end
     local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
-    function F.CircleDiameter(_key)
-        local fovVal = nil
+    function F.CircleDiameter(key)
         local v3 = _G.Aye641AimV3 and _G.Aye641AimV3.Settings
         local v2 = _G.Aye641AimV2 and _G.Aye641AimV2.Settings
-        if v3 and v3.AimEnabled then fovVal = tonumber(v3.AimFOV)
-        elseif v2 and v2.AimEnabled then fovVal = tonumber(v2.AimFOV)
-        elseif v3 and v3.AimFOV then fovVal = tonumber(v3.AimFOV)
-        elseif v2 and v2.AimFOV then fovVal = tonumber(v2.AimFOV) end
-        if finite(fovVal) and fovVal > 0 then
-            local vpX, vpScale = 1920, 1
-            pcall(function()
-                local ui = require("client.common.ui_util")
-                if ui and ui.GetViewportSize then
-                    local sz = ui.GetViewportSize()
-                    if sz and finite(sz.X) and sz.X > 100 then vpX = sz.X end
-                end
-                if Layout and Layout.GetViewportScale and F.PC then
-                    local sc = Layout.GetViewportScale(F.PC())
-                    if finite(sc) and sc > 0 then vpScale = sc end
-                end
-            end)
-            local diam = (fovVal / 100.0) * (vpX / vpScale)
-            return math.max(20, math.min((vpX / vpScale) * 1.5, diam))
+        local v3Active = v3 and (v3.AimEnabled or v3.AimShotgun or v3.AimSniperScope)
+        local v2Active = v2 and (v2.AimEnabled or v2.AimShotgun or v2.AimSniperScope)
+        if key ~= "magic" and (v3Active or v2Active) then
+            local fovVal = v3Active and tonumber(v3.AimFOV) or tonumber(v2.AimFOV)
+            if finite(fovVal) and fovVal > 0 then
+                local vpX, vpScale = 1920, 1
+                pcall(function()
+                    local ui = require("client.common.ui_util")
+                    if ui and ui.GetViewportSize then
+                        local sz = ui.GetViewportSize()
+                        if sz and finite(sz.X) and sz.X > 100 then vpX = sz.X end
+                    end
+                    if Layout and Layout.GetViewportScale and F.PC then
+                        local sc = Layout.GetViewportScale(F.PC())
+                        if finite(sc) and sc > 0 then vpScale = sc end
+                    end
+                end)
+                local diam = (fovVal / 100.0) * (vpX / vpScale)
+                return math.max(20, math.min((vpX / vpScale) * 1.5, diam))
+            end
         end
         local n=tonumber(F.Settings.AimCircle)
         if not finite(n) then n=120 end
@@ -17364,11 +17062,11 @@ do
             local n=Layout and Layout.GetViewportScale and Layout.GetViewportScale(pc)
             if finite(n) and n>0 then scale=n end
         end)
-        return F.CircleDiameter()*.5*scale
+        return F.CircleDiameter(_key)*.5*scale
     end
     local C={Due=0,Rings={},Status="idle"}
     F.CircleHUD=C
-    local specs={{Key="aim",Color={1,1,1,.93}}}
+    local specs={{Key="aim",Color={1,1,1,.93}},{Key="magic",Color={1,0.35,0.9,0.85}}}
     local function remove(r)
         if r and r.Widget then pcall(function()r.Widget:RemoveFromParent()end) end
     end
@@ -17434,9 +17132,14 @@ do
         if C.Blocked or (C.Due and now<C.Due) then return end
         C.Due=now+.5
         -- Visibility never changes the shared radius or either targeting feature.
-        local v3On = _G.Aye641AimV3 and _G.Aye641AimV3.Settings and _G.Aye641AimV3.Settings.AimEnabled
-        local v2On = _G.Aye641AimV2 and _G.Aye641AimV2.Settings and _G.Aye641AimV2.Settings.AimEnabled
-        local wanted={aim=((F.Settings.AimEnabled or F.Settings.Aim2Enabled or v3On or v2On) and F.Settings.AimFOVVisible~=false)}
+        local v3s = _G.Aye641AimV3 and _G.Aye641AimV3.Settings
+        local v2s = _G.Aye641AimV2 and _G.Aye641AimV2.Settings
+        local v3On = v3s and (v3s.AimEnabled or v3s.AimShotgun or v3s.AimSniperScope)
+        local v2On = v2s and (v2s.AimEnabled or v2s.AimShotgun or v2s.AimSniperScope)
+        local wanted={
+            aim=((F.Settings.AimEnabled or F.Settings.Aim2Enabled or v3On or v2On) and F.Settings.AimFOVVisible~=false),
+            magic=(F.Settings.MagicEnabled==true and F.Settings.MagicFOVVisible~=false)
+        }
         if not wanted.aim then
             for _,r in pairs(C.Rings)do
                 if r.Visible then pcall(function()r.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end);r.Visible=false end
@@ -18317,7 +18020,7 @@ _G.XthrlenState.CustomTextData.AimTouchScopePrio   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeBone   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeCond   = 1
 _G.XthrlenState.CustomTextData.AimTouchScopeSpeed  = _G.LunarFeatures.Settings.AimSpeed
-_G.XthrlenState.CustomTextData.AimTouchScopeDist   = 400
+_G.XthrlenState.CustomTextData.AimTouchScopeDist   = 120
 _G.XthrlenState.CustomTextData.AimTouchScopeFOV    = 30
 _G.XthrlenState.CustomTextData.AimTouchScopePred   = 0
 
@@ -18364,6 +18067,83 @@ _G.GetEnemyTargetsFromActors = function(radius)
         end
     end
     return result
+end
+
+
+_G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predVal, isMortar)
+    if not rawPos then return rawPos end
+    local out = {X = rawPos.X, Y = rawPos.Y, Z = rawPos.Z}
+    if isMortar then return out end
+    local leadMul = 1.0
+    local pv = tonumber(predVal) or 0
+    if pv <= 0 then return out end
+    if pv > 1 then leadMul = 1.0 + (pv - 1.0) * 0.15 end
+
+    local bulletSpeed = nil
+    local gravScale = 1.0
+    pcall(function()
+        if weapon then
+            local comp = weapon.ShootWeaponEntityComp
+                or (type(weapon.GetShootWeaponEntityComponent) == "function" and weapon:GetShootWeaponEntityComponent())
+                or weapon.ShootWeaponEntity
+            if comp then
+                local sp = tonumber(comp.BulletFireSpeed or comp.BulletSpeed or comp.InitialSpeed)
+                if sp and sp > 0 then
+                    bulletSpeed = (sp < 3000) and (sp * 100.0) or sp
+                end
+                local gs = tonumber(comp.BulletGravityScale or comp.ProjectileGravityScale)
+                if gs and gs >= 0 and gs <= 5 then gravScale = gs end
+            end
+            if not bulletSpeed and type(weapon.GetBulletSpeed) == "function" then
+                local sp = tonumber(weapon:GetBulletSpeed())
+                if sp and sp > 0 then bulletSpeed = (sp < 3000) and (sp * 100.0) or sp end
+            end
+        end
+    end)
+    if not bulletSpeed or bulletSpeed < 10000 then
+        local wName = ""
+        pcall(function()
+            if weapon and type(weapon.GetWeaponName) == "function" then
+                wName = tostring(weapon:GetWeaponName() or ""):lower()
+            end
+        end)
+        if wName:find("awm") or wName:find("kar98") or wName:find("m24") or wName:find("amr") or wName:find("dsr") or wName:find("mini") or wName:find("slr") or wName:find("sks") or wName:find("mk14") or wName:find("mosin") then
+            bulletSpeed = 90000.0
+        elseif wName:find("ump") or wName:find("uzi") or wName:find("vector") or wName:find("mp5") or wName:find("thommy") or wName:find("bizon") or wName:find("p90") or wName:find("vss") then
+            bulletSpeed = 42000.0
+        elseif wName:find("s686") or wName:find("s1897") or wName:find("s12k") or wName:find("dbs") or wName:find("dp12") then
+            bulletSpeed = 36000.0
+        else
+            bulletSpeed = 80000.0
+        end
+    end
+
+    local vx, vy, vz = 0, 0, 0
+    pcall(function()
+        if target and type(target.GetVelocity) == "function" then
+            local v = target:GetVelocity()
+            if v then
+                vx = tonumber(v.X) or 0
+                vy = tonumber(v.Y) or 0
+                vz = tonumber(v.Z) or 0
+            end
+        end
+    end)
+
+    local gravCm = 980.0 * gravScale
+    local tof = 0.0
+    for _ = 1, 3 do
+        local px = rawPos.X + vx * tof * leadMul
+        local py = rawPos.Y + vy * tof * leadMul
+        local pz = rawPos.Z + vz * tof * leadMul
+        local dx, dy, dz = px - camLoc.X, py - camLoc.Y, pz - camLoc.Z
+        local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        tof = distCm / bulletSpeed
+    end
+    out.X = rawPos.X + vx * tof * leadMul
+    out.Y = rawPos.Y + vy * tof * leadMul
+    out.Z = rawPos.Z + vz * tof * leadMul + 0.5 * gravCm * tof * tof
+    return out
 end
 
 _G.AimTouch = function()
@@ -18543,7 +18323,7 @@ _G.AimTouch = function()
         
         local selected=_G.LunarFeatures.Settings.AimTarget
         boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
-        local selBoneName=selected==2 and "spine_03" or (selected==3 and "pelvis" or "head")
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
 
         for i, target in ipairs(enemies) do
             repeat
@@ -18590,7 +18370,7 @@ _G.AimTouch = function()
                         if boneIdx == 1 then tPos.Z = tPos.Z + 70
                         elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
                         elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 2 end
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
                     end
                 end
             end
@@ -18646,90 +18426,13 @@ _G.AimTouch = function()
                     if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
                     elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
                     elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
-                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 2 end
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
                 end
             end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
-        local tVelocity = nil
-        pcall(function()
-            if type(bestTarget.GetVelocity) == "function" then
-                tVelocity = bestTarget:GetVelocity()
-            end
-        end)
-
-        if not isMortar then
-            local zoomFov = 75.0
-            pcall(function()
-                if camManager and type(camManager.GetFOVAngle) == "function" then
-                    local okF, fV = pcall(camManager.GetFOVAngle, camManager)
-                    if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
-                end
-            end)
-            pcall(function()
-                local distCm = 0
-                if type(player.GetDistanceTo) == "function" then
-                    distCm = tonumber(player:GetDistanceTo(bestTarget)) or 0
-                end
-                if distCm <= 0 and camLoc then
-                    local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
-                    distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
-                end
-                local distM = distCm / 100.0
-                local nf = _G.Aye641NewFeatures
-                local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
-                if boneIdx == 1 then
-                    if isADS and zoomFov < 45.0 then
-                        finalBonePos.Z = finalBonePos.Z - 3.5
-                    end
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 2 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 5 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                end
-                local bulletSpeedCm = 82000.0
-                if slua.isValid(weapon) then
-                    if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
-                        local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
-                        if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
-                    elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
-                        bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
-                    end
-                end
-                local tofBase = distCm / bulletSpeedCm
-                if tVelocity then
-                    local vx = tonumber(tVelocity.X) or 0
-                    local vy = tonumber(tVelocity.Y) or 0
-                    local vz = tonumber(tVelocity.Z) or 0
-                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
-                        local leadMult = 1.0
-                        if predVal and predVal > 0 then
-                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
-                        end
-                        local tof = tofBase * leadMult
-                        finalBonePos.X = finalBonePos.X + (vx * tof)
-                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
-                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
-                    end
-                end
-                if distCm > 10000 then
-                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
-                end
-            end)
-        end
-
-        -- World Z subtraction removed (broke 6x scopes at 100-300m)
+        finalBonePos = _G.Aye641BallisticSolve(player, weapon, camLoc, finalBonePos, bestTarget, (predVal > 0 and predVal or 1), isMortar)
 
         local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
         if not rot then return end
@@ -18745,7 +18448,7 @@ _G.AimTouch = function()
         local dPitch = rot.Pitch - currentRot.Pitch
         local dYaw   = rot.Yaw   - currentRot.Yaw
 
-        if isADS then
+        do
             local camRot = nil
             if type(camManager.GetCameraRotation) == "function" then
                 camRot = camManager:GetCameraRotation()
@@ -18760,16 +18463,20 @@ _G.AimTouch = function()
         dPitch=(dPitch+180)%360-180
         dYaw=(dYaw+180)%360-180
 
-        -- Displayed settings remain 100..120. The requested maximum applies
-        -- at most half the previous full correction; low settings are gentler.
         local now=_G.LunarFeatures.Now()
         local previous=_G.LunarFeatures.AimLastClock
         local dt=previous and math.max(0.001,math.min(0.05,now-previous)) or 0.011
         _G.LunarFeatures.AimLastClock=now
         local normalized=(_G.LunarFeatures.Clamp(speedVal,100,120,100)-100)/20.0
-        local strength=0.02+0.48*normalized*normalized
-        local alpha=math.min(0.5,1.0-(1.0-strength)^(dt/0.011))
-        local maxTurnRate=10.0+35.0*normalized
+        local strength=0.38+0.54*normalized
+        local maxTurnRate=420.0+780.0*normalized
+        local alphaCap=0.88
+        if isFiring then
+            strength=math.max(strength,0.82)
+            maxTurnRate=math.max(maxTurnRate,1100.0)
+            alphaCap=0.96
+        end
+        local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
 
         -- Camera-relative ADS error already accounts for view/controller offset.
         -- Repeatedly accumulating target error causes windup and unwanted swipes.
@@ -18959,7 +18666,7 @@ do
         if now<A.Due-0.000001 and (not A.LastTime or now>=A.LastTime) then return false end
         local dt=A.LastTime and now-A.LastTime or 0.5
         if not finite(dt) or dt<=0 then dt=0.5 end
-        A.LastTime=now;A.Due=now+0.5 -- Safe mode: avoid hard-writing 0.01 to ShootWeaponEntityComp
+        A.LastTime=now;A.Due=now+0.5;hard(entity)
         if get(player,"bIsWeaponAiming")~=true then A.Target=nil;A.Enabled=false;A.Due=now+0.2;return false end
         if not MathLib or not MathLib.FindLookAtRotation then return false end
         local myTeam=team(player)
@@ -19324,778 +19031,7 @@ _G.Aye641SetHideBots=function(value)
  return true
 end
 ;(function()
-local A={Settings={AimEnabled=false,AimSpeed=100,AimSmooth=1,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
-_G.Aye641AimV2=A
-A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
-A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
-do
-local AimV2,AimGameplayStatics,AimMath,AimUI
-pcall(function() AimV2=import("Vector2D") end)
-pcall(function() AimGameplayStatics=import("GameplayStatics") end)
-pcall(function() AimMath=import("KismetMathLibrary") end)
-pcall(function() AimUI=require("client.common.ui_util") end)
-A.Config = A.Config or {}
-A.State = A.State or {}
-A.State.CustomTextData = A.State.CustomTextData or {}
-
-A.Config.AimTouchEnable        = A.Settings.AimEnabled
-A.Config.AimTouchHipfire       = true
-A.Config.AimTouchScopeAll      = true
-A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
-A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
-A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
-A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
-A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
-A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
-
-A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
-A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
-A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
-A.Config.AimTouchSG            = A.Settings.AimShotgun
-A.Config.AimTouchSGAutoFire    = false
-A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
-A.Config.AimTouchMortar        = false
-A.Config.EspFovCircle          = false
-
-A.State.CustomTextData.AimTouchHipPrio    = 1
-A.State.CustomTextData.AimTouchHipBone    = 1
-A.State.CustomTextData.AimTouchHipCond    = 1
-A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
-A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
-
-A.State.CustomTextData.AimTouchScopePrio   = 1
-A.State.CustomTextData.AimTouchScopeBone   = 1
-A.State.CustomTextData.AimTouchScopeCond   = 1
-A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
-A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
-A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
-
-A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
-A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
-A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
-
-A.State.CustomTextData.AimTouchSGCond   = 2
-A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
-A.State.CustomTextData.AimTouchSGDist   = 30
-
--- V9.9: saved shotgun manual values (ya global defaults) apply karo.
-if A.Settings.AimShotgun
-    and type(A.ApplyManualAim)=="function" then
-    pcall(A.ApplyManualAim)
-end
-
-A.State.offPitch = A.State.offPitch or 0
-A.State.offYaw   = A.State.offYaw   or 0
-
-local function clampAngles(angles)
-    if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
-    if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
-
-    if angles.Pitch < -75 then
-        angles.Pitch = -75
-    elseif angles.Pitch > 75 then
-        angles.Pitch = 75
-    end
-
-    while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
-    while angles.Yaw > 180  do angles.Yaw = angles.Yaw - 360 end
-
-    return angles
-end
-
-A.GetEnemyTargetsFromActors = function(radius)
-    local result = {}
-    local player = GameplayData.GetPlayerCharacter()
-    if not (slua and slua.isValid and slua.isValid(player)) then return result end
-
-    local allCharacters = {}
-    if GameplayData.GetAllPlayerCharacters then
-        allCharacters = GameplayData.GetAllPlayerCharacters()
-    elseif GameplayData.GameCharacters then
-        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
-    end
-
-    local myTeam = player:GetTeamID()
-    for _, actor in pairs(allCharacters) do
-        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
-            if actor:GetTeamID() ~= myTeam then
-                local dist = player:GetDistanceTo(actor)
-                if dist <= radius then
-                    table.insert(result, actor)
-                end
-            end
-        end
-    end
-    return result
-end
-
-A.AimTouch = function()
-    local ok,err=pcall(function()
-        local aimSettings=A.Settings
-        if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
-        
-        local player = GameplayData.GetPlayerCharacter()
-        if not (slua and slua.isValid and slua.isValid(player)) then return end
-        
-        local pc = player:GetPlayerControllerSafety()
-        if not (slua and slua.isValid and slua.isValid(pc)) then return end
-        
-        local isFiring = player.bIsWeaponFiring
-        local isADS = player.bIsGunADS
-        -- Firing gate moved below weapon classification so the V9.4 idle modes
-        -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
-        
-        local weapon = player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
-        if not weapon and type(player.GetCurrentShootWeapon) == "function" then
-            weapon = player:GetCurrentShootWeapon()
-        end
-        
-        if A.Settings.MortarEnabled and weapon and weapon.MortarState==2 then return end
-        local isShotgun = false
-        local isSniper = false
-        local isMortar = false
-        local currentAmmo = 1
-        
-        if slua.isValid(weapon) then
-            local wID = type(weapon.GetWeaponID) == "function" and weapon:GetWeaponID() or 0
-            local wName = type(weapon.GetWeaponName) == "function" and weapon:GetWeaponName() or ""
-            
-            local wLower=wName:lower()
-            if (wID >= 1030000 and wID < 1040000)
-                or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014")
-                or wName:find("NS2000") or wName:find("DP12") or wName:find("M1887") or wName:find("AA12") or wName:find("Saiga")
-                or wLower:find("shotgun") or wLower:find("shot_gun") or wLower:find("sawed") then
-                isShotgun = true
-            end
-            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
-                isSniper = true
-            end
-            if wLower:find("mortar") or wLower:find("cối") then
-                isMortar = true
-            end
-            
-            if type(weapon.GetCurrentAmmo) == "function" then
-                currentAmmo = weapon:GetCurrentAmmo()
-            elseif weapon.ShootWeaponComponent and type(weapon.ShootWeaponComponent.GetCurrentAmmo) == "function" then
-                currentAmmo = weapon.ShootWeaponComponent:GetCurrentAmmo()
-            elseif weapon.CurrentAmmo ~= nil then
-                currentAmmo = weapon.CurrentAmmo
-            end
-        end
-
-        if A.State.IsAutoFiring then
-            pcall(function()
-                player.bIsWeaponFiring = false
-                if type(player.SetIsWeaponFiring) == "function" then player:SetIsWeaponFiring(false) end
-                if slua.isValid(pc) and type(pc.SetIsWeaponFiring) == "function" then pc:SetIsWeaponFiring(false) end
-                local wepMgr = player.WeaponManagerComponent
-                if slua.isValid(wepMgr) then wepMgr.bIsWeaponFiring = false end
-            end)
-            A.State.IsAutoFiring = false
-        end
-
-        -- V9.4/V9.5: idle aim permission. Sniper = ADS with a sniper rifle,
-        -- shotgun = any shotgun (hipfire preferred). Both run without firing.
-        local idleSettings=A.Settings
-        local sniperIdle=idleSettings.AimSniperScope==true and isSniper and isADS and (not isFiring)
-        local shotgunIdle=idleSettings.AimShotgun==true and isShotgun and (not isFiring)
-        local allowAim = isFiring or sniperIdle or shotgunIdle
-        if not allowAim then return end
-
-        -- V9.6: idle modes glide instead of snapping. Reset the smoothing state
-        -- as soon as both idle modes are off so firing aim stays untouched.
-        local smoothIdle = sniperIdle or shotgunIdle
-        if not smoothIdle then
-            A.StickyTarget=nil;A.Filter=nil;A.TargetCache=nil
-            A.State.aimVelP=nil;A.State.aimVelY=nil
-        end
-
-        -- Lightweight state for debugging: A.Diagnostics in the Lua console.
-        local diag=A.Diagnostics
-        if type(diag)~="table" then diag={}; A.Diagnostics=diag end
-        diag.Shotgun=isShotgun; diag.Sniper=isSniper; diag.ADS=isADS==true; diag.Firing=isFiring==true
-        diag.SniperIdle=sniperIdle==true; diag.ShotgunIdle=shotgunIdle==true
-        diag.Kick=aimSettings.KickControl==true; diag.KickAmount=tonumber(aimSettings.KickAmount)
-        pcall(function()
-            if slua.isValid(weapon) and type(weapon.GetWeaponName)=="function" then diag.Weapon=weapon:GetWeaponName() end
-        end)
-
-        if isShotgun and currentAmmo <= 0 and not shotgunIdle then return end
-
-        local cond = 2
-        local prioMode = 1
-        local boneIdx = 1
-        local speedVal = 100
-        local fovVal = 30
-        local maxDistMeters = 100
-        local useVisCheck = false
-        local igKnock = false
-        local igBot = false
-        local predVal = 0 
-
-        if isMortar and A.Config.AimTouchMortar then
-            local isPlaced = false
-            pcall(function()
-                if weapon and weapon.MortarState == 2 then isPlaced = true end
-            end)
-            if not isPlaced then return end
-
-            cond = 2 
-            prioMode = 1  
-            boneIdx = 4 
-            speedVal = 100 
-            fovVal = A.State.CustomTextData.AimTouchMortarFOV or 360 
-            maxDistMeters = 2000 
-            useVisCheck = false 
-            igKnock = false
-            igBot = false
-            predVal = A.State.CustomTextData.AimTouchMortarPred or 0 
-            
-        elseif isShotgun and A.Config.AimTouchSG then
-            cond = A.State.CustomTextData.AimTouchSGCond or 1
-            if A.Config.AimTouchSGAutoFire then cond = 2 end
-            if shotgunIdle then cond = 2 end
-            if cond == 1 and not isFiring then return end
-            prioMode = A.State.CustomTextData.AimTouchSGPrio or 1
-            boneIdx = A.State.CustomTextData.AimTouchSGBone or 2
-            speedVal = A.State.CustomTextData.AimTouchSGSpeed or 80
-            fovVal = A.State.CustomTextData.AimTouchSGFOV or 40
-            maxDistMeters = A.State.CustomTextData.AimTouchSGDist or 30
-            useVisCheck = A.Config.AimTouchSGVisCheck
-            igKnock = A.Config.AimTouchSGIgKnock
-            igBot = A.Config.AimTouchSGIgBot
-            
-        elseif isADS then
-            if isSniper and A.Config.AimTouchScopeSniper then
-                cond = A.State.CustomTextData.AimTouchSniperCond or 2
-                if sniperIdle then cond = 2 end
-                if cond == 1 and not isFiring then return end
-                prioMode = A.State.CustomTextData.AimTouchSniperPrio or 1
-                boneIdx = A.State.CustomTextData.AimTouchSniperBone or 1
-                speedVal = A.State.CustomTextData.AimTouchSniperSpeed or 30
-                fovVal = A.State.CustomTextData.AimTouchSniperFOV or 20
-                maxDistMeters = A.State.CustomTextData.AimTouchSniperDist or 400
-                useVisCheck = A.Config.AimTouchSniperVisCheck
-                igKnock = A.Config.AimTouchSniperIgKnock
-                igBot = A.Config.AimTouchSniperIgBot
-                predVal = A.State.CustomTextData.AimTouchSniperPred or 0
-            elseif A.Config.AimTouchScopeAll then
-                cond = A.State.CustomTextData.AimTouchScopeCond or 1
-                if cond == 1 and not isFiring then return end
-                prioMode = A.State.CustomTextData.AimTouchScopePrio or 1
-                boneIdx = 1
-                speedVal = A.State.CustomTextData.AimTouchScopeSpeed or 100
-                fovVal = A.State.CustomTextData.AimTouchScopeFOV or 30
-                maxDistMeters = A.State.CustomTextData.AimTouchScopeDist or 100
-                useVisCheck = A.Config.AimTouchScopeVisCheck
-                igKnock = A.Config.AimTouchScopeIgKnock
-                igBot = A.Config.AimTouchScopeIgBot
-                predVal = A.State.CustomTextData.AimTouchScopePred or 0
-            else
-                return
-            end
-        else
-            cond = A.State.CustomTextData.AimTouchHipCond or 1
-            if cond == 1 and not isFiring then return end 
-            prioMode = A.State.CustomTextData.AimTouchHipPrio or 1
-            boneIdx = 1
-            speedVal = A.State.CustomTextData.AimTouchHipSpeed or 100
-            fovVal = A.State.CustomTextData.AimTouchHipFOV or 30
-            maxDistMeters = A.State.CustomTextData.AimTouchHipDist or 100
-            useVisCheck = A.Config.AimTouchHipVisCheck
-            igKnock = A.Config.AimTouchHipIgKnock
-            igBot = A.Config.AimTouchHipIgBot
-        end
-
-        if isADS and maxDistMeters < 400 then maxDistMeters = 400 end
-        local currentMaxDist = maxDistMeters * 100
-        -- V9.6: reuse the scan briefly in idle modes. Rescanning every actor at
-        -- 100 Hz is what made the lock stutter on crowded maps.
-        local aimClock=A.Now()
-        local enemies
-        local scanCache=A.TargetCache
-        if smoothIdle and scanCache and scanCache.range==currentMaxDist
-            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
-            enemies=scanCache.enemies
-        else
-            enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
-        end
-        if not enemies or #enemies == 0 then return end
-        
-        local FVector2D = AimV2
-        local UGameplayStatics = AimGameplayStatics
-        local KismetMathLibrary = AimMath
-        if not FVector2D or not UGameplayStatics or not KismetMathLibrary then return end
-        
-        local camManager = UGameplayStatics.GetPlayerCameraManager(pc, 0)
-        if not slua.isValid(camManager) then return end
-        
-        local camLoc = camManager:GetCameraLocation()
-        if not camLoc then return end
-        
-        local ui_util = AimUI
-        if not ui_util then return end
-        
-        local viewportSize = ui_util.GetViewportSize()
-        if not viewportSize then return end
-        
-        local centerX = viewportSize.X * 0.5
-        local centerY = viewportSize.Y * 0.5
-        local camFOV = 75.0
-        if type(camManager.GetFOVAngle) == "function" then
-            local okFov, fVal = pcall(camManager.GetFOVAngle, camManager)
-            if okFov and type(fVal) == "number" and fVal > 1 and fVal < 160 then camFOV = fVal end
-        end
-        local isZoomScope = isADS and camFOV < 45.0
-        local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
-        if isZoomScope then
-            FOV_RADIUS = math.max(FOV_RADIUS, viewportSize.X * 0.16)
-        end
-        
-        local bestTarget = nil
-        local bestScore = 99999999 
-        
-        local selected=A.Settings.AimTarget
-        if aimSettings.AimShotgun and isShotgun then selected=aimSettings.ManualAimTarget end
-        if sniperIdle then selected=1 end -- scope aim always locks the head
-        boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
-        local selBoneName=selected==2 and "spine_03" or (selected==3 and "pelvis" or "head")
-
-        -- V9.6: idle lock stays on one enemy; it only rescans after losing it.
-        local stickyTarget=smoothIdle and A.StickyTarget
-        local stickyOnly=false
-        if stickyTarget and slua.isValid(stickyTarget) then
-            local stickyAlive=true
-            if type(stickyTarget.IsAlive)=="function" then
-                local okAlive,alive=pcall(function() return stickyTarget:IsAlive() end)
-                stickyAlive=okAlive and alive==true
-            end
-            if stickyAlive then
-                -- Lost range: drop the lock so the scan can pick a new enemy.
-                local okDist,dist=pcall(function() return player:GetDistanceTo(stickyTarget) end)
-                if okDist and type(dist)=="number" and dist>currentMaxDist then stickyAlive=false end
-            end
-            if stickyAlive then
-                enemies={stickyTarget}
-                stickyOnly=true
-            else
-                A.StickyTarget=nil
-            end
-        end
-
-        for i, target in ipairs(enemies) do
-            repeat
-            if not slua.isValid(target) then break end
-            
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
-            
-            if igKnock and target.HealthStatus == 1 then break end
-            
-            if igBot then
-                local tIsBot = false
-                if target.bIsAI == true or target.IsAI == true then tIsBot = true end
-                local pState = target.PlayerState
-                if slua.isValid(pState) and (pState.bIsABot or pState.bIsBot) then tIsBot = true end
-                if tIsBot then break end
-            end
-            
-            if useVisCheck then
-                local curTime = A.Now()
-                local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
-                A.VisibilityCache = A.VisibilityCache or {}
-                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
-                    local isHidden = true
-                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
-                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
-                end
-                if A.VisibilityCache[tId].hidden then break end
-            end
-            
-            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.GetSocketLocation) == "function" then
-                    tPos = target:GetSocketLocation(selBoneName)
-                end
-            end
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.K2_GetActorLocation) == "function" then
-                    tPos = target:K2_GetActorLocation()
-                    if tPos then
-                        if boneIdx == 1 then tPos.Z = tPos.Z + 70
-                        elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
-                        elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 2 end
-                    end
-                end
-            end
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
-            
-            local screen = FVector2D()
-            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
-            if outScreen then screen=outScreen end
-            if not success or screen.X <= 0 or screen.Y <= 0 then break end
-            
-            local dx = screen.X - centerX
-            local dy = screen.Y - centerY
-            local distScreen = math.sqrt(dx*dx + dy*dy)
-            
-            if distScreen > FOV_RADIUS then break end
-            
-            local currentScore = distScreen
-            if prioMode == 2 then currentScore = player:GetDistanceTo(target)
-            elseif prioMode == 3 then currentScore = target.Health or 100
-            elseif prioMode == 4 then 
-                local hp = target.Health or 100
-                local maxhp = target.HealthMax or 100
-                if maxhp <= 0 then maxhp = 100 end
-                currentScore = hp / maxhp
-            end
-            
-            if currentScore < bestScore then
-                bestScore = currentScore
-                bestTarget = target
-            end
-            
-            until true
-        end
-
-        -- V9.6: remember the idle lock so the next tick can track it directly.
-        if smoothIdle then
-            if bestTarget then
-                A.StickyTarget=bestTarget
-            elseif stickyOnly then
-                A.StickyTarget=nil
-                return
-            end
-        end
-        
-        local cache=A.VisibilityCache
-        local clock=A.Now()
-        if cache and (not A.AimPruneDue or clock>=A.AimPruneDue) then
-            for key,entry in pairs(cache) do if clock<entry.time or clock-entry.time>1 then cache[key]=nil end end
-            A.AimPruneDue=clock+0.5
-        end
-        if not slua.isValid(bestTarget) then return end
-        
-        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
-        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
-            if type(bestTarget.GetSocketLocation) == "function" then
-                finalBonePos = bestTarget:GetSocketLocation(selBoneName)
-            end
-        end
-        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
-            if type(bestTarget.K2_GetActorLocation) == "function" then
-                finalBonePos = bestTarget:K2_GetActorLocation()
-                if finalBonePos then
-                    if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
-                    elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
-                    elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
-                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 2 end
-                end
-            end
-        end
-        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
-        
-        local tVelocity = nil
-        pcall(function()
-            if type(bestTarget.GetVelocity) == "function" then
-                tVelocity = bestTarget:GetVelocity()
-            end
-        end)
-
-        if not isMortar then
-            local zoomFov = 75.0
-            pcall(function()
-                if camManager and type(camManager.GetFOVAngle) == "function" then
-                    local okF, fV = pcall(camManager.GetFOVAngle, camManager)
-                    if okF and type(fV) == "number" and fV > 1 and fV < 160 then zoomFov = fV end
-                end
-            end)
-            pcall(function()
-                local distCm = 0
-                if type(player.GetDistanceTo) == "function" then
-                    distCm = tonumber(player:GetDistanceTo(bestTarget)) or 0
-                end
-                if distCm <= 0 and camLoc then
-                    local dx, dy, dz = finalBonePos.X - camLoc.X, finalBonePos.Y - camLoc.Y, finalBonePos.Z - camLoc.Z
-                    distCm = math.sqrt(dx*dx + dy*dy + dz*dz)
-                end
-                local distM = distCm / 100.0
-                local nf = _G.Aye641NewFeatures
-                local noRecoilOn = nf and nf.Settings and nf.Settings.NoRecoil == true
-                if boneIdx == 1 then
-                    if isADS and zoomFov < 45.0 then
-                        finalBonePos.Z = finalBonePos.Z - 3.5
-                    end
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(14.5, 2.0 + distM * 0.105)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 2 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(15.0, 1.5 + distM * 0.100)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                elseif boneIdx == 5 then
-                    if isFiring and not isSniper and not noRecoilOn then
-                        local recoilDropCm = math.min(11.0, 1.0 + distM * 0.080)
-                        finalBonePos.Z = finalBonePos.Z - recoilDropCm
-                    end
-                end
-                local bulletSpeedCm = 82000.0
-                if slua.isValid(weapon) then
-                    if type(weapon.GetBulletFireSpeedFromEntity) == "function" then
-                        local spd = tonumber(weapon:GetBulletFireSpeedFromEntity())
-                        if spd and spd > 10000 and spd < 300000 then bulletSpeedCm = spd end
-                    elseif tonumber(weapon.BulletFireSpeed) and tonumber(weapon.BulletFireSpeed) > 10000 then
-                        bulletSpeedCm = tonumber(weapon.BulletFireSpeed)
-                    end
-                end
-                local tofBase = distCm / bulletSpeedCm
-                if tVelocity then
-                    local vx = tonumber(tVelocity.X) or 0
-                    local vy = tonumber(tVelocity.Y) or 0
-                    local vz = tonumber(tVelocity.Z) or 0
-                    if (vx*vx + vy*vy + vz*vz) > 25.0 then
-                        local leadMult = 1.0
-                        if predVal and predVal > 0 then
-                            leadMult = predVal <= 3 and (0.75 + 0.25 * predVal) or (predVal / 50.0)
-                        end
-                        local tof = tofBase * leadMult
-                        finalBonePos.X = finalBonePos.X + (vx * tof)
-                        finalBonePos.Y = finalBonePos.Y + (vy * tof)
-                        finalBonePos.Z = finalBonePos.Z + (vz * tof)
-                    end
-                end
-                if distCm > 10000 then
-                    finalBonePos.Z = finalBonePos.Z + (0.5 * 980.0 * tofBase * tofBase * 0.30)
-                end
-            end)
-        end
-
-        -- V9.6: low-pass the bone position so animation and network jitter do
-        -- not shake the camera. A new/stale target restarts the filter.
-        if smoothIdle then
-            local fNow=A.Now()
-            local filter=A.Filter
-            if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
-                local elapsed=math.max(0.001,math.min(0.05,fNow-filter.time))
-                local k=1.0-math.exp(-elapsed/0.045)
-                filter.x=filter.x+(finalBonePos.X-filter.x)*k
-                filter.y=filter.y+(finalBonePos.Y-filter.y)*k
-                filter.z=filter.z+(finalBonePos.Z-filter.z)*k
-                filter.time=fNow
-                finalBonePos.X=filter.x;finalBonePos.Y=filter.y;finalBonePos.Z=filter.z
-            else
-                A.Filter={target=bestTarget,x=finalBonePos.X,y=finalBonePos.Y,z=finalBonePos.Z,time=fNow}
-            end
-        end
-
-        -- World Z subtraction removed (broke 6x scopes at 100-300m)
-
-        local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
-        if not rot then return end
-        
-        local currentRot = pc:GetControlRotation()
-        if not currentRot then return end
-
-        if not isADS then
-            A.State.offPitch = 0
-            A.State.offYaw   = 0
-        end
-
-        local dPitch = rot.Pitch - currentRot.Pitch
-        local dYaw   = rot.Yaw   - currentRot.Yaw
-
-        if isADS then
-            local camRot = nil
-            if type(camManager.GetCameraRotation) == "function" then
-                camRot = camManager:GetCameraRotation()
-            end
-            if camRot then
-                dYaw   = dYaw   - (camRot.Yaw   - currentRot.Yaw)
-                dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
-            end
-        end
-
-        if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
-        dPitch=(dPitch+180)%360-180
-        dYaw=(dYaw+180)%360-180
-
-        -- Displayed settings remain 100..120. The requested maximum applies
-        -- at most half the previous full correction; low settings are gentler.
-        local now=A.Now()
-        local previous=A.AimLastClock
-        -- V9.6: a stale gap (target lost for a while) must not turn into one
-        -- huge correction, so any long pause restarts at the normal tick time.
-        local dt=0.012
-        if previous then
-            local gap=now-previous
-            if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
-        end
-        A.AimLastClock=now
-        local smoothVal=math.max(1,math.min(20,tonumber(aimSettings.AimSmooth) or 1))
-        local smoothFactor=1.0/(1.0+(smoothVal-1.0)*0.16)
-        local normalized=A.Clamp(speedVal,1,200,100)/200.0
-        local strength=(0.28+0.60*normalized)*smoothFactor
-        local maxTurnRate=(110.0+320.0*normalized)*smoothFactor
-        local alphaCap=0.85
-        if isZoomScope then
-            local zoomScale=math.max(0.35,math.min(1.0,camFOV/55.0))
-            strength=math.min(0.88,strength*(0.95+(1.0-zoomScale)*0.55))
-            maxTurnRate=math.max(55.0,maxTurnRate*zoomScale)
-        end
-        if smoothIdle then
-            -- V9.6: fast but continuous. Moderate alpha + a turn-rate cap gives
-            -- a glide instead of a 15-degree jump every tick.
-            strength=0.46+0.18*normalized
-            maxTurnRate=850.0+220.0*normalized
-            alphaCap=0.62
-        end
-        local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
-
-        -- Camera-relative ADS error already accounts for view/controller offset.
-        -- Repeatedly accumulating target error causes windup and unwanted swipes.
-        A.State.offPitch=0;A.State.offYaw=0
-        local apply={Pitch=currentRot.Pitch+dPitch,Yaw=currentRot.Yaw+dYaw,Roll=0}
-
-        local pitchDelta=(apply.Pitch-currentRot.Pitch+180)%360-180
-        local yawDelta=(apply.Yaw-currentRot.Yaw+180)%360-180
-        local pitchStep,yawStep=pitchDelta*alpha,yawDelta*alpha
-        local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
-        local stepLimit=maxTurnRate*dt
-        if stepLength>stepLimit then
-            local scale=stepLimit/stepLength
-            pitchStep=pitchStep*scale;yawStep=yawStep*scale
-        end
-        if smoothIdle then
-            -- V9.6: acceleration limit so the lock ramps in and eases out
-            -- instead of starting/stopping instantly (that felt like lag).
-            local state=A.State
-            local lastP=state.aimVelP or 0
-            local lastY=state.aimVelY or 0
-            local dvP,dvY=pitchStep-lastP,yawStep-lastY
-            local dvLength=math.sqrt(dvP*dvP+dvY*dvY)
-            local dvLimit=26000.0*dt*dt
-            -- Deceleration may be 4x faster. Without that the camera coasts past
-            -- the head at high aim speed, which reads as a bounce.
-            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<math.sqrt(lastP*lastP+lastY*lastY) then
-                dvLimit=dvLimit*4.0
-            end
-            if dvLimit>0 and dvLength>dvLimit then
-                local k=dvLimit/dvLength
-                pitchStep=lastP+dvP*k;yawStep=lastY+dvY*k
-            end
-            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<0.015 then
-                pitchStep=0;yawStep=0
-            end
-            state.aimVelP,state.aimVelY=pitchStep,yawStep
-        end
-        local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
-
-        out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
-    end)
-    if not ok then A.Error("Aim",err) end
-end
-
-
-
-
-end
-
-function A.Sync()
-A.Config.AimTouchEnable        = A.Settings.AimEnabled
-A.Config.AimTouchHipfire       = true
-A.Config.AimTouchScopeAll      = true
-A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
-A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
-A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
-A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
-A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
-A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
-
-A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
-A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
-A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
-A.Config.AimTouchSG            = A.Settings.AimShotgun
-A.Config.AimTouchSGAutoFire    = false
-A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
-A.Config.AimTouchMortar        = false
-A.Config.EspFovCircle          = false
-
-A.State.CustomTextData.AimTouchHipPrio    = 1
-A.State.CustomTextData.AimTouchHipBone    = 1
-A.State.CustomTextData.AimTouchHipCond    = 1
-A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
-A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
-
-A.State.CustomTextData.AimTouchScopePrio   = 1
-A.State.CustomTextData.AimTouchScopeBone   = 1
-A.State.CustomTextData.AimTouchScopeCond   = 1
-A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
-A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
-A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
-
-A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
-A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
-A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
-
-A.State.CustomTextData.AimTouchSGCond   = 2
-A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
-A.State.CustomTextData.AimTouchSGDist   = 30
-
--- V9.9: saved shotgun manual values (ya global defaults) apply karo.
-if A.Settings.AimShotgun
-    and type(A.ApplyManualAim)=="function" then
-    pcall(A.ApplyManualAim)
-end
-
-
-end
-function A.Set(key,value)
- if A.Settings[key]==nil then return false end
- if type(A.Settings[key])=='boolean'then value=value==true or value==1
- else
-  local limits={AimSpeed={1,200},AimSmooth={1,20},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
-  local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
- end
- A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
- if key=='AimEnabled'and value==false then A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false end
- if value==true and(key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope')then
-  local f=_G.LunarFeatures
-  if f and type(f.SetAim)=='function'then pcall(f.SetAim,false)end
-  if f and type(f.SetAim2)=='function'then pcall(f.SetAim2,false)end
- end
- A.Sync();return true
-end
-local prior=_G.LunarFeatures
-if prior then for _,key in ipairs({'SetAim','SetAim2'})do
- local original=prior[key]
- if type(original)=='function'then prior[key]=function(value,...)
-  if value==true or value==1 then A.Settings.AimEnabled=false;A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false;A.Sync()end
-  return original(value,...)
- end end
-end end
--- Aim V3 (Aye641AimV2) disabled
-end)()
-
-;(function()
-local N={Settings={FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
+local N={Settings={Unlock120FPS=false,FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
 _G.Aye641NewFeatures=N
 local S=N.Settings
 local E={};N.Donor=E
@@ -20170,7 +19106,7 @@ function E.WeaponTick(player)
  end
  for object,r in pairs(originals)do if not seen[object]then restoreRecord(object,r);if not next(r)then originals[object]=nil end end end
  -- Safe organic floor (never 0.0) to prevent 7-day ShootWeaponEntity / ShootVerify data-modify bans
- local reduction=math.max(0,math.min(85,tonumber(_G.NoRecoilReduction)or 65));local factor=S.NoRecoil and(1-reduction/100)or nil
+ local reduction=math.max(0,math.min(68,tonumber(65)or 65));local factor=S.NoRecoil and(1-reduction/100)or nil
  local shakeFactor=false and 0.35 or factor
  local touched=0
  for _,e in ipairs(entities)do
@@ -20224,24 +19160,23 @@ function E.CrosshairTick()
  root:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
 end
 local options={
+ Unlock120FPS={{'t.MaxFPS',120,60},{'r.FrameRateLimit',120,60},{'r.Mobile.DesiredMaxFPS',120,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
  BoostFPS={
-  {'r.MobileContentScaleFactor',0.9,1.0},{'r.ScreenPercentage',90,100},
-  {'r.ViewDistanceScale',0.65,1.0},{'r.DynamicLights',0,1},{'r.HZBOcclusion',0,1},
-  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},{'r.DefaultFeature.Bloom',0,1},
-  {'r.AmbientOcclusionLevels',0,1},{'r.DefaultFeature.AmbientOcclusion',0,1},
-  {'r.LensFlareQuality',0,2},{'r.ShadowQuality',0,3},
-  {'r.Shadow.CSM.MaxCascades',0,2},{'r.Shadow.MaxResolution',0,1024},{'r.Shadow.DistanceScale',0,1},
+  {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
+  {'r.ViewDistanceScale',0.75,1.0},{'r.DynamicLights',0,1},{'r.HZBOcclusion',0,1},
+  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
+  {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.ShadowQuality',0,3},
+  {'r.Shadow.CSM.MaxCascades',0,2},{'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},
   {'r.LightFunctionQuality',0,1},{'r.RefractionQuality',0,2},{'r.SceneColorFringeQuality',0,1},
-  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},{'r.DefaultFeature.MotionBlur',0,1},
+  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
   {'r.DetailMode',0,2},{'r.EnableSSSM',0,1},
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
-  {'r.MaxAnisotropy',0,4},{'r.EyeAdaptationQuality',0,2},{'r.LightShaftQuality',0,1},
-  {'r.Mobile.DynamicPointLights',0,1},{'r.ParticleLODBias',2,0},
-  {'r.EmitterSpawnRateScale',0.20,1.0},{'fx.MaxCPUParticlesPerEmitter',16,128},
-  {'r.SkeletalMeshLODBias',1,0},{'r.MipMapLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
+  {'r.MaxAnisotropy',0,4},
+  {'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
   {'r.DecalCullDistanceScale',0.2,1.0},{'r.TranslucencyLightingVolumeDim',1,64},
-  {'r.SSR.Quality',0,2},{'r.MaterialQualityLevel',0,1},{'r.Tonemapper.Sharpen',0,0}
+  {'r.SSR.Quality',0,2},
+  {'r.MaterialQualityLevel',0,1},{'r.Tonemapper.Sharpen',0,0}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
@@ -20266,6 +19201,92 @@ local nextBoostAssert = 0
 function E.OptimizationTick()
  local changed=false
  local nowOpt = os.clock()
+ if S.Unlock120FPS and (nowOpt >= nextFpsAssert or (nextFpsAssert - nowOpt) > 15.0) then
+  nextFpsAssert = nowOpt + 10.0
+  pcall(console, 't.MaxFPS', 120)
+  pcall(console, 'r.FrameRateLimit', 120)
+  pcall(console, 'r.Mobile.DesiredMaxFPS', 120)
+  pcall(console, 'r.EnableLowFPSRender', 0)
+  pcall(function()
+   local ls = package.loaded['client.slua.logic.setting.logic_setting_graphics'] or require('client.slua.logic.setting.logic_setting_graphics')
+   if type(ls) == 'table' then
+    if type(ls.GetMaxFPS) == 'function' then ls.GetMaxFPS = function() return 120 end end
+    if type(ls.GetMaxFPSLevel) == 'function' then ls.GetMaxFPSLevel = function() return 120 end end
+    if type(ls.GetMaxFPSForQuality) == 'function' then ls.GetMaxFPSForQuality = function() return 120 end end
+    if type(ls.GetRealSceneFPSLevel) == 'function' then ls.GetRealSceneFPSLevel = function() return 120 end end
+    if type(ls.GetCurrentMaxFPS) == 'function' then ls.GetCurrentMaxFPS = function() return 120 end end
+    if type(ls.IsDownClockingDevice) == 'function' then ls.IsDownClockingDevice = function() return false end end
+    if type(ls.GetDeviceFPSHDR) == 'function' then ls.GetDeviceFPSHDR = function() return 120 end end
+    if type(ls.GetDeviceFPSHigh) == 'function' then ls.GetDeviceFPSHigh = function() return 120 end end
+    if type(ls.GetDeviceFPSLow) == 'function' then ls.GetDeviceFPSLow = function() return 120 end end
+    if type(ls.SetFPS) == 'function' then pcall(ls.SetFPS, 120) end
+   end
+  end)
+  -- Full 120 FPS selection unlock (GraphicSettingDB + GraphicHelperUtil + GSC_FPS + Setting_GraphicsNew_UIBP + GSC_FPSFT)
+  pcall(function()
+   local function patchFpsTable(tbl)
+    if type(tbl) ~= 'table' or tbl.__aye120Patched then return end
+    tbl.__aye120Patched = true
+    for _, fnName in ipairs({'GetMaxFPSLevel','GetMaxFPSForQuality','GetRealSceneFPSLevel','GetCurrentMaxFPS','GetDeviceFPSHDR','GetDeviceFPSHigh','GetDeviceFPSLow'}) do
+     if type(tbl[fnName]) == 'function' then tbl[fnName] = function() return 120 end end
+    end
+    for _, fnName in ipairs({'IsSupportFPS','CheckFPSSupport','CheckQualityAndFPS','GetCanSelectFPS','IsFPSSupport'}) do
+     if type(tbl[fnName]) == 'function' then tbl[fnName] = function() return true end end
+    end
+    if type(tbl.IsDownClockingDevice) == 'function' then tbl.IsDownClockingDevice = function() return false end end
+   end
+   local db = package.loaded['client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB'] or require('client.slua.umg.NewSetting.GraphicsNew.GraphicSettingDB')
+   if type(db) == 'table' then
+    patchFpsTable(db)
+    if type(db.RealSupportFPS) == 'table' then
+     db.RealSupportFPS[30] = true; db.RealSupportFPS[40] = true; db.RealSupportFPS[60] = true; db.RealSupportFPS[90] = true; db.RealSupportFPS[120] = true
+    end
+    db.SelectedFPS = 120
+   end
+   local helper = package.loaded['client.slua.umg.NewSetting.GraphicsNew.GraphicHelperUtil'] or require('client.slua.umg.NewSetting.GraphicsNew.GraphicHelperUtil')
+   patchFpsTable(helper)
+   local uiBP = package.loaded['client.slua.umg.NewSetting.GraphicsNew.Setting_GraphicsNew_UIBP'] or package.loaded['Setting_GraphicsNew_UIBP']
+   patchFpsTable(uiBP)
+   local gsc = package.loaded['client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPS'] or require('client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPS')
+   if type(gsc) == 'table' then
+    local impl = rawget(gsc, '__inner_impl') or gsc
+    if not impl.__aye120Patched then
+     patchFpsTable(impl)
+     if type(impl.InitRealSupportFPS) == 'function' then
+      local origInit = impl.InitRealSupportFPS
+      impl.InitRealSupportFPS = function(self, ...)
+       pcall(origInit, self, ...)
+       pcall(function()
+        if type(self) == 'table' then
+         if type(self.RealSupportFPS) == 'table' then
+          self.RealSupportFPS[60] = true; self.RealSupportFPS[90] = true; self.RealSupportFPS[120] = true
+         end
+         if self.Canvas_Panel_UnClickable and self.Canvas_Panel_UnClickable.SetVisibility and UEnums and UEnums.ESlateVisibility then
+          self.Canvas_Panel_UnClickable:SetVisibility(UEnums.ESlateVisibility.Collapsed)
+         end
+         if self.SetIsEnabled then self:SetIsEnabled(true) end
+        end
+       end)
+      end
+     end
+    end
+    pcall(function()
+     if impl.Canvas_Panel_UnClickable and impl.Canvas_Panel_UnClickable.SetVisibility and UEnums and UEnums.ESlateVisibility then
+      impl.Canvas_Panel_UnClickable:SetVisibility(UEnums.ESlateVisibility.Collapsed)
+     end
+    end)
+    if type(impl.SetFPS) == 'function' then pcall(impl.SetFPS, impl, 120) end
+    if type(impl.UpdateSelectedFPSState) == 'function' then pcall(impl.UpdateSelectedFPSState, impl, 120) end
+   end
+   local ft = package.loaded['client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPSFT'] or require('client.slua.umg.NewSetting.GraphicsNew.Comps.GSC_FPSFT')
+   if type(ft) == 'table' then
+    local impl = rawget(ft, '__inner_impl') or ft
+    if type(impl.InitFPSFTSwitch) == 'function' then pcall(impl.InitFPSFTSwitch, impl, true) end
+    if type(impl.InitFPSFTValue165) == 'function' then pcall(impl.InitFPSFTValue165, impl, 120) end
+    if type(impl.ShowOrHide) == 'function' then pcall(impl.ShowOrHide, impl, true) end
+   end
+  end)
+ end
  for key,commands in pairs(options)do
   local wanted=S[key]==true
   if wanted~=(applied[key]==true)then
@@ -20297,12 +19318,11 @@ function E.OptimizationTick()
    E.OptimizationStatus=worked>0 and'Команды отправлены; сравните изображение и FPS' or'Команды недоступны в этой версии игры'
   end
  end
- if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 20.0) then
-  nextBoostAssert = nowOpt + 15.0
+ if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 8.0) then
+  nextBoostAssert = nowOpt + 4.0
   for _,command in ipairs(options.BoostFPS) do
    pcall(console, command[1], command[2])
   end
-  if collectgarbage then pcall(collectgarbage, "step", 40) end
  end
  local label=_G.Aye641OptimizationStatusLabel
  if valid(label)and(changed or E.optimizationLabel~=label)then call(label,'SetText',E.OptimizationStatus or'Все настройки выключены');E.optimizationLabel=label end
@@ -20415,7 +19435,7 @@ end
 function N.Set(key,value)
  if S[key]==nil then return false end
  S[key]=value==true or value==1;nextSceneScan=0;sceneQueue=nil
- if key=='BoostFPS'or key=='RemoveFog'or key=='NoSmoke'or key=='NoRadiation'or key=='NoGrass'or key=='NoTrees'or key=='BlackSky'then pcall(E.OptimizationTick)end
+ if key=='Unlock120FPS'or key=='BoostFPS'or key=='RemoveFog'or key=='NoSmoke'or key=='NoRadiation'or key=='NoGrass'or key=='NoTrees'or key=='BlackSky'then pcall(E.OptimizationTick)end
  if key=='PurpleRadiation' and S.PurpleRadiation and S.NoRadiation then S.NoRadiation=false; pcall(E.OptimizationTick) end
  if key=='PurpleRadiation' and not S.PurpleRadiation and type(_G.Aye641RestoreRadiationTint)=='function' then pcall(_G.Aye641RestoreRadiationTint) end
  if key=='FPSPingHUD' and not S.FPSPingHUD and _G.__Aye641FPSWidget then pcall(function() _G.__Aye641FPSWidget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end
@@ -20445,7 +19465,7 @@ local function step()
  checked('Графика',E.OptimizationTick)
  if S.FPSPingHUD and type(_G.Aye641TickFPSHUD)=='function' then checked('FPSHUD',_G.Aye641TickFPSHUD) end
  if valid(pawn)then checked('Оружие',E.WeaponTick,pawn);checked('Прицел',E.CrosshairTick);checked('Окружение',N.SceneTick)else checked('Восстановление',E.RestoreWeapons)end
- local anyActive = S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
+ local anyActive = S.Unlock120FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
  local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(anyActive and .1 or .5,step)end
 end
 step()
@@ -20671,171 +19691,109 @@ N.Settings=S
 end)()
 
 ;(function()
--- Kent AimbotV1 + Predict Aim + MK14-Safe Math (replaces Aye641AimV3)
-_G.XthrlenConfig = _G.XthrlenConfig or {
-    AimTouchEnable = false,
-    AimTouchHipVisCheck = true,
-    AimTouchScopeVisCheck = true,
-    AimTouchHipIgKnock = true,
-    AimTouchScopeIgKnock = true,
-}
-_G.XthrlenState = _G.XthrlenState or { CustomTextData = {} }
-local ctd = _G.XthrlenState.CustomTextData
-ctd.AimTouchHipSpeed = ctd.AimTouchHipSpeed or 180
-ctd.AimTouchScopeSpeed = ctd.AimTouchScopeSpeed or 180
-ctd.AimTouchHipFOV = ctd.AimTouchHipFOV or 60
-ctd.AimTouchHipDist = ctd.AimTouchHipDist or 300
-ctd.AimTarget = ctd.AimTarget or 1
-ctd.AimPredictPct = ctd.AimPredictPct or 100
+local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+_G.Aye641AimV2=A
+A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
+A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+do
+local AimV2,AimGameplayStatics,AimMath,AimUI
+pcall(function() AimV2=import("Vector2D") end)
+pcall(function() AimGameplayStatics=import("GameplayStatics") end)
+pcall(function() AimMath=import("KismetMathLibrary") end)
+pcall(function() AimUI=require("client.common.ui_util") end)
+A.Config = A.Config or {}
+A.State = A.State or {}
+A.State.CustomTextData = A.State.CustomTextData or {}
 
-local A = {
-    Settings = { AimEnabled = false, AimSpeed = 180, AimFOV = 60, AimDist = 300, AimTarget = 1 },
-    State = _G.XthrlenState,
-    Config = _G.XthrlenConfig,
-}
-function A.Set(k, v)
-    if k == "AimEnabled" then
-        local on = (v == true or v == 1)
-        A.Settings.AimEnabled = on
-        _G.XthrlenConfig.AimTouchEnable = on
-        return true
-    end
-    A.Settings[k] = v
-    return true
-end
-_G.Aye641AimV3 = A
+A.Config.AimTouchEnable        = A.Settings.AimEnabled
+A.Config.AimTouchHipfire       = true
+A.Config.AimTouchScopeAll      = true
+A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
+A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
+A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
+A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
+A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
+A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
 
-local GameplayData = require("GameLua.GameCore.Data.GameplayData")
-local AimGameplayStatics = import("GameplayStatics")
-local AimMath = import("KismetMathLibrary")
-local AimUI = require("client.common.ui_util")
-local AimKSL = import("KismetSystemLibrary")
-local AimHitResult = import("HitResult")
-local AimActorClass = import("Actor")
-local AimV2 = import("Vector2D")
+A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
+A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
+A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
+A.Config.AimTouchSG            = A.Settings.AimShotgun
+A.Config.AimTouchSGAutoFire    = false
+A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
+A.Config.AimTouchMortar        = false
+A.Config.EspFovCircle          = false
 
-_G.AimbotVisCache = _G.AimbotVisCache or setmetatable({}, {__mode = "k"})
+A.State.CustomTextData.AimTouchHipPrio    = 1
+A.State.CustomTextData.AimTouchHipBone    = 1
+A.State.CustomTextData.AimTouchHipCond    = 1
+A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
 
-local WEAPON_BULLET_SPEED_CM = {
-    -- AR
-    [101001] = 71500, [101002] = 90000, [101003] = 87000, [101004] = 88000,
-    [101005] = 71500, [101006] = 90000, [101007] = 88000, [101008] = 71500,
-    [101009] = 71500, [101010] = 87000, [101012] = 71500,
-    -- SMG
-    [102001] = 35000, [102002] = 40000, [102003] = 38000, [102004] = 36000,
-    [102005] = 40000, [102007] = 42000,
-    -- Sniper / DMR (incl. MK14 103007)
-    [103001] = 76000, [103002] = 79000, [103003] = 94500, [103004] = 80000,
-    [103005] = 33000, [103006] = 99000, [103007] = 85300, [103008] = 82000,
-    [103009] = 84000, [103010] = 85000, [103011] = 85000, [103012] = 90000,
-    -- LMG
-    [105001] = 91500, [105002] = 71500, [105010] = 82000,
-}
+A.State.CustomTextData.AimTouchScopePrio   = 1
+A.State.CustomTextData.AimTouchScopeBone   = 1
+A.State.CustomTextData.AimTouchScopeCond   = 1
+A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
 
-local function finite(x)
-    return type(x) == "number" and x == x and math.abs(x) < 1e9
-end
+A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
 
-local function getBoneWorldPos(target, selBoneName, aimTarget)
-    local pos = nil
-    pcall(function()
-        if target.GetBonePos then
-            pos = target:GetBonePos(selBoneName, {X = 0, Y = 0, Z = 0})
-        end
-    end)
-    if not pos or (pos.X == 0 and pos.Y == 0 and pos.Z == 0) then
-        pcall(function()
-            if type(target.GetSocketLocation) == "function" then
-                pos = target:GetSocketLocation(selBoneName)
-            end
-        end)
-    end
-    if not pos or (pos.X == 0 and pos.Y == 0 and pos.Z == 0) then
-        pcall(function()
-            if type(target.K2_GetActorLocation) == "function" then
-                local loc = target:K2_GetActorLocation()
-                if loc then
-                    local zOff = (aimTarget == 2) and 35 or ((aimTarget == 3) and 10 or 65)
-                    pos = { X = loc.X, Y = loc.Y, Z = loc.Z + zOff }
-                end
-            end
-        end)
-    end
-    if pos and finite(pos.X) and finite(pos.Y) and finite(pos.Z) and (pos.X ~= 0 or pos.Y ~= 0 or pos.Z ~= 0) then
-        return { X = pos.X, Y = pos.Y, Z = pos.Z }
-    end
-    return nil
+A.State.CustomTextData.AimTouchSGCond   = 2
+A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
+A.State.CustomTextData.AimTouchSGDist   = 30
+
+-- V9.9: saved shotgun manual values (ya global defaults) apply karo.
+if A.Settings.AimShotgun
+    and type(A.ApplyManualAim)=="function" then
+    pcall(A.ApplyManualAim)
 end
 
-_G.IsTargetVisibleToCamera = function(pc, target, boneName)
-    if not slua.isValid(pc) or not slua.isValid(target) then return false end
-    local camMgr = nil
-    pcall(function() camMgr = pc.PlayerCameraManager end)
-    local camLoc = nil
-    if slua.isValid(camMgr) then pcall(function() camLoc = camMgr:GetCameraLocation() end) end
-    local targetPos = getBoneWorldPos(target, boneName or "head", 1)
-    if camLoc and targetPos and AimKSL and AimHitResult and AimActorClass then
-        local visible = nil
-        pcall(function()
-            local ETT = UEnums.ETraceTypeQuery
-            local world = slua.getWorld()
-            if not (ETT and world) then return end
-            local ignore = slua.Array(UEnums.EPropertyClass.Object, AimActorClass)
-            local pawn = nil
-            pcall(function() pawn = pc:GetPlayerCharacterSafety() end)
-            if slua.isValid(pawn) then ignore:Add(pawn) end
-            local hit = AimHitResult()
-            local traceCh = ETT.TraceTypeQuery1 or ETT.TraceTypeQuery_Visibility or ETT.Visibility or ETT[1]
-            if not traceCh then return end
-            local gotHit = AimKSL.LineTraceSingle(world, camLoc, targetPos, traceCh, false, ignore, 0, hit, true)
-            if not gotHit then
-                visible = true
-            else
-                local hitActor = nil
-                pcall(function() hitActor = hit.Actor end)
-                if not hitActor then pcall(function() hitActor = hit:GetActor() end) end
-                visible = (hitActor == target)
-            end
-        end)
-        if visible ~= nil then return visible end
+A.State.offPitch = A.State.offPitch or 0
+A.State.offYaw   = A.State.offYaw   or 0
+
+local function clampAngles(angles)
+    if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
+    if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
+
+    if angles.Pitch < -75 then
+        angles.Pitch = -75
+    elseif angles.Pitch > 75 then
+        angles.Pitch = 75
     end
-    if type(pc.LineOfSightTo) == "function" then
-        local ok, result = pcall(pc.LineOfSightTo, pc, target)
-        if ok then return result == true end
-    end
-    return true
+
+    while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
+    while angles.Yaw > 180  do angles.Yaw = angles.Yaw - 360 end
+
+    return angles
 end
 
-local function IsTargetVisibleCached(pc, target, bone)
-    local now = os.clock()
-    local entry = _G.AimbotVisCache[target]
-    if entry and entry.bone == bone and (now - entry.time) < 0.15 then
-        return entry.visible
-    end
-    local visible = _G.IsTargetVisibleToCamera(pc, target, bone)
-    _G.AimbotVisCache[target] = { time = now, visible = visible, bone = bone }
-    return visible
-end
-
-_G.GetEnemyTargetsFromActors = function(radius)
+A.GetEnemyTargetsFromActors = function(radius)
     local result = {}
-    local player = GameplayData and GameplayData.GetPlayerCharacter and GameplayData.GetPlayerCharacter()
+    local player = GameplayData.GetPlayerCharacter()
     if not (slua and slua.isValid and slua.isValid(player)) then return result end
+
     local allCharacters = {}
     if GameplayData.GetAllPlayerCharacters then
-        allCharacters = GameplayData.GetAllPlayerCharacters() or {}
+        allCharacters = GameplayData.GetAllPlayerCharacters()
     elseif GameplayData.GameCharacters then
-        for _, char in pairs(GameplayData.GameCharacters) do result[#result+1] = char end
-        allCharacters = result; result = {}
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
     end
-    local myTeam = player.GetTeamID and player:GetTeamID() or 0
+
+    local myTeam = player:GetTeamID()
     for _, actor in pairs(allCharacters) do
-        if slua.isValid(actor) and actor ~= player and actor.IsAlive and actor:IsAlive() then
-            local aTeam = actor.GetTeamID and actor:GetTeamID() or 0
-            if aTeam == 0 or myTeam == 0 or aTeam ~= myTeam then
-                local dist = actor.GetDistanceTo and player:GetDistanceTo(actor) or 0
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
                 if dist <= radius then
-                    result[#result + 1] = actor
+                    table.insert(result, actor)
                 end
             end
         end
@@ -20843,215 +19801,1284 @@ _G.GetEnemyTargetsFromActors = function(radius)
     return result
 end
 
-local cachedViewportSize, nextViewportAt = nil, 0
-
-_G.AimTouch = function()
-    if not (_G.XthrlenConfig and _G.XthrlenConfig.AimTouchEnable) then return end
-    local player = GameplayData and GameplayData.GetPlayerCharacter and GameplayData.GetPlayerCharacter()
-    if not (slua and slua.isValid and slua.isValid(player)) then return end
-    if player.IsAlive and not player:IsAlive() then return end
-
-    local isFiring = player.bIsWeaponFiring == true
-    local isADS = player.bIsGunADS == true
-    if not isFiring then
-        _G.XthrlenState.AimLastClock = nil
-        return
-    end
-
-    local pc = player.GetPlayerControllerSafety and player:GetPlayerControllerSafety()
-    if not (slua and slua.isValid and slua.isValid(pc)) then return end
-
-    local weapon = player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
-    if not slua.isValid(weapon) and type(player.GetCurrentShootWeapon) == "function" then
-        pcall(function() weapon = player:GetCurrentShootWeapon() end)
-    end
-
-    local wID = 0
-    local isShotgun = false
-    local currentAmmo = 1
-    local bulletSpeedCm = 82000.0
-
-    if slua.isValid(weapon) then
-        pcall(function()
-            if type(weapon.GetWeaponID) == "function" then wID = tonumber(weapon:GetWeaponID()) or 0 end
-            local wName = type(weapon.GetWeaponName) == "function" and tostring(weapon:GetWeaponName()) or ""
-            -- Shotguns are 104xxx (MK14 is 103007 DMR: works uniformly in both Auto and Single modes)
-            if (wID >= 104000 and wID < 105000) or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014") or wName:find("NS2000") then
+A.AimTouch = function()
+    local ok,err=pcall(function()
+        local aimSettings=A.Settings
+        if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
+        
+        local player = GameplayData.GetPlayerCharacter()
+        if not (slua and slua.isValid and slua.isValid(player)) then return end
+        
+        local pc = player:GetPlayerControllerSafety()
+        if not (slua and slua.isValid and slua.isValid(pc)) then return end
+        
+        local isFiring = player.bIsWeaponFiring
+        local isADS = player.bIsGunADS
+        -- Firing gate moved below weapon classification so the V9.4 idle modes
+        -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
+        
+        local weapon = player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
+        if not weapon and type(player.GetCurrentShootWeapon) == "function" then
+            weapon = player:GetCurrentShootWeapon()
+        end
+        
+        if A.Settings.MortarEnabled and weapon and weapon.MortarState==2 then return end
+        local isShotgun = false
+        local isSniper = false
+        local isMortar = false
+        local currentAmmo = 1
+        
+        if slua.isValid(weapon) then
+            local wID = type(weapon.GetWeaponID) == "function" and weapon:GetWeaponID() or 0
+            local wName = type(weapon.GetWeaponName) == "function" and weapon:GetWeaponName() or ""
+            
+            local wLower=wName:lower()
+            if (wID >= 1030000 and wID < 1040000)
+                or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014")
+                or wName:find("NS2000") or wName:find("DP12") or wName:find("M1887") or wName:find("AA12") or wName:find("Saiga")
+                or wLower:find("shotgun") or wLower:find("shot_gun") or wLower:find("sawed") then
                 isShotgun = true
             end
+            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
+                isSniper = true
+            end
+            if wLower:find("mortar") or wLower:find("cối") then
+                isMortar = true
+            end
+            
             if type(weapon.GetCurrentAmmo) == "function" then
-                currentAmmo = tonumber(weapon:GetCurrentAmmo()) or 1
-            end
-            local spd = tonumber(weapon.BulletFireSpeed)
-            if not (spd and spd >= 15000 and spd <= 150000) then
-                local swc = weapon.ShootWeaponEntityComp or weapon.ShootWeaponComponent
-                if swc then spd = tonumber(swc.BulletFireSpeed) end
-            end
-            if spd and spd >= 15000 and spd <= 150000 then
-                bulletSpeedCm = spd
-            elseif WEAPON_BULLET_SPEED_CM[wID] then
-                bulletSpeedCm = WEAPON_BULLET_SPEED_CM[wID]
-            end
-        end)
-    end
-    if isShotgun and currentAmmo <= 0 then return end
-
-    local ctdNow = _G.XthrlenState.CustomTextData or {}
-    local speedVal = tonumber(ctdNow.AimTouchHipSpeed) or 180
-    local fovVal = tonumber(ctdNow.AimTouchHipFOV) or 60
-    local maxDistM = tonumber(ctdNow.AimTouchHipDist) or 300
-    local currentMaxDist = maxDistM * 100.0
-
-    local enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
-    if not enemies or #enemies == 0 then return end
-
-    local camManager = AimGameplayStatics and AimGameplayStatics.GetPlayerCameraManager(pc, 0)
-    if not slua.isValid(camManager) then return end
-    local camLoc = camManager:GetCameraLocation()
-    if not camLoc then return end
-
-    local now = os.clock()
-    if not cachedViewportSize or now >= nextViewportAt then
-        cachedViewportSize = AimUI and AimUI.GetViewportSize()
-        nextViewportAt = now + 1.0
-    end
-    if not cachedViewportSize then return end
-
-    local centerX = cachedViewportSize.X * 0.5
-    local centerY = cachedViewportSize.Y * 0.5
-    local FOV_RADIUS = (fovVal / 100.0) * (cachedViewportSize.X * 0.5)
-
-    local visCheckEnabled = isADS and (_G.XthrlenConfig.AimTouchScopeVisCheck == true) or (_G.XthrlenConfig.AimTouchHipVisCheck == true)
-    local igKnock = isADS and (_G.XthrlenConfig.AimTouchScopeIgKnock == true) or (_G.XthrlenConfig.AimTouchHipIgKnock == true)
-
-    local aimTarget = tonumber(ctdNow.AimTarget) or 1
-    local selBoneName = "head"
-    if aimTarget == 2 then selBoneName = "spine_03"
-    elseif aimTarget == 3 then selBoneName = "calf_l" end
-
-    local bestTarget = nil
-    local bestScore = 99999999
-
-    for _, target in ipairs(enemies) do
-        if slua.isValid(target) then
-            local skip = igKnock and (target.HealthStatus == 1)
-            if not skip and visCheckEnabled then
-                if not IsTargetVisibleCached(pc, target, selBoneName) then skip = true end
-            end
-            if not skip then
-                local tPos = getBoneWorldPos(target, selBoneName, aimTarget)
-                if tPos and AimV2 then
-                    local screen = AimV2()
-                    local success, outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
-                    if outScreen then screen = outScreen end
-                    if success and screen and finite(screen.X) and finite(screen.Y) and screen.X > 0 and screen.Y > 0 then
-                        local dx = screen.X - centerX
-                        local dy = screen.Y - centerY
-                        local distScreen = math.sqrt(dx * dx + dy * dy)
-                        if distScreen <= FOV_RADIUS and distScreen < bestScore then
-                            bestScore = distScreen
-                            bestTarget = target
-                        end
-                    end
-                end
+                currentAmmo = weapon:GetCurrentAmmo()
+            elseif weapon.ShootWeaponComponent and type(weapon.ShootWeaponComponent.GetCurrentAmmo) == "function" then
+                currentAmmo = weapon.ShootWeaponComponent:GetCurrentAmmo()
+            elseif weapon.CurrentAmmo ~= nil then
+                currentAmmo = weapon.CurrentAmmo
             end
         end
-    end
 
-    if not slua.isValid(bestTarget) then return end
-    if visCheckEnabled and not IsTargetVisibleCached(pc, bestTarget, selBoneName) then return end
+        if A.State.IsAutoFiring then
+            pcall(function()
+                player.bIsWeaponFiring = false
+                if type(player.SetIsWeaponFiring) == "function" then player:SetIsWeaponFiring(false) end
+                if slua.isValid(pc) and type(pc.SetIsWeaponFiring) == "function" then pc:SetIsWeaponFiring(false) end
+                local wepMgr = player.WeaponManagerComponent
+                if slua.isValid(wepMgr) then wepMgr.bIsWeaponFiring = false end
+            end)
+            A.State.IsAutoFiring = false
+        end
 
-    local finalBonePos = getBoneWorldPos(bestTarget, selBoneName, aimTarget)
-    if not finalBonePos then return end
+        -- V9.4/V9.5: idle aim permission. Sniper = ADS with a sniper rifle,
+        -- shotgun = any shotgun (hipfire preferred). Both run without firing.
+        local idleSettings=A.Settings
+        local sniperIdle=idleSettings.AimSniperScope==true and isSniper and isADS
+        local shotgunIdle=idleSettings.AimShotgun==true and isShotgun
+        if (not isFiring) and (not sniperIdle) and (not shotgunIdle) then return end
 
-    -- Predict Aim (target velocity lead only; no artificial Z gravity lift so head shots stay dead-on at 100-300m)
-    local predPct = tonumber(ctdNow.AimPredictPct)
-    if predPct == nil then predPct = 100 end
-    if predPct > 0 then
+        -- V9.6: idle modes glide instead of snapping. Reset the smoothing state
+        -- as soon as both idle modes are off so firing aim stays untouched.
+        local smoothIdle = sniperIdle or shotgunIdle
+        if not smoothIdle then
+            A.StickyTarget=nil;A.Filter=nil;A.TargetCache=nil
+            A.State.aimVelP=nil;A.State.aimVelY=nil
+        end
+
+        -- Lightweight state for debugging: A.Diagnostics in the Lua console.
+        local diag=A.Diagnostics
+        if type(diag)~="table" then diag={}; A.Diagnostics=diag end
+        diag.Shotgun=isShotgun; diag.Sniper=isSniper; diag.ADS=isADS==true; diag.Firing=isFiring==true
+        diag.SniperIdle=sniperIdle==true; diag.ShotgunIdle=shotgunIdle==true
+        diag.Kick=aimSettings.KickControl==true; diag.KickAmount=tonumber(aimSettings.KickAmount)
         pcall(function()
-            local dx = finalBonePos.X - camLoc.X
-            local dy = finalBonePos.Y - camLoc.Y
-            local dz = finalBonePos.Z - camLoc.Z
-            local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if finite(distCm) and distCm > 200.0 then
-                local vel = type(bestTarget.GetVelocity) == "function" and bestTarget:GetVelocity() or nil
-                if vel and finite(vel.X) and finite(vel.Y) and finite(vel.Z) then
-                    local vSq = vel.X * vel.X + vel.Y * vel.Y + vel.Z * vel.Z
-                    if vSq > 25.0 and vSq < 12250000.0 then -- 5 cm/s .. 3500 cm/s (reject teleport spikes)
-                        local tof = (distCm / bulletSpeedCm) * (predPct / 100.0)
-                        local ox, oy, oz = vel.X * tof, vel.Y * tof, vel.Z * tof
-                        local maxLeadCm = math.min(350.0, distCm * 0.04)
-                        local oLen = math.sqrt(ox * ox + oy * oy)
-                        if oLen > maxLeadCm and oLen > 0.001 then
-                            local sc = maxLeadCm / oLen
-                            ox = ox * sc; oy = oy * sc; oz = oz * sc
-                        end
-                        finalBonePos.X = finalBonePos.X + ox
-                        finalBonePos.Y = finalBonePos.Y + oy
-                        finalBonePos.Z = finalBonePos.Z + oz
+            if slua.isValid(weapon) and type(weapon.GetWeaponName)=="function" then diag.Weapon=weapon:GetWeaponName() end
+        end)
+
+        if isShotgun and currentAmmo <= 0 and not shotgunIdle then return end
+
+        local cond = 2
+        local prioMode = 1
+        local boneIdx = 1
+        local speedVal = 100
+        local fovVal = 30
+        local maxDistMeters = 100
+        local useVisCheck = false
+        local igKnock = false
+        local igBot = false
+        local predVal = 0 
+
+        if isMortar and A.Config.AimTouchMortar then
+            local isPlaced = false
+            pcall(function()
+                if weapon and weapon.MortarState == 2 then isPlaced = true end
+            end)
+            if not isPlaced then return end
+
+            cond = 2 
+            prioMode = 1  
+            boneIdx = 4 
+            speedVal = 100 
+            fovVal = A.State.CustomTextData.AimTouchMortarFOV or 360 
+            maxDistMeters = 2000 
+            useVisCheck = false 
+            igKnock = false
+            igBot = false
+            predVal = A.State.CustomTextData.AimTouchMortarPred or 0 
+            
+        elseif isShotgun and A.Config.AimTouchSG then
+            cond = A.State.CustomTextData.AimTouchSGCond or 1
+            if A.Config.AimTouchSGAutoFire then cond = 2 end
+            if shotgunIdle then cond = 2 end
+            if cond == 1 and not isFiring then return end
+            prioMode = A.State.CustomTextData.AimTouchSGPrio or 1
+            boneIdx = A.State.CustomTextData.AimTouchSGBone or 2
+            speedVal = A.State.CustomTextData.AimTouchSGSpeed or 80
+            fovVal = A.State.CustomTextData.AimTouchSGFOV or 40
+            maxDistMeters = A.State.CustomTextData.AimTouchSGDist or 30
+            useVisCheck = A.Config.AimTouchSGVisCheck
+            igKnock = A.Config.AimTouchSGIgKnock
+            igBot = A.Config.AimTouchSGIgBot
+            
+        elseif isADS then
+            if isSniper and A.Config.AimTouchScopeSniper then
+                cond = A.State.CustomTextData.AimTouchSniperCond or 2
+                if sniperIdle then cond = 2 end
+                if cond == 1 and not isFiring then return end
+                prioMode = A.State.CustomTextData.AimTouchSniperPrio or 1
+                boneIdx = A.State.CustomTextData.AimTouchSniperBone or 1
+                speedVal = A.State.CustomTextData.AimTouchSniperSpeed or 30
+                fovVal = A.State.CustomTextData.AimTouchSniperFOV or 20
+                maxDistMeters = A.State.CustomTextData.AimTouchSniperDist or 400
+                useVisCheck = A.Config.AimTouchSniperVisCheck
+                igKnock = A.Config.AimTouchSniperIgKnock
+                igBot = A.Config.AimTouchSniperIgBot
+                predVal = A.State.CustomTextData.AimTouchSniperPred or 0
+            elseif A.Config.AimTouchScopeAll then
+                cond = A.State.CustomTextData.AimTouchScopeCond or 1
+                if cond == 1 and not isFiring then return end
+                prioMode = A.State.CustomTextData.AimTouchScopePrio or 1
+                boneIdx = 1
+                speedVal = A.State.CustomTextData.AimTouchScopeSpeed or 100
+                fovVal = A.State.CustomTextData.AimTouchScopeFOV or 30
+                maxDistMeters = A.State.CustomTextData.AimTouchScopeDist or 100
+                useVisCheck = A.Config.AimTouchScopeVisCheck
+                igKnock = A.Config.AimTouchScopeIgKnock
+                igBot = A.Config.AimTouchScopeIgBot
+                predVal = A.State.CustomTextData.AimTouchScopePred or 0
+            else
+                return
+            end
+        else
+            cond = A.State.CustomTextData.AimTouchHipCond or 1
+            if cond == 1 and not isFiring then return end 
+            prioMode = A.State.CustomTextData.AimTouchHipPrio or 1
+            boneIdx = 1
+            speedVal = A.State.CustomTextData.AimTouchHipSpeed or 100
+            fovVal = A.State.CustomTextData.AimTouchHipFOV or 30
+            maxDistMeters = A.State.CustomTextData.AimTouchHipDist or 100
+            useVisCheck = A.Config.AimTouchHipVisCheck
+            igKnock = A.Config.AimTouchHipIgKnock
+            igBot = A.Config.AimTouchHipIgBot
+        end
+
+        local currentMaxDist = maxDistMeters * 100
+        -- V9.6: reuse the scan briefly in idle modes. Rescanning every actor at
+        -- 100 Hz is what made the lock stutter on crowded maps.
+        local aimClock=A.Now()
+        local enemies
+        local scanCache=A.TargetCache
+        if smoothIdle and scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
+            enemies=scanCache.enemies
+        else
+            enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
+            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+        end
+        if not enemies or #enemies == 0 then return end
+        
+        local FVector2D = AimV2
+        local UGameplayStatics = AimGameplayStatics
+        local KismetMathLibrary = AimMath
+        if not FVector2D or not UGameplayStatics or not KismetMathLibrary then return end
+        
+        local camManager = UGameplayStatics.GetPlayerCameraManager(pc, 0)
+        if not slua.isValid(camManager) then return end
+        
+        local camLoc = camManager:GetCameraLocation()
+        if not camLoc then return end
+        
+        local ui_util = AimUI
+        if not ui_util then return end
+        
+        local viewportSize = ui_util.GetViewportSize()
+        if not viewportSize then return end
+        
+        local centerX = viewportSize.X * 0.5
+        local centerY = viewportSize.Y * 0.5
+        local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
+        
+        local bestTarget = nil
+        local bestScore = 99999999 
+        
+        local selected=A.Settings.AimTarget
+        if aimSettings.AimShotgun and isShotgun then selected=aimSettings.ManualAimTarget end
+        if sniperIdle then selected=1 end -- scope aim always locks the head
+        boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
+
+        -- V9.6: idle lock stays on one enemy; it only rescans after losing it.
+        local stickyTarget=smoothIdle and A.StickyTarget
+        local stickyOnly=false
+        if stickyTarget and slua.isValid(stickyTarget) then
+            local stickyAlive=true
+            if type(stickyTarget.IsAlive)=="function" then
+                local okAlive,alive=pcall(function() return stickyTarget:IsAlive() end)
+                stickyAlive=okAlive and alive==true
+            end
+            if stickyAlive then
+                -- Lost range: drop the lock so the scan can pick a new enemy.
+                local okDist,dist=pcall(function() return player:GetDistanceTo(stickyTarget) end)
+                if okDist and type(dist)=="number" and dist>currentMaxDist then stickyAlive=false end
+            end
+            if stickyAlive then
+                enemies={stickyTarget}
+                stickyOnly=true
+            else
+                A.StickyTarget=nil
+            end
+        end
+
+        for i, target in ipairs(enemies) do
+            repeat
+            if not slua.isValid(target) then break end
+            
+            pcall(function()
+                if slua.isValid(target.Mesh) then
+                    target.Mesh.MeshComponentUpdateFlag = 0
+                end
+            end)
+            
+            if igKnock and target.HealthStatus == 1 then break end
+            
+            if igBot then
+                local tIsBot = false
+                if target.bIsAI == true or target.IsAI == true then tIsBot = true end
+                local pState = target.PlayerState
+                if slua.isValid(pState) and (pState.bIsABot or pState.bIsBot) then tIsBot = true end
+                if tIsBot then break end
+            end
+            
+            if useVisCheck then
+                local curTime = A.Now()
+                local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
+                A.VisibilityCache = A.VisibilityCache or {}
+                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
+                    local isHidden = true
+                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
+                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
+                end
+                if A.VisibilityCache[tId].hidden then break end
+            end
+            
+            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                if type(target.GetSocketLocation) == "function" then
+                    tPos = target:GetSocketLocation(selBoneName)
+                end
+            end
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                if type(target.K2_GetActorLocation) == "function" then
+                    tPos = target:K2_GetActorLocation()
+                    if tPos then
+                        if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                        elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                        elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
                     end
                 end
             end
-        end)
-    end
-
-    local rot = AimMath and AimMath.FindLookAtRotation(camLoc, finalBonePos)
-    if not rot or not finite(rot.Pitch) or not finite(rot.Yaw) then return end
-
-    local currentRot = pc:GetControlRotation()
-    if not currentRot or not finite(currentRot.Pitch) or not finite(currentRot.Yaw) then return end
-
-    local dPitch = rot.Pitch - currentRot.Pitch
-    local dYaw = rot.Yaw - currentRot.Yaw
-
-    if isADS then
-        local camRot = camManager:GetCameraRotation()
-        if camRot and finite(camRot.Pitch) and finite(camRot.Yaw) then
-            dYaw = dYaw - (camRot.Yaw - currentRot.Yaw)
-            dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
+            
+            local screen = FVector2D()
+            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
+            if outScreen then screen=outScreen end
+            if not success or screen.X <= 0 or screen.Y <= 0 then break end
+            
+            local dx = screen.X - centerX
+            local dy = screen.Y - centerY
+            local distScreen = math.sqrt(dx*dx + dy*dy)
+            
+            if distScreen > FOV_RADIUS then break end
+            
+            local currentScore = distScreen
+            if prioMode == 2 then currentScore = player:GetDistanceTo(target)
+            elseif prioMode == 3 then currentScore = target.Health or 100
+            elseif prioMode == 4 then 
+                local hp = target.Health or 100
+                local maxhp = target.HealthMax or 100
+                if maxhp <= 0 then maxhp = 100 end
+                currentScore = hp / maxhp
+            end
+            
+            if currentScore < bestScore then
+                bestScore = currentScore
+                bestTarget = target
+            end
+            
+            until true
         end
-    end
 
-    if not finite(dPitch) or not finite(dYaw) then return end
-    dPitch = (dPitch + 180) % 360 - 180
-    dYaw = (dYaw + 180) % 360 - 180
+        -- V9.6: remember the idle lock so the next tick can track it directly.
+        if smoothIdle then
+            if bestTarget then
+                A.StickyTarget=bestTarget
+            elseif stickyOnly then
+                A.StickyTarget=nil
+                return
+            end
+        end
+        
+        local cache=A.VisibilityCache
+        local clock=A.Now()
+        if cache and (not A.AimPruneDue or clock>=A.AimPruneDue) then
+            for key,entry in pairs(cache) do if clock<entry.time or clock-entry.time>1 then cache[key]=nil end end
+            A.AimPruneDue=clock+0.5
+        end
+        if not slua.isValid(bestTarget) then return end
+        
+        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
+            if type(bestTarget.GetSocketLocation) == "function" then
+                finalBonePos = bestTarget:GetSocketLocation(selBoneName)
+            end
+        end
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
+            if type(bestTarget.K2_GetActorLocation) == "function" then
+                finalBonePos = bestTarget:K2_GetActorLocation()
+                if finalBonePos then
+                    if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
+                    elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
+                    elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
+                end
+            end
+        end
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
+        
+        -- Filter raw bone position BEFORE ballistic lead so velocity prediction is never lagged.
+        if smoothIdle then
+            local fNow=A.Now()
+            local filter=A.Filter
+            if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
+                local elapsed=math.max(0.001,math.min(0.05,fNow-filter.time))
+                local k=1.0-math.exp(-elapsed/0.035)
+                filter.x=filter.x+(finalBonePos.X-filter.x)*k
+                filter.y=filter.y+(finalBonePos.Y-filter.y)*k
+                filter.z=filter.z+(finalBonePos.Z-filter.z)*k
+                filter.time=fNow
+                finalBonePos.X=filter.x;finalBonePos.Y=filter.y;finalBonePos.Z=filter.z
+            else
+                A.Filter={target=bestTarget,x=finalBonePos.X,y=finalBonePos.Y,z=finalBonePos.Z,time=fNow}
+            end
+        end
 
-    local previous = _G.XthrlenState.AimLastClock
-    local dt = previous and math.max(0.001, math.min(0.05, now - previous)) or 0.016
-    _G.XthrlenState.AimLastClock = now
+        if _G.Aye641BallisticSolve then
+            finalBonePos = _G.Aye641BallisticSolve(player, weapon, camLoc, finalBonePos, bestTarget, predVal, isMortar)
+        end
 
-    local clampSpeed = math.max(100.0, math.min(400.0, speedVal))
-    local normalized = (clampSpeed - 100.0) / 300.0
-    -- Safe clamped strength [0.02, 0.95] so (1 - strength) is NEVER negative (fixes NaN above speed 200)
-    local strength = math.max(0.02, math.min(0.95, 0.02 + 0.93 * normalized * normalized))
-    local alpha = math.min(0.65, 1.0 - (1.0 - strength) ^ (dt / 0.011))
-    local maxTurnRate = 25.0 + 180.0 * normalized
+        local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
+        if not rot then return end
+        
+        local currentRot = pc:GetControlRotation()
+        if not currentRot then return end
 
-    local pitchStep, yawStep = dPitch * alpha, dYaw * alpha
-    local stepLength = math.sqrt(pitchStep * pitchStep + yawStep * yawStep)
-    local stepLimit = maxTurnRate * dt
+        if not isADS then
+            A.State.offPitch = 0
+            A.State.offYaw   = 0
+        end
 
-    if stepLength > stepLimit and stepLength > 0.0001 then
-        local scale = stepLimit / stepLength
-        pitchStep = pitchStep * scale
-        yawStep = yawStep * scale
-    end
+        local dPitch = rot.Pitch - currentRot.Pitch
+        local dYaw   = rot.Yaw   - currentRot.Yaw
 
-    if finite(pitchStep) and finite(yawStep) then
-        pc:SetControlRotation({ Pitch = currentRot.Pitch + pitchStep, Yaw = currentRot.Yaw + yawStep, Roll = 0 }, "AimTouch")
-    end
+        do
+            local camRot = nil
+            if type(camManager.GetCameraRotation) == "function" then
+                camRot = camManager:GetCameraRotation()
+            end
+            if camRot then
+                dYaw   = dYaw   - (camRot.Yaw   - currentRot.Yaw)
+                dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
+            end
+        end
+
+        if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
+        dPitch=(dPitch+180)%360-180
+        dYaw=(dYaw+180)%360-180
+
+        local now=A.Now()
+        local previous=A.AimLastClock
+        local dt=0.012
+        if previous then
+            local gap=now-previous
+            if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
+        end
+        A.AimLastClock=now
+        local normalized=A.Clamp(speedVal,1,200,100)/200.0
+        local strength=0.18+0.70*normalized
+        local maxTurnRate=180.0+950.0*normalized
+        local alphaCap=0.88
+        if smoothIdle then
+            strength=math.max(strength,0.52+0.32*normalized)
+            maxTurnRate=math.max(maxTurnRate,850.0+400.0*normalized)
+            alphaCap=0.82
+        end
+        if isFiring then
+            strength=math.max(strength,0.85)
+            maxTurnRate=math.max(maxTurnRate,1200.0)
+            alphaCap=0.96
+        end
+        local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
+
+        -- Camera-relative ADS error already accounts for view/controller offset.
+        -- Repeatedly accumulating target error causes windup and unwanted swipes.
+        A.State.offPitch=0;A.State.offYaw=0
+        local apply={Pitch=currentRot.Pitch+dPitch,Yaw=currentRot.Yaw+dYaw,Roll=0}
+
+        local pitchDelta=(apply.Pitch-currentRot.Pitch+180)%360-180
+        local yawDelta=(apply.Yaw-currentRot.Yaw+180)%360-180
+        local pitchStep,yawStep=pitchDelta*alpha,yawDelta*alpha
+        local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
+        local stepLimit=maxTurnRate*dt
+        if stepLength>stepLimit then
+            local scale=stepLimit/stepLength
+            pitchStep=pitchStep*scale;yawStep=yawStep*scale
+        end
+        if smoothIdle then
+            -- V9.6: acceleration limit so the lock ramps in and eases out
+            -- instead of starting/stopping instantly (that felt like lag).
+            local state=A.State
+            local lastP=state.aimVelP or 0
+            local lastY=state.aimVelY or 0
+            local dvP,dvY=pitchStep-lastP,yawStep-lastY
+            local dvLength=math.sqrt(dvP*dvP+dvY*dvY)
+            local dvLimit=26000.0*dt*dt
+            -- Deceleration may be 4x faster. Without that the camera coasts past
+            -- the head at high aim speed, which reads as a bounce.
+            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<math.sqrt(lastP*lastP+lastY*lastY) then
+                dvLimit=dvLimit*4.0
+            end
+            if dvLimit>0 and dvLength>dvLimit then
+                local k=dvLimit/dvLength
+                pitchStep=lastP+dvP*k;yawStep=lastY+dvY*k
+            end
+            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<0.015 then
+                pitchStep=0;yawStep=0
+            end
+            state.aimVelP,state.aimVelY=pitchStep,yawStep
+        end
+        local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
+
+        out = clampAngles(out)
+        pc:SetControlRotation(out, "AimTouch")
+    end)
+    if not ok then A.Error("Aim",err) end
 end
 
-if _G.LunarFeatures then _G.LunarFeatures.Aim = { Tick = function() end } end
 
-local aimTicker = nil
-pcall(function() aimTicker = require("common.time_ticker") end)
-if aimTicker and aimTicker.AddTimerLoop then
-    aimTicker.AddTimerLoop(0.016, function()
-        if _G.XthrlenConfig and _G.XthrlenConfig.AimTouchEnable then
-            pcall(_G.AimTouch)
+
+
+end
+
+function A.Sync()
+A.Config.AimTouchEnable        = A.Settings.AimEnabled
+A.Config.AimTouchHipfire       = true
+A.Config.AimTouchScopeAll      = true
+A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
+A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
+A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
+A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
+A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
+A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
+
+A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
+A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
+A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
+A.Config.AimTouchSG            = A.Settings.AimShotgun
+A.Config.AimTouchSGAutoFire    = false
+A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
+A.Config.AimTouchMortar        = false
+A.Config.EspFovCircle          = false
+
+A.State.CustomTextData.AimTouchHipPrio    = 1
+A.State.CustomTextData.AimTouchHipBone    = 1
+A.State.CustomTextData.AimTouchHipCond    = 1
+A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
+
+A.State.CustomTextData.AimTouchScopePrio   = 1
+A.State.CustomTextData.AimTouchScopeBone   = 1
+A.State.CustomTextData.AimTouchScopeCond   = 1
+A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSGCond   = 2
+A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
+A.State.CustomTextData.AimTouchSGDist   = 30
+
+-- V9.9: saved shotgun manual values (ya global defaults) apply karo.
+if A.Settings.AimShotgun
+    and type(A.ApplyManualAim)=="function" then
+    pcall(A.ApplyManualAim)
+end
+
+
+end
+function A.Set(key,value)
+ if A.Settings[key]==nil then return false end
+ if type(A.Settings[key])=='boolean'then value=value==true or value==1
+ else
+  local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
+  local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
+ end
+ A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
+ if value==true and(key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope')then
+  local f=_G.LunarFeatures
+  if f and type(f.SetAim)=='function'then pcall(f.SetAim,false)end
+  if f and type(f.SetAim2)=='function'then pcall(f.SetAim2,false)end
+ end
+ A.Sync()
+ local f=_G.LunarFeatures
+ if f and (key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope'or key=='AimFOV')then
+  if f.CircleHUD and type(f.CircleHUD.Request)=='function'then pcall(f.CircleHUD.Request)end
+  if type(f.MarkDirty)=='function'then pcall(f.MarkDirty,true)end
+  if type(f.Wake)=='function'then pcall(f.Wake)end
+ end
+ return true
+end
+local prior=_G.LunarFeatures
+if prior then for _,key in ipairs({'SetAim','SetAim2'})do
+ local original=prior[key]
+ if type(original)=='function'then prior[key]=function(value,...)
+  if value==true or value==1 then A.Settings.AimEnabled=false;A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false;A.Sync()end
+  return original(value,...)
+ end end
+end end
+local function step()
+ if _G.Aye641AimV2~=A then return end
+ local enabled=A.Settings.AimEnabled or A.Settings.AimShotgun or A.Settings.AimSniperScope
+ if enabled then pcall(A.AimTouch)end
+ local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .011 or .2,step)end
+end
+step()
+end)()
+
+;(function()
+local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+_G.Aye641AimV3=A
+A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
+A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+do
+local AimV2,AimGameplayStatics,AimMath,AimUI
+pcall(function() AimV2=import("Vector2D") end)
+pcall(function() AimGameplayStatics=import("GameplayStatics") end)
+pcall(function() AimMath=import("KismetMathLibrary") end)
+pcall(function() AimUI=require("client.common.ui_util") end)
+A.Config = A.Config or {}
+A.State = A.State or {}
+A.State.CustomTextData = A.State.CustomTextData or {}
+
+A.Config.AimTouchEnable        = A.Settings.AimEnabled
+A.Config.AimTouchHipfire       = true
+A.Config.AimTouchScopeAll      = true
+A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
+A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
+A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
+A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
+A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
+A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
+
+A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
+A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
+A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
+A.Config.AimTouchSG            = A.Settings.AimShotgun
+A.Config.AimTouchSGAutoFire    = false
+A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
+A.Config.AimTouchMortar        = false
+A.Config.EspFovCircle          = false
+
+A.State.CustomTextData.AimTouchHipPrio    = 1
+A.State.CustomTextData.AimTouchHipBone    = 1
+A.State.CustomTextData.AimTouchHipCond    = 1
+A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
+
+A.State.CustomTextData.AimTouchScopePrio   = 1
+A.State.CustomTextData.AimTouchScopeBone   = 1
+A.State.CustomTextData.AimTouchScopeCond   = 1
+A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSGCond   = 2
+A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
+A.State.CustomTextData.AimTouchSGDist   = 30
+
+-- V9.9: saved shotgun manual values (ya global defaults) apply karo.
+if A.Settings.AimShotgun
+    and type(A.ApplyManualAim)=="function" then
+    pcall(A.ApplyManualAim)
+end
+
+A.State.offPitch = A.State.offPitch or 0
+A.State.offYaw   = A.State.offYaw   or 0
+
+local function clampAngles(angles)
+    if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
+    if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
+
+    if angles.Pitch < -75 then
+        angles.Pitch = -75
+    elseif angles.Pitch > 75 then
+        angles.Pitch = 75
+    end
+
+    while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
+    while angles.Yaw > 180  do angles.Yaw = angles.Yaw - 360 end
+
+    return angles
+end
+
+A.GetEnemyTargetsFromActors = function(radius)
+    local result = {}
+    local player = GameplayData.GetPlayerCharacter()
+    if not (slua and slua.isValid and slua.isValid(player)) then return result end
+
+    local allCharacters = {}
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
+    end
+
+    local myTeam = player:GetTeamID()
+    for _, actor in pairs(allCharacters) do
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
+                end
+            end
         end
+    end
+    return result
+end
+
+A.AimTouch = function()
+    local ok,err=pcall(function()
+        local aimSettings=A.Settings
+        if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
+        
+        local player = GameplayData.GetPlayerCharacter()
+        if not (slua and slua.isValid and slua.isValid(player)) then return end
+        
+        local pc = player:GetPlayerControllerSafety()
+        if not (slua and slua.isValid and slua.isValid(pc)) then return end
+        
+        local isFiring = player.bIsWeaponFiring
+        local isADS = player.bIsGunADS
+        -- Firing gate moved below weapon classification so the V9.4 idle modes
+        -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
+        
+        local weapon = player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
+        if not weapon and type(player.GetCurrentShootWeapon) == "function" then
+            weapon = player:GetCurrentShootWeapon()
+        end
+        
+        if A.Settings.MortarEnabled and weapon and weapon.MortarState==2 then return end
+        local isShotgun = false
+        local isSniper = false
+        local isMortar = false
+        local currentAmmo = 1
+        
+        if slua.isValid(weapon) then
+            local wID = type(weapon.GetWeaponID) == "function" and weapon:GetWeaponID() or 0
+            local wName = type(weapon.GetWeaponName) == "function" and weapon:GetWeaponName() or ""
+            
+            local wLower=wName:lower()
+            if (wID >= 1030000 and wID < 1040000)
+                or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014")
+                or wName:find("NS2000") or wName:find("DP12") or wName:find("M1887") or wName:find("AA12") or wName:find("Saiga")
+                or wLower:find("shotgun") or wLower:find("shot_gun") or wLower:find("sawed") then
+                isShotgun = true
+            end
+            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
+                isSniper = true
+            end
+            if wLower:find("mortar") or wLower:find("cối") then
+                isMortar = true
+            end
+            
+            if type(weapon.GetCurrentAmmo) == "function" then
+                currentAmmo = weapon:GetCurrentAmmo()
+            elseif weapon.ShootWeaponComponent and type(weapon.ShootWeaponComponent.GetCurrentAmmo) == "function" then
+                currentAmmo = weapon.ShootWeaponComponent:GetCurrentAmmo()
+            elseif weapon.CurrentAmmo ~= nil then
+                currentAmmo = weapon.CurrentAmmo
+            end
+        end
+
+        if A.State.IsAutoFiring then
+            pcall(function()
+                player.bIsWeaponFiring = false
+                if type(player.SetIsWeaponFiring) == "function" then player:SetIsWeaponFiring(false) end
+                if slua.isValid(pc) and type(pc.SetIsWeaponFiring) == "function" then pc:SetIsWeaponFiring(false) end
+                local wepMgr = player.WeaponManagerComponent
+                if slua.isValid(wepMgr) then wepMgr.bIsWeaponFiring = false end
+            end)
+            A.State.IsAutoFiring = false
+        end
+
+        -- V9.4/V9.5: idle aim permission. Sniper = ADS with a sniper rifle,
+        -- shotgun = any shotgun (hipfire preferred). Both run without firing.
+        local idleSettings=A.Settings
+        local sniperIdle=idleSettings.AimSniperScope==true and isSniper and isADS
+        local shotgunIdle=idleSettings.AimShotgun==true and isShotgun
+        if (not isFiring) and (not sniperIdle) and (not shotgunIdle) then return end
+
+        -- V9.6: idle modes glide instead of snapping. Reset the smoothing state
+        -- as soon as both idle modes are off so firing aim stays untouched.
+        local smoothIdle = sniperIdle or shotgunIdle
+        if not smoothIdle then
+            A.StickyTarget=nil;A.Filter=nil;A.TargetCache=nil
+            A.State.aimVelP=nil;A.State.aimVelY=nil
+        end
+
+        -- Lightweight state for debugging: A.Diagnostics in the Lua console.
+        local diag=A.Diagnostics
+        if type(diag)~="table" then diag={}; A.Diagnostics=diag end
+        diag.Shotgun=isShotgun; diag.Sniper=isSniper; diag.ADS=isADS==true; diag.Firing=isFiring==true
+        diag.SniperIdle=sniperIdle==true; diag.ShotgunIdle=shotgunIdle==true
+        diag.Kick=aimSettings.KickControl==true; diag.KickAmount=tonumber(aimSettings.KickAmount)
+        pcall(function()
+            if slua.isValid(weapon) and type(weapon.GetWeaponName)=="function" then diag.Weapon=weapon:GetWeaponName() end
+        end)
+
+        if isShotgun and currentAmmo <= 0 and not shotgunIdle then return end
+
+        local cond = 2
+        local prioMode = 1
+        local boneIdx = 1
+        local speedVal = 100
+        local fovVal = 30
+        local maxDistMeters = 100
+        local useVisCheck = false
+        local igKnock = false
+        local igBot = false
+        local predVal = 0 
+
+        if isMortar and A.Config.AimTouchMortar then
+            local isPlaced = false
+            pcall(function()
+                if weapon and weapon.MortarState == 2 then isPlaced = true end
+            end)
+            if not isPlaced then return end
+
+            cond = 2 
+            prioMode = 1  
+            boneIdx = 4 
+            speedVal = 100 
+            fovVal = A.State.CustomTextData.AimTouchMortarFOV or 360 
+            maxDistMeters = 2000 
+            useVisCheck = false 
+            igKnock = false
+            igBot = false
+            predVal = A.State.CustomTextData.AimTouchMortarPred or 0 
+            
+        elseif isShotgun and A.Config.AimTouchSG then
+            cond = A.State.CustomTextData.AimTouchSGCond or 1
+            if A.Config.AimTouchSGAutoFire then cond = 2 end
+            if shotgunIdle then cond = 2 end
+            if cond == 1 and not isFiring then return end
+            prioMode = A.State.CustomTextData.AimTouchSGPrio or 1
+            boneIdx = A.State.CustomTextData.AimTouchSGBone or 2
+            speedVal = A.State.CustomTextData.AimTouchSGSpeed or 80
+            fovVal = A.State.CustomTextData.AimTouchSGFOV or 40
+            maxDistMeters = A.State.CustomTextData.AimTouchSGDist or 30
+            useVisCheck = A.Config.AimTouchSGVisCheck
+            igKnock = A.Config.AimTouchSGIgKnock
+            igBot = A.Config.AimTouchSGIgBot
+            
+        elseif isADS then
+            if isSniper and A.Config.AimTouchScopeSniper then
+                cond = A.State.CustomTextData.AimTouchSniperCond or 2
+                if sniperIdle then cond = 2 end
+                if cond == 1 and not isFiring then return end
+                prioMode = A.State.CustomTextData.AimTouchSniperPrio or 1
+                boneIdx = A.State.CustomTextData.AimTouchSniperBone or 1
+                speedVal = A.State.CustomTextData.AimTouchSniperSpeed or 30
+                fovVal = A.State.CustomTextData.AimTouchSniperFOV or 20
+                maxDistMeters = A.State.CustomTextData.AimTouchSniperDist or 400
+                useVisCheck = A.Config.AimTouchSniperVisCheck
+                igKnock = A.Config.AimTouchSniperIgKnock
+                igBot = A.Config.AimTouchSniperIgBot
+                predVal = A.State.CustomTextData.AimTouchSniperPred or 0
+            elseif A.Config.AimTouchScopeAll then
+                cond = A.State.CustomTextData.AimTouchScopeCond or 1
+                if cond == 1 and not isFiring then return end
+                prioMode = A.State.CustomTextData.AimTouchScopePrio or 1
+                boneIdx = 1
+                speedVal = A.State.CustomTextData.AimTouchScopeSpeed or 100
+                fovVal = A.State.CustomTextData.AimTouchScopeFOV or 30
+                maxDistMeters = A.State.CustomTextData.AimTouchScopeDist or 100
+                useVisCheck = A.Config.AimTouchScopeVisCheck
+                igKnock = A.Config.AimTouchScopeIgKnock
+                igBot = A.Config.AimTouchScopeIgBot
+                predVal = A.State.CustomTextData.AimTouchScopePred or 0
+            else
+                return
+            end
+        else
+            cond = A.State.CustomTextData.AimTouchHipCond or 1
+            if cond == 1 and not isFiring then return end 
+            prioMode = A.State.CustomTextData.AimTouchHipPrio or 1
+            boneIdx = 1
+            speedVal = A.State.CustomTextData.AimTouchHipSpeed or 100
+            fovVal = A.State.CustomTextData.AimTouchHipFOV or 30
+            maxDistMeters = A.State.CustomTextData.AimTouchHipDist or 100
+            useVisCheck = A.Config.AimTouchHipVisCheck
+            igKnock = A.Config.AimTouchHipIgKnock
+            igBot = A.Config.AimTouchHipIgBot
+        end
+
+        local currentMaxDist = maxDistMeters * 100
+        -- V9.6: reuse the scan briefly in idle modes. Rescanning every actor at
+        -- 100 Hz is what made the lock stutter on crowded maps.
+        local aimClock=A.Now()
+        local enemies
+        local scanCache=A.TargetCache
+        if smoothIdle and scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
+            enemies=scanCache.enemies
+        else
+            enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
+            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+        end
+        if not enemies or #enemies == 0 then return end
+        
+        local FVector2D = AimV2
+        local UGameplayStatics = AimGameplayStatics
+        local KismetMathLibrary = AimMath
+        if not FVector2D or not UGameplayStatics or not KismetMathLibrary then return end
+        
+        local camManager = UGameplayStatics.GetPlayerCameraManager(pc, 0)
+        if not slua.isValid(camManager) then return end
+        
+        local camLoc = camManager:GetCameraLocation()
+        if not camLoc then return end
+        
+        local ui_util = AimUI
+        if not ui_util then return end
+        
+        local viewportSize = ui_util.GetViewportSize()
+        if not viewportSize then return end
+        
+        local centerX = viewportSize.X * 0.5
+        local centerY = viewportSize.Y * 0.5
+        local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
+        
+        local bestTarget = nil
+        local bestScore = 99999999 
+        
+        local selected=A.Settings.AimTarget
+        if aimSettings.AimShotgun and isShotgun then selected=aimSettings.ManualAimTarget end
+        if sniperIdle then selected=1 end -- scope aim always locks the head
+        boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
+        local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
+
+        -- V9.6: idle lock stays on one enemy; it only rescans after losing it.
+        local stickyTarget=smoothIdle and A.StickyTarget
+        local stickyOnly=false
+        if stickyTarget and slua.isValid(stickyTarget) then
+            local stickyAlive=true
+            if type(stickyTarget.IsAlive)=="function" then
+                local okAlive,alive=pcall(function() return stickyTarget:IsAlive() end)
+                stickyAlive=okAlive and alive==true
+            end
+            if stickyAlive then
+                -- Lost range: drop the lock so the scan can pick a new enemy.
+                local okDist,dist=pcall(function() return player:GetDistanceTo(stickyTarget) end)
+                if okDist and type(dist)=="number" and dist>currentMaxDist then stickyAlive=false end
+            end
+            if stickyAlive then
+                enemies={stickyTarget}
+                stickyOnly=true
+            else
+                A.StickyTarget=nil
+            end
+        end
+
+        for i, target in ipairs(enemies) do
+            repeat
+            if not slua.isValid(target) then break end
+            
+            pcall(function()
+                if slua.isValid(target.Mesh) then
+                    target.Mesh.MeshComponentUpdateFlag = 0
+                end
+            end)
+            
+            if igKnock and target.HealthStatus == 1 then break end
+            
+            if igBot then
+                local tIsBot = false
+                if target.bIsAI == true or target.IsAI == true then tIsBot = true end
+                local pState = target.PlayerState
+                if slua.isValid(pState) and (pState.bIsABot or pState.bIsBot) then tIsBot = true end
+                if tIsBot then break end
+            end
+            
+            if useVisCheck then
+                local curTime = A.Now()
+                local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
+                A.VisibilityCache = A.VisibilityCache or {}
+                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
+                    local isHidden = true
+                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
+                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
+                end
+                if A.VisibilityCache[tId].hidden then break end
+            end
+            
+            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                if type(target.GetSocketLocation) == "function" then
+                    tPos = target:GetSocketLocation(selBoneName)
+                end
+            end
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                if type(target.K2_GetActorLocation) == "function" then
+                    tPos = target:K2_GetActorLocation()
+                    if tPos then
+                        if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                        elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                        elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                    end
+                end
+            end
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
+            
+            local screen = FVector2D()
+            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
+            if outScreen then screen=outScreen end
+            if not success or screen.X <= 0 or screen.Y <= 0 then break end
+            
+            local dx = screen.X - centerX
+            local dy = screen.Y - centerY
+            local distScreen = math.sqrt(dx*dx + dy*dy)
+            
+            if distScreen > FOV_RADIUS then break end
+            
+            local currentScore = distScreen
+            if prioMode == 2 then currentScore = player:GetDistanceTo(target)
+            elseif prioMode == 3 then currentScore = target.Health or 100
+            elseif prioMode == 4 then 
+                local hp = target.Health or 100
+                local maxhp = target.HealthMax or 100
+                if maxhp <= 0 then maxhp = 100 end
+                currentScore = hp / maxhp
+            end
+            
+            if currentScore < bestScore then
+                bestScore = currentScore
+                bestTarget = target
+            end
+            
+            until true
+        end
+
+        -- V9.6: remember the idle lock so the next tick can track it directly.
+        if smoothIdle then
+            if bestTarget then
+                A.StickyTarget=bestTarget
+            elseif stickyOnly then
+                A.StickyTarget=nil
+                return
+            end
+        end
+        
+        local cache=A.VisibilityCache
+        local clock=A.Now()
+        if cache and (not A.AimPruneDue or clock>=A.AimPruneDue) then
+            for key,entry in pairs(cache) do if clock<entry.time or clock-entry.time>1 then cache[key]=nil end end
+            A.AimPruneDue=clock+0.5
+        end
+        if not slua.isValid(bestTarget) then return end
+        
+        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
+            if type(bestTarget.GetSocketLocation) == "function" then
+                finalBonePos = bestTarget:GetSocketLocation(selBoneName)
+            end
+        end
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
+            if type(bestTarget.K2_GetActorLocation) == "function" then
+                finalBonePos = bestTarget:K2_GetActorLocation()
+                if finalBonePos then
+                    if boneIdx == 1 then finalBonePos.Z = finalBonePos.Z + 70
+                    elseif boneIdx == 2 then finalBonePos.Z = finalBonePos.Z + 40
+                    elseif boneIdx == 3 then finalBonePos.Z = finalBonePos.Z + 20
+                    elseif boneIdx == 5 then finalBonePos.Z = finalBonePos.Z - 60 end
+                end
+            end
+        end
+        if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
+        
+        -- Filter raw bone position BEFORE ballistic lead so velocity prediction is never lagged.
+        if smoothIdle then
+            local fNow=A.Now()
+            local filter=A.Filter
+            if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
+                local elapsed=math.max(0.001,math.min(0.05,fNow-filter.time))
+                local k=1.0-math.exp(-elapsed/0.035)
+                filter.x=filter.x+(finalBonePos.X-filter.x)*k
+                filter.y=filter.y+(finalBonePos.Y-filter.y)*k
+                filter.z=filter.z+(finalBonePos.Z-filter.z)*k
+                filter.time=fNow
+                finalBonePos.X=filter.x;finalBonePos.Y=filter.y;finalBonePos.Z=filter.z
+            else
+                A.Filter={target=bestTarget,x=finalBonePos.X,y=finalBonePos.Y,z=finalBonePos.Z,time=fNow}
+            end
+        end
+
+        if _G.Aye641BallisticSolve then
+            finalBonePos = _G.Aye641BallisticSolve(player, weapon, camLoc, finalBonePos, bestTarget, predVal, isMortar)
+        end
+
+        local rot = KismetMathLibrary.FindLookAtRotation(camLoc, finalBonePos)
+        if not rot then return end
+        
+        local currentRot = pc:GetControlRotation()
+        if not currentRot then return end
+
+        if not isADS then
+            A.State.offPitch = 0
+            A.State.offYaw   = 0
+        end
+
+        local dPitch = rot.Pitch - currentRot.Pitch
+        local dYaw   = rot.Yaw   - currentRot.Yaw
+
+        do
+            local camRot = nil
+            if type(camManager.GetCameraRotation) == "function" then
+                camRot = camManager:GetCameraRotation()
+            end
+            if camRot then
+                dYaw   = dYaw   - (camRot.Yaw   - currentRot.Yaw)
+                dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
+            end
+        end
+
+        if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
+        dPitch=(dPitch+180)%360-180
+        dYaw=(dYaw+180)%360-180
+
+        local now=A.Now()
+        local previous=A.AimLastClock
+        local dt=0.012
+        if previous then
+            local gap=now-previous
+            if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
+        end
+        A.AimLastClock=now
+        local normalized=A.Clamp(speedVal,1,200,100)/200.0
+        local strength=0.18+0.70*normalized
+        local maxTurnRate=180.0+950.0*normalized
+        local alphaCap=0.88
+        if smoothIdle then
+            strength=math.max(strength,0.52+0.32*normalized)
+            maxTurnRate=math.max(maxTurnRate,850.0+400.0*normalized)
+            alphaCap=0.82
+        end
+        if isFiring then
+            strength=math.max(strength,0.85)
+            maxTurnRate=math.max(maxTurnRate,1200.0)
+            alphaCap=0.96
+        end
+        local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
+
+        -- Camera-relative ADS error already accounts for view/controller offset.
+        -- Repeatedly accumulating target error causes windup and unwanted swipes.
+        A.State.offPitch=0;A.State.offYaw=0
+        local apply={Pitch=currentRot.Pitch+dPitch,Yaw=currentRot.Yaw+dYaw,Roll=0}
+
+        local pitchDelta=(apply.Pitch-currentRot.Pitch+180)%360-180
+        local yawDelta=(apply.Yaw-currentRot.Yaw+180)%360-180
+        local pitchStep,yawStep=pitchDelta*alpha,yawDelta*alpha
+        local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
+        local stepLimit=maxTurnRate*dt
+        if stepLength>stepLimit then
+            local scale=stepLimit/stepLength
+            pitchStep=pitchStep*scale;yawStep=yawStep*scale
+        end
+        if smoothIdle then
+            -- V9.6: acceleration limit so the lock ramps in and eases out
+            -- instead of starting/stopping instantly (that felt like lag).
+            local state=A.State
+            local lastP=state.aimVelP or 0
+            local lastY=state.aimVelY or 0
+            local dvP,dvY=pitchStep-lastP,yawStep-lastY
+            local dvLength=math.sqrt(dvP*dvP+dvY*dvY)
+            local dvLimit=26000.0*dt*dt
+            -- Deceleration may be 4x faster. Without that the camera coasts past
+            -- the head at high aim speed, which reads as a bounce.
+            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<math.sqrt(lastP*lastP+lastY*lastY) then
+                dvLimit=dvLimit*4.0
+            end
+            if dvLimit>0 and dvLength>dvLimit then
+                local k=dvLimit/dvLength
+                pitchStep=lastP+dvP*k;yawStep=lastY+dvY*k
+            end
+            if math.sqrt(pitchStep*pitchStep+yawStep*yawStep)<0.015 then
+                pitchStep=0;yawStep=0
+            end
+            state.aimVelP,state.aimVelY=pitchStep,yawStep
+        end
+        local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
+
+        out = clampAngles(out)
+        pc:SetControlRotation(out, "AimTouch")
     end)
+    if not ok then A.Error("Aim",err) end
+end
+
+
+
+
+end
+
+function A.Sync()
+A.Config.AimTouchEnable        = A.Settings.AimEnabled
+A.Config.AimTouchHipfire       = true
+A.Config.AimTouchScopeAll      = true
+A.Config.AimTouchHipVisCheck   = A.Settings.AimVisCheck
+A.Config.AimTouchScopeVisCheck = A.Settings.AimVisCheck
+A.Config.AimTouchSniperVisCheck= A.Settings.AimVisCheck
+A.Config.AimTouchHipIgKnock    = A.Settings.AimIgKnock
+A.Config.AimTouchScopeIgKnock  = A.Settings.AimIgKnock
+A.Config.AimTouchSniperIgKnock = A.Settings.AimIgKnock
+
+A.Config.AimTouchHipIgBot      = A.Settings.AimIgBot
+A.Config.AimTouchScopeIgBot    = A.Settings.AimIgBot
+A.Config.AimTouchSniperIgBot   = A.Settings.AimIgBot
+A.Config.AimTouchSG            = A.Settings.AimShotgun
+A.Config.AimTouchSGAutoFire    = false
+A.Config.AimTouchScopeSniper   = A.Settings.AimSniperScope
+A.Config.AimTouchMortar        = false
+A.Config.EspFovCircle          = false
+
+A.State.CustomTextData.AimTouchHipPrio    = 1
+A.State.CustomTextData.AimTouchHipBone    = 1
+A.State.CustomTextData.AimTouchHipCond    = 1
+A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
+
+A.State.CustomTextData.AimTouchScopePrio   = 1
+A.State.CustomTextData.AimTouchScopeBone   = 1
+A.State.CustomTextData.AimTouchScopeCond   = 1
+A.State.CustomTextData.AimTouchScopeSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchScopeDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchScopeFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchScopePred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSniperDist   = A.Settings.AimDist
+A.State.CustomTextData.AimTouchSniperFOV    = A.Settings.AimFOV
+A.State.CustomTextData.AimTouchSniperSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSniperPred   = A.Settings.AimScopePred
+
+A.State.CustomTextData.AimTouchSGCond   = 2
+A.State.CustomTextData.AimTouchSGSpeed  = A.Settings.AimSpeed
+A.State.CustomTextData.AimTouchSGFOV    = math.max(40,A.Settings.AimFOV)
+A.State.CustomTextData.AimTouchSGDist   = 30
+
+-- V9.9: saved shotgun manual values (ya global defaults) apply karo.
+if A.Settings.AimShotgun
+    and type(A.ApplyManualAim)=="function" then
+    pcall(A.ApplyManualAim)
+end
+
+
+end
+function A.Set(key,value)
+ if A.Settings[key]==nil then return false end
+ if type(A.Settings[key])=='boolean'then value=value==true or value==1
+ else
+  local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
+  local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
+ end
+ A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
+ if value==true and(key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope')then
+  local f=_G.LunarFeatures
+  if f and type(f.SetAim)=='function'then pcall(f.SetAim,false)end
+  if f and type(f.SetAim2)=='function'then pcall(f.SetAim2,false)end
+ end
+ A.Sync()
+ local f=_G.LunarFeatures
+ if f and (key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope'or key=='AimFOV')then
+  if f.CircleHUD and type(f.CircleHUD.Request)=='function'then pcall(f.CircleHUD.Request)end
+  if type(f.MarkDirty)=='function'then pcall(f.MarkDirty,true)end
+  if type(f.Wake)=='function'then pcall(f.Wake)end
+ end
+ return true
+end
+local prior=_G.LunarFeatures
+if prior then for _,key in ipairs({'SetAim','SetAim2'})do
+ local original=prior[key]
+ if type(original)=='function'then prior[key]=function(value,...)
+  if value==true or value==1 then A.Settings.AimEnabled=false;A.Settings.AimShotgun=false;A.Settings.AimSniperScope=false;A.Sync()end
+  return original(value,...)
+ end end
+end end
+local function step()
+ if _G.Aye641AimV3~=A then return end
+ local enabled=A.Settings.AimEnabled or A.Settings.AimShotgun or A.Settings.AimSniperScope
+ if enabled then pcall(A.AimTouch)end
+ local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(enabled and .011 or .2,step)end
+end
+step()
+end)()
+
+
+;(function()
+local v2,v3=_G.Aye641AimV2,_G.Aye641AimV3
+if not v2 or not v3 then return end
+for _,pair in ipairs({{v2,v3},{v3,v2}})do
+ local active,other=pair[1],pair[2];local original=active.Set
+ active.Set=function(key,value)
+  if (value==true or value==1)and(key=='AimEnabled'or key=='AimShotgun'or key=='AimSniperScope')then
+   other.Settings.AimEnabled=false;other.Settings.AimShotgun=false;other.Settings.AimSniperScope=false
+   other.AimLastClock=nil;other.StickyTarget=nil;other.TargetCache=nil;other.Filter=nil;other.Sync()
+  end
+  return original(key,value)
+ end
 end
 end)()
 pcall(function()
@@ -21080,151 +21107,11 @@ end)
 return true
 
 end
-local generation=(_G.Aye641RuntimeGeneration or 0)+1
-_G.Aye641RuntimeGeneration=generation
-local runtime={phase="waiting_match",stable=0}
-_G.Aye641RuntimeState=runtime
-local function report(phase,why)
- runtime.phase=phase;runtime.error=why
-end
-local function ready()
- local ok,yes=pcall(function()
-  local inFight = GameStatus and type(GameStatus.IsInFightingStatus)=="function" and GameStatus.IsInFightingStatus() == true
-  if not inFight then return false end
-  local okGD, gd = pcall(require, "GameLua.GameCore.Data.GameplayData")
-  local player = okGD and gd and gd.GetPlayerCharacter and gd.GetPlayerCharacter()
-  local pc = okGD and gd and gd.GetPlayerController and gd.GetPlayerController()
-  if not (slua and slua.isValid(pc)) and slua_GameFrontendHUD and type(slua_GameFrontendHUD.GetPlayerController)=="function" then
-   pc = slua_GameFrontendHUD:GetPlayerController()
-  end
-  if not (slua and slua.isValid(player)) and slua and slua.isValid(pc) and type(pc.GetPlayerCharacterSafety)=="function" then
-   player = pc:GetPlayerCharacterSafety()
-  end
-  return slua and slua.isValid(player) and slua.isValid(pc)
- end)
- return ok and yes==true
-end
-local step
-step=function()
- if _G.Aye641RuntimeGeneration~=generation then return end
- if ready() then runtime.stable=runtime.stable+1 else runtime.stable=0 end
- if runtime.stable>=2 then
-  local ok,why=xpcall(Aye641PayloadMain,function(e)return debug and debug.traceback and debug.traceback(tostring(e),2) or tostring(e)end)
-  _G.Aye641PayloadDiagnostic={ok=ok,error=why}
-  if ok then
-   report("loaded", nil)
-   return
-  end
-  runtime.retries=(runtime.retries or 0)+1
-  report("runtime_error", why)
-  if runtime.retries>=3 then return end
-  runtime.stable=0
-  local okT,t=pcall(require,"common.time_ticker")
-  if okT and type(t.AddTimerOnce)=="function" then t.AddTimerOnce(2,step) end
-  return
- end
- local ok,t=pcall(require,"common.time_ticker")
- if ok and type(t.AddTimerOnce)=="function" then t.AddTimerOnce(1,step) else report("timer_unavailable")end
-end
--- Isolated early-boot Lua security bypass (runs in Lobby before match, never blocks Aye641PayloadMain)
-local function runEarlyLobbyBypass()
- if _G.__Aye641EarlyBypassDone then return true end
- local ok = pcall(function()
-  local noop = function() end
-  local retT = function() return true end
-  local retF = function() return false end
-  local function sreq(p) local s, m = pcall(require, p); return s and m or nil end
-
-  local appliedCount = 0
-  -- 1. Pak & CRC console vars (safe subset, preserves encrypted skin paks)
-  local okK, KSL = pcall(import, "KismetSystemLibrary")
-  if okK and KSL and KSL.ExecuteConsoleCommand then
-   local w = (slua and slua.getWorld and slua.getWorld()) or nil
-   for _, cmd in ipairs({
-    "pak.DisablePakSignatureCheck 1",
-    "pakchunk.EnableSignatureCheck 0",
-    "s.VerifyPak 0",
-    "sig.Check 0",
-    "security.DisableChecks 1",
-    "pak.FileCRCGuard.EnableObbFiles 0",
-    "pak.FileCRCGuard.EnableDownloadedPaks 0",
-    "pak.FileCRCGuard.EnableMountedPaks 0",
-    "r.CheckLocalPakContentHashTrue 0",
-    "r.OpenLocalHashPakCheck 0",
-    "r.BypassAllZeroPak 1",
-    "r.EncryptTotalPakFileOpen 0"
-   }) do
-    pcall(KSL.ExecuteConsoleCommand, w, cmd)
-   end
-   if w then appliedCount = appliedCount + 1 end
-  end
-
-  -- 2. Early SubsystemMgr security silencing (FileCheck/PakCheck/Integrity/AssetCheck)
-  local sm = sreq("GameLua.GameCore.Module.Subsystem.SubsystemMgr")
-  if type(sm) == "table" and type(sm.Get) == "function" then
-   for _, sn in ipairs({
-    "FileCheckSubsystem", "AssetCheckSubsystem", "IntegrityCheckSubsystem",
-    "PakCheckSubsystem", "ClientAntiCheatSubsystem", "CoronaLabSubsystem",
-    "SwiftHawkSubsystem", "HeartbeatSubsystem", "GameReportSubsystem"
-   }) do
-    local okS, sub = pcall(sm.Get, sm, sn)
-    if okS and type(sub) == "table" then
-     sub.StartCheck = noop; sub.StopCheck = noop; sub.ReportAbnormalFile = noop
-     sub.VerifyAsset = retT; sub.CheckAssetIntegrity = retT; sub.IsAssetModified = retF
-     sub.ReplayReportData = retF; sub.BugglyPostExceptionFull = retF
-    end
-   end
-  end
-
-  -- 3. Pak / Puffer / CrashKit / TLog blockers
-  local pakUtil = sreq("client.common.pak_util")
-  if type(pakUtil) == "table" then
-   if type(pakUtil.IsFileExistsWithOutPakCheck) == "function" then pakUtil.IsFileExistsWithOutPakCheck = retT end
-   if type(pakUtil.IsFileExist) == "function" then pakUtil.IsFileExist = retT end
-  end
-  for _, repMod in ipairs({
-   "client.slua.logic.report.ReportPlatformCrashKit",
-   "client.slua.logic.report.ClientToolsReport",
-   "client.slua.logic.download.report.puffer_tlog"
-  }) do
-   local m = sreq(repMod)
-   if type(m) == "table" then
-    if m.ForceSend then m.ForceSend = noop end
-    if m.SendTLog then m.SendTLog = noop end
-    if m.ShowNotice then m.ShowNotice = noop end
-    if m.Report then m.Report = noop end
-   end
-  end
-  local odpak = sreq("client.slua.logic.download.puffer.odpak.puffer_odpak_manager")
-  if type(odpak) == "table" then
-   if odpak.DoubleCheckDownloadState then odpak.DoubleCheckDownloadState = noop end
-   if odpak.UpdatePkgCheckInfo then odpak.UpdatePkgCheckInfo = noop end
-   if odpak.UpdateLocalPkgIntoCSC then odpak.UpdateLocalPkgIntoCSC = noop end
-   if odpak.CheckPakFileSize then odpak.CheckPakFileSize = retT end
-  end
-  if appliedCount > 0 then
-   _G.__Aye641EarlyBypassDone = true
-  end
- end)
- return ok
-end
-
-local earlyTries = 0
-local function earlyBypassStep()
- if _G.Aye641RuntimeGeneration ~= generation or _G.__Aye641EarlyBypassDone then return end
- earlyTries = earlyTries + 1
- pcall(runEarlyLobbyBypass)
- if not _G.__Aye641EarlyBypassDone and earlyTries < 15 then
-  local okT, t = pcall(require, "common.time_ticker")
-  if okT and t and type(t.AddTimerOnce) == "function" then t.AddTimerOnce(1, earlyBypassStep) end
- end
-end
-pcall(earlyBypassStep)
-
 local bannerTries = 0
 local bannerShown = false
+local bannerTxt = nil
 local function startupBannerStep()
- if _G.Aye641RuntimeGeneration ~= generation or bannerShown then return end
+ if bannerShown then return end
  bannerTries = bannerTries + 1
  pcall(function()
   if not (CGame and CGame.NewObjectFromPath and slua and slua.isValid) then return end
@@ -21243,6 +21130,7 @@ local function startupBannerStep()
    end
   end
   if not attached then return end
+  bannerTxt = txt
   txt:SetText("Bypass Active @aye641")
   pcall(function()
    if FSlateColor and FLinearColor then
@@ -21251,202 +21139,64 @@ local function startupBannerStep()
     txt:SetColorAndOpacity(LinearColor(0.20, 1.0, 0.45, 1.0))
    end
   end)
-  if txt.Font then
-   pcall(function()
-    local f = txt.Font
-    f.Size = 14
-    f.TypefaceFontName = "Bold"
-    txt.Font = f
-   end)
-  end
-  pcall(function()
-   if txt.SetShadowOffset and FVector2D then txt:SetShadowOffset(FVector2D(1, 1)) end
-   if txt.SetShadowColorAndOpacity and FLinearColor then txt:SetShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.9)) end
-  end)
-  pcall(function()
-   local WL = import("WidgetLayoutLibrary")
-   if WL and WL.SlotAsCanvasSlot then
-    local slot = WL.SlotAsCanvasSlot(txt)
-    if slot then
-     if FAnchors then slot:SetAnchors(FAnchors(0.5, 0, 0.5, 0)) end
-     if FVector2D then
-      slot:SetAlignment(FVector2D(0.5, 0))
-      slot:SetPosition(FVector2D(0, 32))
-      slot:SetSize(FVector2D(360, 36))
-     end
-    end
-   end
-  end)
   if UEnums and UEnums.ESlateVisibility and txt.SetWidgetVisibility then
    pcall(txt.SetWidgetVisibility, txt, UEnums.ESlateVisibility.HitTestInvisible)
   end
   bannerShown = true
-  local okT, t = pcall(require, "common.time_ticker")
-  if okT and t and type(t.AddTimerOnce) == "function" then
-   t.AddTimerOnce(6.0, function()
-    pcall(function()
-     if slua.isValid(txt) then txt:RemoveFromParent() end
-    end)
-   end)
+  local okT, t = pcall(require, 'common.time_ticker')
+  if okT and t and type(t.AddTimerOnce) == 'function' then
+   t.AddTimerOnce(6.0, function() pcall(function() if slua.isValid(txt) then txt:RemoveFromParent() end end) end)
   end
  end)
  if not bannerShown and bannerTries < 60 then
-  local okT, t = pcall(require, "common.time_ticker")
-  if okT and t and type(t.AddTimerOnce) == "function" then
-   t.AddTimerOnce(0.25, startupBannerStep)
-  end
+  local okT, t = pcall(require, 'common.time_ticker')
+  if okT and t and type(t.AddTimerOnce) == 'function' then t.AddTimerOnce(0.25, startupBannerStep) end
  end
 end
-pcall(startupBannerStep)
-
-report("waiting_match")
-step()
-
--- ==============================================================================
--- VIP MOD EMOTES (PORTED FROM kent_cfg.lua)
--- ==============================================================================
-pcall(function()
-    local QuickExpressionUtils = require("GameLua.Mod.BaseMod.Client.Emote.QuickExpressionUtils")
-
-    -- Danh sách ID Hành Động VIP
-    local EXTRA_EMOTES = {
-          -- [ HÀNH ĐỘNG ]
-    12201301, -- Hành động Sát thủ Gothic
-    12216101, -- Hành động Võ sĩ Huyết Ưng
-    12212201, -- Hành động Sát thủ Cực Ám
-    12219207, -- Hành động Đại tướng Thiên Ngưu
-    12209001, -- Hành động Võ sĩ (Samurai)
-    12219561, -- Hành động Áo choàng Đỏ thẫm
-    12210001, -- Hành động Cái chạm của Tử thần
-    12219022, -- Hành động Thiết vệ Gai góc
-    12208801, -- Hành động Dũng sĩ Bán thần
-    12210801, -- Hành động Thợ săn Vỏ bạc
-    12200701, -- Hành động Du hành Không thời gian
-    12219242, -- Hành động Dạo bước Bầu trời
-    12206001, -- Hành động Hoa linh Đồng xanh
-    12205401, -- Hành động Vua của muôn thú
-    12205201, -- Hành động Trái tim Cự thú
-    12212601, -- Hành động Sát lục Thần bí
-    12205601, -- Hành động Linh hồn Cự thú
-    12219208, -- Hành động Hầu vương Cyber
-    12212001, -- Hành động Võ thánh
-    12206801, -- Hành động Hải long Thần bí
-    12209801, -- Hành động Ngự linh sư
-    12211401, -- Hành động Nữ phù thủy Băng tuyết
-    12207001, -- Hành động Du hành Biển sao
-    12211801, -- Hành động Chúa tể Trật tự
-    12207901, -- Hành động Hải vương Quyến rũ
-    12203401, -- Hành động Kỷ niệm Ảo ảnh
-    12204001, -- Hành động Chú hề (Ngày Cá tháng Tư)
-    12201801, -- Hành động Người bảo vệ Vùng tuyết
-    12215601, -- Hành động Siêu nhân Hằng tinh
-    12215532, -- Hành động Lãnh chúa Ngọn lửa
-    12213201, -- Hành động Kế hoạch Ngày mai
-    12215529, -- Hành động Kỵ sĩ Đua xe
-    12219053, -- Hành động Nữ hoàng Trân bảo
-    12204601, -- Hành động Thiên hạ Bố võ
-    12215701, -- Hành động Hành tinh Vượn người
-    12219003, -- Hành động Bóng tối Thần linh
-    12219004, -- Hành động Ngân hồn Rực lửa
-    12219009, -- Hành động Mê hoặc Rực lửa
-    12219216, -- Hành động Tế tư Héo úa
-    }
-
-    -- TỐI ƯU CỰC ĐỘ: Cache dữ liệu trên RAM để game không phải tạo bảng mới mỗi lần bấm nút
-    local CachedInGameEmotes = nil
-    local LastBaseCount = -1
-    local LastEmoteSwitchState = nil
-
-    -- Hàm trộn Emote 1 lần duy nhất
-    local function GetOptimizedEmoteList(baseList)
-        local baseCount = baseList and #baseList or 0
-        local isEmoteModEnabled = _G.LexusConfig.ModEmote == true
-
-        -- Nếu đã trộn rồi, số lượng Emote gốc không đổi, VÀ trạng thái nút Bật/Tắt không đổi -> Lấy luôn từ Cache ra xài
-        if CachedInGameEmotes and LastBaseCount == baseCount and LastEmoteSwitchState == isEmoteModEnabled then
-            return CachedInGameEmotes
-        end
-
-        local compact = {}
-        local seen = {}
-        
-        -- 1. Thêm Emote mặc định của người chơi
-        if baseList then
-            for _, data in pairs(baseList) do
-                if data and data.DefineID and data.DefineID.TypeSpecificID then
-                    table.insert(compact, data)
-                    seen[data.DefineID.TypeSpecificID] = true
-                end
-            end
-        end
-
-        -- 2. CHỈ Thêm Emote VIP NẾU ĐANG BẬT CÔNG TẮC
-        if isEmoteModEnabled then
-            for _, SAMEERteID in ipairs(EXTRA_EMOTES) do
-                if not seen[SAMEERteID] then
-                    table.insert(compact, {
-                        DefineID = {TypeSpecificID = SAMEERteID},
-                        Name = tostring(SAMEERteID)
-                    })
-                    seen[SAMEERteID] = true
-                end
-            end
-        end
-
-        CachedInGameEmotes = compact
-        LastBaseCount = baseCount
-        LastEmoteSwitchState = isEmoteModEnabled
-        return CachedInGameEmotes
-    end
-
-    -- Hook vào hàm Load danh sách của In-game
-    if QuickExpressionUtils and not _G.__EMOTE_INGAME_HOOKED then
-        _G.__EMOTE_INGAME_HOOKED = true
-        _G.__EMOTE_ORIG_GET_LIST = QuickExpressionUtils.GetShowExpressionList
-        
-        QuickExpressionUtils.GetShowExpressionList = function()
-            local baseList, nWeaponShowEmoteID = _G.__EMOTE_ORIG_GET_LIST()
-            return GetOptimizedEmoteList(baseList), nWeaponShowEmoteID
-        end
-    end
-
-    -- Hook vào sự kiện bấm nút Emote trong game để ép UI vẽ ra
-    if not _G.__EMOTE_MENU_EVENT_HOOKED and EventSystem and EventSystem.registEvent then
-        _G.__EMOTE_MENU_EVENT_HOOKED = true
-        EventSystem:registEvent(EVENTTYPE_INGAME, EVENTID_INGAME_QUICK_EXPRESSION_DECAL_CLICK, function()
-            pcall(function()
-                -- NẾU ĐANG TẮT MOD EMOTE -> Trả về giao diện mặc định của Game để khỏi lỗi UI
-                if not _G.LexusConfig.ModEmote then return end 
-
-                local UIManager = require("client.slua_ui_framework.manager")
-                if not UIManager or not UIManager.UI_Config_InGame then return end
-                local subPanel = UIManager.GetUI(UIManager.UI_Config_InGame.QuickExpressionDecalSubPanel)
-                
-                if subPanel and subPanel.GetQuickExpressionDecalItemByIndex and CachedInGameEmotes then
-                    local showCount = 0
-                    for _, data in ipairs(CachedInGameEmotes) do
-                        local SAMEERteID = data.DefineID and data.DefineID.TypeSpecificID
-                        if SAMEERteID and SAMEERteID > 0 then
-                            showCount = showCount + 1
-                            local item = subPanel:GetQuickExpressionDecalItemByIndex(showCount)
-                            if item then
-                                -- Tắt các hiệu ứng thừa làm nặng máy
-                                if item.UIRoot.WidgetSwitcher_Effect then item.UIRoot.WidgetSwitcher_Effect:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end
-                                if item.UIRoot.Image_Weapon then item.UIRoot.Image_Weapon:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end
-                                
-                                item:Show()
-                                item:RefreshData(SAMEERteID, -1)
-                            end
-                        end
-                    end
-                    if subPanel.HideRestBlocks then subPanel:HideRestBlocks(showCount) end
-                    if subPanel.UIRoot then
-                        subPanel.UIRoot.WrapBox_List:SetWidgetVisibility(UEnums.ESlateVisibility.Visible)
-                        subPanel.UIRoot.VerticalBox_Empty:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
-                    end
-                end
-            end)
-        end)
-    end
-end)
-
+_G.__Aye641HideCredits = function()
+ if bannerTxt and slua and slua.isValid(bannerTxt) and UEnums and UEnums.ESlateVisibility then
+  pcall(function() bannerTxt:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+ end
+end
+_G.__Aye641ShowCredits = function()
+ pcall(startupBannerStep)
+ if bannerTxt and slua and slua.isValid(bannerTxt) and UEnums and UEnums.ESlateVisibility then
+  pcall(function() bannerTxt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end)
+ end
+end
+local function ensureSafeMenu()
+ if not _G.ModMenuInitialized then pcall(_G.InitModMenuTab) end
+ pcall(_G.__Aye641ShowCredits)
+ local ok, t = pcall(require, 'common.time_ticker')
+ if ok and t and t.AddTimerOnce then t.AddTimerOnce(2, ensureSafeMenu) end
+end
+local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
+_G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
+ensureSafeMenu()
+return true
+]==========]
+local function start()
+ local fn,why=load(source,'@aye641/match','t',env)
+ if not fn then report('compile',why);R.phase='error';return end
+ local ok,err=pcall(fn)
+ if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
+ R.loaded=true;R.phase='match';R.env=env;source=nil
+end
+local stableWorld,stablePC,stableTicks=nil,nil,0
+local function check()
+ local world,pc=context()
+ if not world or world~=stableWorld or pc~=stablePC then
+  if R.ready then leave()end
+  stableWorld,stablePC,stableTicks=world,pc,0
+ elseif world then stableTicks=stableTicks+1 end
+ if world and stableTicks>=4 and not R.ready and R.phase~='error'then
+  R.world,R.pc,R.ready=world,pc,true
+  if not R.loaded then start()else R.phase='match';resume()end
+ end
+ local ok,t=pcall(realRequire,'common.time_ticker')
+ if ok and t and type(t.AddTimerOnce)=='function'then ticker=t;t.AddTimerOnce(.5,check)
+ else report('scheduler','common.time_ticker unavailable')end
+end
+check()
+end
+return true
