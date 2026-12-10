@@ -2,7 +2,7 @@
 do
 local parent=_G
 local runtimeKey='__sys_match_rt'
-local loadedReg=package and package.loaded
+local loadedReg=(type(package)=='table'and type(package.loaded)=='table')and package.loaded or nil
 if loadedReg and loadedReg[runtimeKey] then return true end
 local R={phase='waiting_match',ready=false,loaded=false,errors=0}
 if loadedReg then loadedReg[runtimeKey]=R end
@@ -19860,7 +19860,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV2=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
@@ -20513,7 +20513,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
