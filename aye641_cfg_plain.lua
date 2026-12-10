@@ -18383,27 +18383,20 @@ _G.Aye641IsWeaponAuto = function(weapon)
             if s:find("single", 1, true) or s:find("semi", 1, true) then return false end
             return nil
         end
-        local candidates = {}
-        if weapon.GetFireMode then local ok, v = pcall(function() return weapon:GetFireMode() end); if ok then candidates[#candidates+1] = v end end
-        if weapon.GetShootMode then local ok, v = pcall(function() return weapon:GetShootMode() end); if ok then candidates[#candidates+1] = v end end
-        candidates[#candidates+1] = weapon.FireMode
-        candidates[#candidates+1] = weapon.CurFireMode
-        candidates[#candidates+1] = weapon.CurrentFireMode
-        candidates[#candidates+1] = weapon.ShootMode
-        candidates[#candidates+1] = weapon.CurShootMode
+        local function tryVal(v)
+            local r = checkMode(v)
+            if r ~= nil then isAuto = r; return true end
+            return false
+        end
+        if weapon.GetFireMode then local ok, v = pcall(function() return weapon:GetFireMode() end); if ok and tryVal(v) then return end end
+        if weapon.GetShootMode then local ok, v = pcall(function() return weapon:GetShootMode() end); if ok and tryVal(v) then return end end
+        if tryVal(weapon.FireMode) or tryVal(weapon.CurFireMode) or tryVal(weapon.CurrentFireMode) or tryVal(weapon.ShootMode) or tryVal(weapon.CurShootMode) then return end
         local comp = weapon.ShootWeaponComponent or weapon.ShootWeaponEntityComp
         if comp then
-            if comp.GetFireMode then local ok, v = pcall(function() return comp:GetFireMode() end); if ok then candidates[#candidates+1] = v end end
-            if comp.GetShootMode then local ok, v = pcall(function() return comp:GetShootMode() end); if ok then candidates[#candidates+1] = v end end
-            candidates[#candidates+1] = comp.FireMode
-            candidates[#candidates+1] = comp.CurFireMode
-            candidates[#candidates+1] = comp.CurrentFireMode
-            candidates[#candidates+1] = comp.ShootMode
             if comp.bAuto == true or comp.bIsAuto == true then isAuto = true; return end
-        end
-        for _, c in ipairs(candidates) do
-            local r = checkMode(c)
-            if r ~= nil then isAuto = r; return end
+            if comp.GetFireMode then local ok, v = pcall(function() return comp:GetFireMode() end); if ok and tryVal(v) then return end end
+            if comp.GetShootMode then local ok, v = pcall(function() return comp:GetShootMode() end); if ok and tryVal(v) then return end end
+            if tryVal(comp.FireMode) or tryVal(comp.CurFireMode) or tryVal(comp.CurrentFireMode) or tryVal(comp.ShootMode) then return end
         end
     end)
     return isAuto
@@ -18622,7 +18615,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     -- 3. If head is covered, fall back to whichever body/limb bone or visible edge is exposed
     local refX, refY = camLoc.X, camLoc.Y
     local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
-    for _, bName in ipairs({"spine_03", "pelvis", "upperarm_l", "upperarm_r", "thigh_l", "calf_l"}) do
+    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
         if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
             if isPointVisible(bp) then
@@ -18634,8 +18627,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             local brx = (bhor > 1e-3) and (-bdy / bhor) or 1.0
             local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
             local offsets = torsoBones[bName]
-                and { {14, 0}, {-14, 0} }
-                or  { {6, 0} }
+                and { {12, 0}, {-12, 0}, {18, 0}, {-18, 0}, {0, 8} }
+                or  { {6, 0}, {-6, 0} }
             for _, off in ipairs(offsets) do
                 local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
                 if isPointVisible(edgePt) then
@@ -18934,16 +18927,6 @@ _G.AimTouch = function()
             
             local tPos = nil
             if useVisCheck and _G.Aye641ResolveVisibleBone then
-                local prePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-                if not prePos or (prePos.X == 0 and prePos.Y == 0 and prePos.Z == 0) then break end
-                local preScreen = FVector2D()
-                local preOk, preOut = pc:ProjectWorldLocationToScreen(prePos, preScreen, false)
-                if preOut then preScreen = preOut end
-                if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
-                local pdx = preScreen.X - centerX
-                local pdy = preScreen.Y - centerY
-                if math.sqrt(pdx*pdx + pdy*pdy) > (FOV_RADIUS + 45) then break end
-
                 local curTime = _G.LunarFeatures.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 _G.AimTouchVisCache = _G.AimTouchVisCache or {}
@@ -20508,16 +20491,6 @@ A.AimTouch = function()
             
             local tPos = nil
             if useVisCheck and _G.Aye641ResolveVisibleBone then
-                local prePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-                if not prePos or (prePos.X == 0 and prePos.Y == 0 and prePos.Z == 0) then break end
-                local preScreen = FVector2D()
-                local preOk, preOut = pc:ProjectWorldLocationToScreen(prePos, preScreen, false)
-                if preOut then preScreen = preOut end
-                if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
-                local pdx = preScreen.X - centerX
-                local pdy = preScreen.Y - centerY
-                if math.sqrt(pdx*pdx + pdy*pdy) > (FOV_RADIUS + 45) then break end
-
                 local curTime = A.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
