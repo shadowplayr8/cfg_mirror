@@ -18420,6 +18420,28 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         end
     end
 
+    local vx, vy, vz = 0, 0, 0
+    pcall(function()
+        if target and type(target.GetVelocity) == "function" then
+            local v = target:GetVelocity()
+            if v then
+                vx = tonumber(v.X) or 0
+                vy = tonumber(v.Y) or 0
+                vz = tonumber(v.Z) or 0
+            end
+        end
+        if (vx * vx + vy * vy + vz * vz) < 1.0 and target then
+            local veh = target.CurrentVehicle or (type(target.GetVehicle) == "function" and target:GetVehicle())
+            if veh and type(veh.GetVelocity) == "function" then
+                local v = veh:GetVelocity()
+                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
+            elseif target.RootComponent and type(target.RootComponent.GetComponentVelocity) == "function" then
+                local v = target.RootComponent:GetComponentVelocity()
+                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
+            end
+        end
+    end)
+
     local origin = camLoc
     pcall(function()
         if player and type(player.K2_GetActorLocation) == "function" then
@@ -18431,21 +18453,19 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         end
     end)
 
-    local dx, dy, dz = rawPos.X - origin.X, rawPos.Y - origin.Y, rawPos.Z - origin.Z
-    local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
-    local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
-    local tof = (distCm / bulletSpeed) * dragMul
-    local gEff = 980.0 * math.max(0.5, math.min(1.5, gravScale))
-    local dropComp = 0.0
-    if distCm > 10000.0 then
-        local tZero = 10000.0 / bulletSpeed
-        local dropAtDist = 0.5 * gEff * tof * tof
-        local zeroLift = (0.5 * gEff * tZero * tZero) * (distCm / 10000.0)
-        dropComp = math.max(0.0, dropAtDist - zeroLift)
+    local tof = 0.0
+    for _ = 1, 4 do
+        local px = rawPos.X + vx * tof * leadMul
+        local py = rawPos.Y + vy * tof * leadMul
+        local pz = rawPos.Z + vz * tof * leadMul
+        local dx, dy, dz = px - origin.X, py - origin.Y, pz - origin.Z
+        local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
+        tof = (distCm / bulletSpeed) * dragMul
     end
-    out.X = rawPos.X
-    out.Y = rawPos.Y
-    out.Z = rawPos.Z + dropComp
+    out.X = rawPos.X + vx * tof * leadMul
+    out.Y = rawPos.Y + vy * tof * leadMul
+    out.Z = rawPos.Z + vz * tof * leadMul
     return out
 end
 _G.AimTouch = function()
