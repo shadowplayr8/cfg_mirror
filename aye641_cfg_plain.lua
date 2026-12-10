@@ -18366,29 +18366,8 @@ _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
     return {X = loc.X, Y = loc.Y, Z = loc.Z + zOff}
 end
 
-_G.Aye641IsSingleFireMode = function(weapon)
-    if not (slua and slua.isValid and slua.isValid(weapon)) then return false end
-    local single = false
-    pcall(function()
-        local mode = weapon.CurrentWeaponShootMode
-        if mode == nil then mode = weapon.ShootMode end
-        if mode == nil then mode = weapon.FireMode end
-        if mode == nil and weapon.ShootWeaponEntityComp then
-            local comp = weapon.ShootWeaponEntityComp
-            mode = comp.CurrentFireMode or comp.ShootMode or comp.FireMode
-        end
-        if type(mode) == "number" then
-            single = (mode == 0)
-        elseif type(mode) == "string" then
-            single = mode:lower():find("single", 1, true) ~= nil
-        end
-    end)
-    return single
-end
-
 _G.Aye641ClassifyWeapon = function(weapon)
     local isShotgun, isSniper, isMortar = false, false, false
-    local isDMR = false
     if not (slua and slua.isValid and slua.isValid(weapon)) then return isShotgun, isSniper, isMortar end
     local wID = 0
     local wName = ""
@@ -18415,27 +18394,19 @@ _G.Aye641ClassifyWeapon = function(weapon)
         isMortar = true
     end
 
-    -- DMRs: only activate Sniper Aim when set to Single-fire mode
-    local isDmrId = (wID == 103004 or wID == 103005 or wID == 103006 or wID == 103007 or wID == 103009 or wID == 103010 or wID == 103013 or wID == 103014)
-        or (wID == 1030004 or wID == 1030005 or wID == 1030006 or wID == 1030007 or wID == 1030009 or wID == 1030010 or wID == 1030013 or wID == 1030014 or wID == 1030701)
-    if isDmrId
-        or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
-        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true) or wLower:find("qbu", 1, true)
-        or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true) or wLower:find("dmr", 1, true) then
-        isDMR = true
-        if _G.Aye641IsSingleFireMode(weapon) then
-            isSniper = true
-        end
-    elseif (wID >= 1030000 and wID < 1040000)
+    -- Check Snipers & DMRs first (includes Metro Royale dual-attribute DMRs like Mk14 1030701/103007/1030007)
+    if (wID >= 1030000 and wID < 1040000)
         or (wID >= 103000 and wID < 104000)
         or wLower:find("kar98", 1, true) or wLower:find("m24", 1, true) or wLower:find("awm", 1, true) or wLower:find("mosin", 1, true)
-        or wLower:find("win94", 1, true) or wLower:find("amr", 1, true) or wLower:find("dsr", 1, true)
-        or wLower:find("m200", 1, true) or wLower:find("sniper", 1, true) then
+        or wLower:find("win94", 1, true) or wLower:find("amr", 1, true) or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
+        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true) or wLower:find("qbu", 1, true)
+        or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true) or wLower:find("dsr", 1, true)
+        or wLower:find("m200", 1, true) or wLower:find("dmr", 1, true) or wLower:find("sniper", 1, true) then
         isSniper = true
     end
 
     -- Shotguns only (104xxxx / 104xxx), never override DMR/Sniper or Mortar
-    if not isSniper and not isDMR and not isMortar then
+    if not isSniper and not isMortar then
         if (wID >= 1040000 and wID < 1050000)
             or (wID >= 104000 and wID < 105000)
             or wName:find("S686") or wName:find("S1897") or wName:find("S12")
@@ -18455,40 +18426,65 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     if not headPos or (headPos.X == 0 and headPos.Y == 0 and headPos.Z == 0) then
         headPos = _G.Aye641GetBonePos(target, "Head", 1)
     end
-    if not headPos or (headPos.X == 0 and headPos.Y == 0 and headPos.Z == 0) then
-        return false, nil
-    end
     local prefPos = (selBoneName == "head" or selBoneName == "Head") and headPos or _G.Aye641GetBonePos(target, selBoneName, boneIdx)
     if not prefPos or (prefPos.X == 0 and prefPos.Y == 0 and prefPos.Z == 0) then
         prefPos = headPos
     end
+    if not prefPos or (prefPos.X == 0 and prefPos.Y == 0 and prefPos.Z == 0) then
+        return false, nil
+    end
+
+    local FV = _G.Aye641FVector
+    if not FV then
+        FV = _G.FVector or _G.Vector
+        if not FV and type(import) == "function" then
+            for _, nm in ipairs({"Vector", "FVector"}) do
+                local okV, mV = pcall(import, nm)
+                if okV and mV then FV = mV; break end
+            end
+        end
+        _G.Aye641FVector = FV
+    end
 
     local function toVec(x, y, z)
+        if FV then
+            local okV, res = pcall(FV, x, y, z)
+            if okV and res then return res end
+        end
         if type(g_vipserver_ESPV3) == "function" then
             return g_vipserver_ESPV3(x, y, z)
         end
         return { X = x, Y = y, Z = z }
     end
 
+    -- Crash-free native UE4 visibility check (no LineTraceSingle/HitResult/slua.Array).
+    -- Using bAlternateChecks=true checks head/top, center, and side bounds on peeking targets.
     local visible = false
     if pc and type(pc.LineOfSightTo) == "function" then
-        -- 1. Check from local player's eyes/head (handles leaning behind cover)
+        local origins = {}
+        if camLoc then
+            origins[#origins + 1] = toVec(camLoc.X, camLoc.Y, camLoc.Z)
+        end
         pcall(function()
             local pHead = _G.Aye641GetBonePos(player, "head", 1)
             if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
-                local okE, resE = pcall(pc.LineOfSightTo, pc, target, toVec(pHead.X, pHead.Y, pHead.Z + 10.0), true)
-                if okE and resE == true then visible = true end
+                origins[#origins + 1] = toVec(pHead.X, pHead.Y, pHead.Z + 6.0)
             end
         end)
-        -- 2. Check from camera location
-        if not visible and camLoc then
-            local okC, resC = pcall(pc.LineOfSightTo, pc, target, toVec(camLoc.X, camLoc.Y, camLoc.Z), true)
-            if okC and resC == true then visible = true end
+        origins[#origins + 1] = toVec(0, 0, 0)
+
+        for _, viewPt in ipairs(origins) do
+            local okL, resL = pcall(pc.LineOfSightTo, pc, target, viewPt, true)
+            if okL and resL == true then
+                visible = true
+                break
+            end
         end
-        -- 3. Default engine LineOfSightTo fallback
         if not visible then
             local ok1, res1 = pcall(pc.LineOfSightTo, pc, target)
-            if ok1 and res1 == true then visible = true end
+            if ok1 and res1 == true then
+                visible = true
+            end
         end
     end
 
@@ -18499,7 +18495,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     if selBoneName ~= "head" and selBoneName ~= "Head" then
         return true, prefPos, selBoneName
     end
-    return true, headPos, "head"
+    return true, headPos or prefPos, "head"
 end
 
 _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
@@ -18729,16 +18725,8 @@ _G.AimTouch = function()
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
         end
 
-        local currentMaxDist = maxDistMeters * 100
-        local aimClockV1 = _G.LunarFeatures.Now()
-        local scanCacheV1 = _G.AimTouchTargetCache
-        local enemies
-        if scanCacheV1 and scanCacheV1.range == currentMaxDist and aimClockV1 >= scanCacheV1.time and (aimClockV1 - scanCacheV1.time) < 0.06 then
-            enemies = scanCacheV1.enemies
-        else
-            enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
-            if enemies then _G.AimTouchTargetCache = { time = aimClockV1, enemies = enemies, range = currentMaxDist } end
-        end
+        local currentMaxDist = maxDistMeters * 100 
+        local enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
         if not enemies or #enemies == 0 then return end
         
         if not AimV2 then pcall(function() AimV2 = import("Vector2D") end) end
@@ -20327,12 +20315,12 @@ A.AimTouch = function()
         local aimClock=A.Now()
         local enemies
         local scanCache=A.TargetCache
-        if scanCache and scanCache.range==currentMaxDist
+        if smoothIdle and scanCache and scanCache.range==currentMaxDist
             and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
             enemies=scanCache.enemies
         else
             enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if enemies then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
         end
         if not enemies or #enemies == 0 then return end
         
