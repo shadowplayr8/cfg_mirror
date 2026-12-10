@@ -2824,7 +2824,7 @@ function _G.InitModMenuTab()
             {Key="LunarAim",UI=AliasMap.TitleSwitcher,Text="Аим V1",ExpandIndex=0,
                 EventType=-14050701,EventID=1,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimEnabled end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAim(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetAim(v) end},
             {Key="LunarAimSpeed",UI=AliasMap.Slider,Text="Скорость наведения (1-200)",ExpandHandle="LunarAim",
                 MinValue=1,MaxValue=200,Min=1,Max=200,min=1,max=200,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimSpeed or 100 end,
@@ -2832,18 +2832,18 @@ function _G.InitModMenuTab()
             {Key="LunarAimTarget",UI=AliasMap.Switcher,Text="Точка наведения",ExpandHandle="LunarAim",
                 SwitcherText={"Голова","Тело","Ноги"},SwitcherValue={1,2,3},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimTarget or 1 end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimTarget(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetAimTarget(v) end},
             {Key="LunarAimCircle",UI=AliasMap.Slider,Text="Круг наведения / пули (120-240)",ExpandHandle="LunarAim",
                 MinValue=120,MaxValue=240,Min=120,Max=240,min=120,max=240,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimCircle or 120 end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimCircle(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetAimCircle(v) end},
             {Key="LunarAimFOVVisible",UI=AliasMap.Switcher,Text="Круг автонаведения",ExpandHandle="LunarAim",
                 SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimFOVVisible end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetAimFOVVisible(v) end},
             {Key="LunarMagic",UI=AliasMap.Switcher,Text="ВОЛШЕБНАЯ ПУЛЯ",ExpandIndex=0,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetMagic(v) end},
             {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила волшебной пули (%)",
                 Min=50,Max=200,MinValue=50,MaxValue=200,min=50,max=200,
                 GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
@@ -17174,7 +17174,7 @@ F.SetAimMode=function(value)
 end
 F.SetAim=function(value)
     local on=(value==true or value==1)
-    F.SetAimMode(on and 1 or 0)
+    return F.SetAimMode(on and 1 or 0)
 end
 F.SetAimSpeed=function(value)
     local previous=S.AimSpeed
@@ -18470,16 +18470,10 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             w = player:GetCurrentShootWeapon()
         end
         if w and type(w.GetSocketLocation) == "function" then
-            for _, sName in ipairs({"Muzzle", "Scope"}) do
-                local okS, sp = pcall(w.GetSocketLocation, w, sName)
-                if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
-                    eyeOrigins[#eyeOrigins + 1] = sp
-                end
+            local okS, sp = pcall(w.GetSocketLocation, w, "Muzzle")
+            if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
+                eyeOrigins[#eyeOrigins + 1] = sp
             end
-        end
-        local handR = _G.Aye641GetBonePos(player, "hand_r", 2)
-        if handR and (handR.X ~= 0 or handR.Y ~= 0 or handR.Z ~= 0) then
-            eyeOrigins[#eyeOrigins + 1] = handR
         end
     end)
 
@@ -18676,7 +18670,10 @@ _G.AimTouch = function()
         local pc = player:GetPlayerControllerSafety()
         if not (slua and slua.isValid and slua.isValid(pc)) then return end
         
-        local isFiring = player.bIsWeaponFiring
+        local isFiring = player.bIsWeaponFiring == true
+        if not isFiring and player.WeaponManagerComponent then
+            isFiring = player.WeaponManagerComponent.bIsWeaponFiring == true
+        end
         local isADS = player.bIsGunADS
         -- Both supplied hip/scope modes require firing. Return before scanning,
         -- weapon classification, visibility checks or imports during idle play.
@@ -18817,6 +18814,10 @@ _G.AimTouch = function()
         local enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
         if not enemies or #enemies == 0 then return end
         
+        if not AimV2 then pcall(function() AimV2 = import("Vector2D") end) end
+        if not AimGameplayStatics then pcall(function() AimGameplayStatics = import("GameplayStatics") end) end
+        if not AimMath then pcall(function() AimMath = import("KismetMathLibrary") end) end
+        if not AimUI then pcall(function() AimUI = require("client.common.ui_util") end) end
         local FVector2D = AimV2
         local UGameplayStatics = AimGameplayStatics
         local KismetMathLibrary = AimMath
@@ -18982,10 +18983,19 @@ _G.AimTouch = function()
                 recYaw   = ((camRot.Yaw   - currentRot.Yaw   + 180) % 360) - 180
                 recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
+        else
+            _G.XthrlenState.lastRecPitch = 0
+            _G.XthrlenState.lastRecYaw   = 0
         end
-        local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
-        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
+        local prevRecP = _G.XthrlenState.lastRecPitch or 0
+        local prevRecY = _G.XthrlenState.lastRecYaw or 0
+        local dRecP = recPitch - prevRecP
+        local dRecY = recYaw - prevRecY
+        local dPitch = ((rot.Pitch - currentRot.Pitch - prevRecP + 180) % 360) - 180
+        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - prevRecY + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
+        _G.XthrlenState.lastRecPitch = recPitch
+        _G.XthrlenState.lastRecYaw   = recYaw
 
         local now=_G.LunarFeatures.Now()
         local previous=_G.LunarFeatures.AimLastClock
@@ -18997,7 +19007,7 @@ _G.AimTouch = function()
         local maxTurnRate=15.0+3585.0*(normalized*normalized)
 
         _G.XthrlenState.offPitch=0;_G.XthrlenState.offYaw=0
-        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
+        local pitchStep,yawStep=dPitch*alpha-dRecP,dYaw*alpha-dRecY
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
@@ -20178,7 +20188,10 @@ A.AimTouch = function()
         local pc = player:GetPlayerControllerSafety()
         if not (slua and slua.isValid and slua.isValid(pc)) then return end
         
-        local isFiring = player.bIsWeaponFiring
+        local isFiring = player.bIsWeaponFiring == true
+        if not isFiring and player.WeaponManagerComponent then
+            isFiring = player.WeaponManagerComponent.bIsWeaponFiring == true
+        end
         local isADS = player.bIsGunADS
         -- Firing gate moved below weapon classification so the V9.4 idle modes
         -- (sniper scope / shotgun hipfire) can aim without ever firing a shot.
@@ -20359,6 +20372,10 @@ A.AimTouch = function()
         end
         if not enemies or #enemies == 0 then return end
         
+        if not AimV2 then pcall(function() AimV2 = import("Vector2D") end) end
+        if not AimGameplayStatics then pcall(function() AimGameplayStatics = import("GameplayStatics") end) end
+        if not AimMath then pcall(function() AimMath = import("KismetMathLibrary") end) end
+        if not AimUI then pcall(function() AimUI = require("client.common.ui_util") end) end
         local FVector2D = AimV2
         local UGameplayStatics = AimGameplayStatics
         local KismetMathLibrary = AimMath
@@ -20575,10 +20592,19 @@ A.AimTouch = function()
                 recYaw   = ((camRot.Yaw   - currentRot.Yaw   + 180) % 360) - 180
                 recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
+        else
+            A.State.lastRecPitch = 0
+            A.State.lastRecYaw   = 0
         end
-        local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
-        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
+        local prevRecP = A.State.lastRecPitch or 0
+        local prevRecY = A.State.lastRecYaw or 0
+        local dRecP = recPitch - prevRecP
+        local dRecY = recYaw - prevRecY
+        local dPitch = ((rot.Pitch - currentRot.Pitch - prevRecP + 180) % 360) - 180
+        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - prevRecY + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
+        A.State.lastRecPitch = recPitch
+        A.State.lastRecYaw   = recYaw
 
         local now=A.Now()
         local previous=A.AimLastClock
@@ -20600,7 +20626,7 @@ A.AimTouch = function()
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
 
         A.State.offPitch=0;A.State.offYaw=0
-        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
+        local pitchStep,yawStep=dPitch*alpha-dRecP,dYaw*alpha-dRecY
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
