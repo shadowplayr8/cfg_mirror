@@ -301,9 +301,6 @@ _G.LexusConfig = _G.LexusConfig or {
     -- Config Mod Skin VIP
     ModEmote = false,       -- [THÊM MỚI] Công tắc Mod Emote Hành Động
     ModSkin = false,           
-    HideHelmet = false,
-    HideBackpack = false,
-    HideArmor = false,
     SkinDeadBox = false,   
     SkinAttachment = false, -- [THÊM MỚI] Công tắc Skin Phụ Kiện
     SkinOptionOpen = false,
@@ -1094,15 +1091,7 @@ local function InstallUnifiedSecurityBypass()
             sub.VerifyBulletHit = returnTrue
             sub.CheckHitBox = returnTrue
             sub.CheckPhysicsAsset = returnTrue
-            sub.CheckBodySetup = returnTrue
-            sub.CheckAggGeom = returnTrue
-            sub.VerifyPhysicsState = returnTrue
             sub.IsAssetModified = returnFalse
-            sub.IsPhysicsModified = returnFalse
-            sub.ReportPhysicsError = nop
-            sub.UploadPhysicsData = nop
-            sub.ReportAbnormalHit = nop
-            sub.ReportHitCheckFail = nop
         elseif name == "FileCheckSubsystem" or name == "IntegrityCheckSubsystem" or name == "PakCheckSubsystem" or name == "AssetCheckSubsystem" then
             sub.VerifyAsset = returnTrue
             sub.CheckAssetIntegrity = returnTrue
@@ -1469,56 +1458,18 @@ local function InstallZaletikMagicBypass()
     if _G.__ZALETIK_BYPASS_LOADED then return end
 
     pcall(function()
-        for _, wName in ipairs({"ShootWeaponEntity", "ShootWeaponEntityComp"}) do
-            local Weapon = tryImport(wName)
-            if Weapon then
-                for _, m in ipairs({
-                    "VerifyBulletHit", "CheckHitBox", "CheckBulletTrace",
-                    "ServerVerifyHit", "ClientVerifyHit", "CheckHitPart",
-                    "VerifyHitPart", "ValidateBulletHit", "CheckBulletHitValid",
-                    "CheckBulletTrajectory", "VerifyAimPoint"
-                }) do
-                    hookMethod(Weapon, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-                for _, m in ipairs({
-                    "ReportAbnormalHit", "ReportBulletTrace", "OnShootVerifyFailed",
-                    "ReportHitCheckFail", "ReportAbnormalBullet",
-                    "SendHitVerifyData", "UploadBulletTrace", "UploadHitInfo"
-                }) do
-                    hookMethod(Weapon, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-            end
-        end
-
-        local SkelMesh = tryImport("SkeletalMeshComponent")
-        if SkelMesh then
-            for _, m in ipairs({
-                "CheckPhysicsAsset", "VerifyPhysicsAsset", "VerifySkeletalBodySetup",
-                "CheckBoneHitbox", "CheckBodySetupExtent", "CheckAggGeomModified",
-                "ValidatePhysicsState"
-            }) do
-                hookMethod(SkelMesh, m, function(orig)
+        local Weapon = tryImport("ShootWeaponEntity") or tryImport("ShootWeaponEntityComp")
+        if Weapon then
+            for _, m in ipairs({"VerifyBulletHit", "CheckHitBox", "CheckBulletTrace", "ServerVerifyHit", "ClientVerifyHit"}) do
+                hookMethod(Weapon, m, function(orig)
                     return function(self, ...)
                         if isBypassActive() then return true end
                         return orig(self, ...)
                     end
                 end)
             end
-            for _, m in ipairs({
-                "ReportPhysicsAssetChanged", "ReportPhysicsModified",
-                "ReportHitboxTamper", "ReportBodySetupChanged"
-            }) do
-                hookMethod(SkelMesh, m, function(orig)
+            for _, m in ipairs({"ReportAbnormalHit", "ReportBulletTrace", "OnShootVerifyFailed"}) do
+                hookMethod(Weapon, m, function(orig)
                     return function(self, ...)
                         if isBypassActive() then return end
                         return orig(self, ...)
@@ -1527,50 +1478,33 @@ local function InstallZaletikMagicBypass()
             end
         end
 
-        for _, pName in ipairs({"PhysicsAsset", "BodySetup", "SkeletalBodySetup"}) do
-            local PhysAsset = tryImport(pName)
-            if PhysAsset then
-                for _, m in ipairs({
-                    "VerifyBodySetup", "CheckAggGeom", "CheckPhysicsAsset",
-                    "VerifyPhysicsAsset", "IsBodySetupValid"
-                }) do
-                    hookMethod(PhysAsset, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-                for _, m in ipairs({"ReportBodySetupChanged", "ReportAggGeomChanged"}) do
-                    hookMethod(PhysAsset, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
+        local SkelMesh = tryImport("SkeletalMeshComponent")
+        if SkelMesh then
+            for _, m in ipairs({"CheckPhysicsAsset", "VerifyPhysicsAsset"}) do
+                hookMethod(SkelMesh, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return true end
+                        return orig(self, ...)
+                    end
+                end)
             end
+            hookMethod(SkelMesh, "ReportPhysicsAssetChanged", function(orig)
+                return function(self, ...)
+                    if isBypassActive() then return end
+                    return orig(self, ...)
+                end
+            end)
         end
 
-        for _, cName in ipairs({"STExtraBaseCharacter", "Character"}) do
-            local CharCls = tryImport(cName)
-            if CharCls then
-                for _, m in ipairs({"CheckHitBox", "VerifyHitBox", "VerifyPhysicsState"}) do
-                    hookMethod(CharCls, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return true end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
-                for _, m in ipairs({"ReportAbnormalHitBox", "ReportPhysicsTamper"}) do
-                    hookMethod(CharCls, m, function(orig)
-                        return function(self, ...)
-                            if isBypassActive() then return end
-                            return orig(self, ...)
-                        end
-                    end)
-                end
+        local PhysAsset = tryImport("PhysicsAsset") or tryImport("BodySetup")
+        if PhysAsset then
+            for _, m in ipairs({"VerifyBodySetup", "CheckAggGeom", "CheckPhysicsAsset"}) do
+                hookMethod(PhysAsset, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return true end
+                        return orig(self, ...)
+                    end
+                end)
             end
         end
     end)
@@ -2774,39 +2708,6 @@ function _G.InitModMenuTab()
                     _G.LexusConfig.SpecialGarageEdit = on
                     if on and type(_G.Aye641InstallSpecialGarage) == "function" then pcall(_G.Aye641InstallSpecialGarage) end
                     if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
-                    return true
-                end },
-            { Key = "ModMenu_HideHelmet", UI = AliasMap.Switcher, Text = T("Скрыть шлем в катке (1-6 ур.)", "Скрыть шлем в катке (1-6 ур.)"),
-                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideHelmet == true end,
-                SetFunc = function(c,v)
-                    local val = ESPSelectedValue(c,v)
-                    _G.LexusConfig.HideHelmet = (val == true or val == 1)
-                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
-                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
-                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
-                    return true
-                end },
-            { Key = "ModMenu_HideBackpack", UI = AliasMap.Switcher, Text = T("Скрыть рюкзак в катке (1-6 ур.)", "Скрыть рюкзак в катке (1-6 ур.)"),
-                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideBackpack == true end,
-                SetFunc = function(c,v)
-                    local val = ESPSelectedValue(c,v)
-                    _G.LexusConfig.HideBackpack = (val == true or val == 1)
-                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
-                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
-                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
-                    return true
-                end },
-            { Key = "ModMenu_HideArmor", UI = AliasMap.Switcher, Text = T("Скрыть бронежилет в катке (1-6 ур.)", "Скрыть бронежилет в катке (1-6 ур.)"),
-                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideArmor == true end,
-                SetFunc = function(c,v)
-                    local val = ESPSelectedValue(c,v)
-                    _G.LexusConfig.HideArmor = (val == true or val == 1)
-                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
-                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
-                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
             { Key = "ModMenu_SkinOpenLink", UI = AliasMap.Switcher, Text = T("Инструкция по скинам (Telegram)", "Инструкция по скинам (Telegram)"), GetFunc = function() return _G.LexusConfig.SkinOpenLink end, SetFunc = function(c,v) _G.LexusConfig.SkinOpenLink = v; if v == true then pcall(function() local Web = require("client.slua.logic.url.logic_webview_sdk"); if Web and Web.OpenURL then Web:OpenURL("https://t.me/aye641") end end) end return true end },
@@ -8305,7 +8206,6 @@ function F.injectOne(entity, resID, insID)
         isnew = 0,
         valid_hours = 0,
         expire_ts = 0,
-        expireTS = 0,
     }
     entity:AddData(row)
     pcall(function()
@@ -8330,7 +8230,7 @@ function F.reviveExpiredOwned(entity)
         local TimeUtil = require("client.common.time_util")
         now = tonumber(TimeUtil.GetServerTimeInSec()) or 0
     end)
-    if now <= 0 then return false end
+    if now <= 0 then return end
     _G.AddOutfitRevived = _G.AddOutfitRevived or {}
     local n = 0
     for i = 1, (entity._DataCount or #entity._data) do
@@ -8341,14 +8241,13 @@ function F.reviveExpiredOwned(entity)
             local ins = tonumber(d.instid or d.insID)
             if exp > 0 and exp <= now and res and ins and (tonumber(d.count) or 0) > 0 then
                 d.expire_ts = 0
-                d.expireTS = 0
-                d.valid_hours = 0
+                if d.expireTS ~= nil then d.expireTS = 0 end
+                if d.valid_hours ~= nil then d.valid_hours = 0 end
                 _G.AddOutfitRevived[res] = ins
                 n = n + 1
             end
         end
     end
-    return true
 end
 
 function F.mergeRevivedIntoMaps()
@@ -8400,8 +8299,8 @@ function F.injectAll(entity)
         end
     end
     if not _G.AddOutfitUnexpireDone then
-        local okRev, doneRev = pcall(F.reviveExpiredOwned, entity)
-        if okRev and doneRev then _G.AddOutfitUnexpireDone = true end
+        _G.AddOutfitUnexpireDone = true
+        pcall(F.reviveExpiredOwned, entity)
     end
     F.mergeRevivedIntoMaps()
     F.sanitizeAllInjectedExpire()
@@ -9864,21 +9763,16 @@ function F.hookWardrobeData()
                 else
                     r = o(self, insID, ...)
                 end
-                if r then
-                    local rid = tonumber(r.resID or r.res_id)
-                    if F.isInjectedIns(insID) or F.isInjectedRes(rid) or (_G.AddOutfitRevived and rid and _G.AddOutfitRevived[rid]) then
-                        r.expire_ts = 0
-                        r.expireTS = 0
-                        r.valid_hours = 0
-                    end
+                if r and (F.isInjectedIns(insID) or F.isInjectedRes(r.resID or r.res_id)) then
+                    r.expire_ts = 0
+                    r.expireTS = 0
+                    r.valid_hours = 0
                 end
                 return r
             end
         end
         wrapGet("GetHallDepotItemDataByInsID")
         wrapGet("GetValidHallDepotItemDataByInsID")
-        wrapGet("GetHallDepotItemDataByResID")
-        wrapGet("GetValidHallDepotItemDataByResID")
         local function wrapBool(name)
             local o = wd[name]
             if not o then return end
@@ -10418,21 +10312,12 @@ end
 
 function F.hookNotice()
     pcall(function()
-        local dm = DataMgr
-        if not dm then
-            local ok, mod = pcall(require, "client.slua.logic.data_mgr")
-            if ok and mod then dm = mod end
-        end
-        if dm and not dm._AddOutfitExpireHooked then
-            dm._AddOutfitExpireHooked = true
-            local oValid = dm.IsValidTime
-            dm.IsValidTime = function(arg1, arg2)
-                local expireTS = (type(arg1) == "table" and arg2 ~= nil) and arg2 or arg1
+        if DataMgr and not DataMgr._AddOutfitExpireHooked then
+            DataMgr._AddOutfitExpireHooked = true
+            local oValid = DataMgr.IsValidTime
+            DataMgr.IsValidTime = function(expireTS)
                 if expireTS == nil or tonumber(expireTS) == 0 then return true end
-                if oValid then
-                    local ok, res = pcall(oValid, arg1, arg2)
-                    if ok and res then return true end
-                end
+                if oValid and oValid(expireTS) then return true end
                 local inMatch = false
                 pcall(function()
                     inMatch = GameStatus and GameStatus.IsInFightingStatus and GameStatus.IsInFightingStatus()
@@ -10448,20 +10333,13 @@ function F.wrapWardrobeClick(classMod, key)
     if not classMod or not classMod[key] or classMod["_AddOutfitWrap_" .. key] then return end
     classMod["_AddOutfitWrap_" .. key] = true
     local orig = classMod[key]
-    classMod[key] = function(self, widget, index, ...)
-        local itemData = nil
-        if type(widget) == "table" and (widget.res_id or widget.resID or widget.ins_id or widget.insID) then
-            itemData = widget
-        elseif index ~= nil and self and self.LoopScrollGrid_Normal and self.LoopScrollGrid_Normal.GetItemData then
-            pcall(function() itemData = self.LoopScrollGrid_Normal:GetItemData(index) end)
-        end
+    classMod[key] = function(self, widget, index)
+        local itemData = self.LoopScrollGrid_Normal and self.LoopScrollGrid_Normal:GetItemData(index)
         if itemData then
-            local ins = itemData.ins_id or itemData.insID
-            local res = itemData.res_id or itemData.resID
-            F.clearItemExpire(itemData, ins, res)
-            F.ensureDepotItemValid(ins, res)
+            F.clearItemExpire(itemData, itemData.ins_id, itemData.res_id)
+            F.ensureDepotItemValid(itemData.ins_id, itemData.res_id)
         end
-        return orig(self, widget, index, ...)
+        return orig(self, widget, index)
     end
 end
 
@@ -11855,7 +11733,6 @@ function F.hookWardrobePutOnReq()
                     local resID = tonumber(itemData.res_id or itemData.resID)
                     F.clearItemExpire(itemData, insID, resID)
                     F.ensureDepotItemValid(insID, resID)
-                    if insID and F.tryLocalWearByIns(insID) then return end
                 end
                 return oData(self, itemData)
             end
@@ -12178,13 +12055,13 @@ end
 
 function F.start()
     F.restorePufferHooks()
-    pcall(F.buildSkinMappings)
+    F.buildSkinMappings()
     if not _G.AddOutfitPersistLoaded then
         _G.AddOutfitPersistLoaded = true
-        pcall(F.persistLoadFromDisk)
+        F.persistLoadFromDisk()
     end
-    pcall(F.applyPersistSlotsToCache)
-    pcall(F.syncGlobalWearSkins)
+    F.applyPersistSlotsToCache()
+    F.syncGlobalWearSkins()
     
     _G.apply_vehicle_skin = F.matchApplyVehicleSkin
     _G.skinIdMappings = _G.AddOutfitSkinIdMappings
@@ -12659,7 +12536,7 @@ end
 
 _G.AddOutfit = F
 if _G.LexusConfig and _G.LexusConfig.ModSkin == true then
-    pcall(F.start)
+    F.start()
 end
 
 -- [FIX VIP] HỆ THỐNG TỰ ĐỘNG KHÔI PHỤC SKIN Ở SẢNH KHI VỪA MỞ GAME
@@ -16953,7 +16830,7 @@ S.WallVisible=number(S.WallVisible,1,7,1)
 S.WallOccluded=number(S.WallOccluded,1,7,2)
 S.MortarEnabled=false
 S.MagicEnabled=(S.MagicEnabled==true)
-S.MagicScale=number(S.MagicScale,50,200,100)
+S.MagicScale=number(S.MagicScale,50,180,100)
 S.AimFOVVisible=(S.AimFOVVisible~=false)
 S.MagicFOVVisible=(S.MagicFOVVisible~=false)
 S.AimCircle=number(S.AimCircle,120,240,120)
@@ -17482,25 +17359,9 @@ do
             assert(finite(actual) and math.abs(actual-value)<=math.max(1,math.abs(value))*1e-5,"physics extent write not accepted")
         end
     end
-    -- Exact CH_Base_SK_PhysicsAsset_New parameters ported from zaletik (scaled by MagicScale 50%-200%)
-    local zaletikTargets={
-        head={Kind="SphereElems",Values={Radius=31.5}},
-        pelvis={Kind="BoxElems",Values={X=70.0,Y=66.0,Z=139.0}},
-        spine_01={Kind="BoxElems",Values={X=30.0,Y=48.0,Z=90.0}},
-        spine_02={Kind="BoxElems",Values={X=30.0,Y=45.0,Z=90.0}},
-        spine_03={Kind="BoxElems",Values={X=49.0,Y=66.0,Z=136.0}},
-        upperarm_l={Kind="SphylElems",Values={Radius=32.0,Length=54.0}},
-        lowerarm_l={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
-        lowerarm_r={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
-        hand_l={Kind="SphereElems",Values={Radius=15.0}},
-        hand_r={Kind="SphereElems",Values={Radius=15.0}},
-        thigh_l={Kind="SphylElems",Values={Radius=36.0,Length=54.5}},
-        thigh_r={Kind="SphylElems",Values={Radius=36.0,Length=56.0}},
-        calf_l={Kind="SphylElems",Values={Radius=32.0,Length=52.0}},
-        calf_r={Kind="SphylElems",Values={Radius=32.0,Length=52.0}},
-        foot_l={Kind="SphylElems",Values={Radius=16.0,Length=32.0}},
-        foot_r={Kind="SphylElems",Values={Radius=16.0,Length=32.0}}
-    }
+    local scales={head=3,neck_01=2.5,pelvis=2.5,spine_01=2.5,spine_02=2.5,spine_03=2.5,
+        upperarm_l=2.5,upperarm_r=2.5,lowerarm_l=2.3,lowerarm_r=2.3,hand_l=2,hand_r=2,
+        thigh_l=2.5,thigh_r=2.5,calf_l=2.3,calf_r=2.3,foot_l=2,foot_r=2}
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
         return pcall(function()return mesh.PhysicsAssetOverride end)
@@ -17559,40 +17420,25 @@ do
             local body=element(setups,i)
             if not body or not valid(body) then break end
             local name=tostring(get(body,"BoneName") or ""):lower()
-            local target=zaletikTargets[name]
-            if not target then
-                for pattern,t in pairs(zaletikTargets)do if name:find(pattern,1,true)then target=t;break end end
+            local scale=scales[name]
+            if not scale then
+                for pattern,mul in pairs(scales)do if name:find(pattern,1,true)then scale=mul;break end end
             end
-            if target then
+            if scale then
                 local ag=get(body,"AggGeom")
-                local exactArray=(ag and get(ag,target.Kind)) or get(body,target.Kind)
-                local exactShape=element(exactArray,0)
-                if exactShape then
-                    local c={Body=body,Kind=target.Kind,Original={},Scaled={}}
-                    local count,missing=0,false
-                    for key,tVal in pairs(target.Values)do
-                        local value=get(exactShape,key)
-                        if finite(value) and value>=0 then
-                            c.Original[key]=value;c.Scaled[key]=tVal*mScale;count=count+1
-                        else missing=true end
-                    end
-                    if count>0 and (target.Kind~="BoxElems" or not missing) then changes[#changes+1]=c end
-                else
-                    for _,spec in ipairs(shapes)do
-                        local array=(ag and get(ag,spec[1])) or get(body,spec[1])
-                        local shape=element(array,0)
-                        if shape then
-                            local c={Body=body,Kind=spec[1],Original={},Scaled={}}
-                            local count,missing=0,false
-                            for _,key in ipairs(spec[2])do
-                                local value=get(shape,key)
-                                if finite(value) and value>=0 then
-                                    local tVal=target.Values[key] or target.Values.Radius or target.Values.Z or value
-                                    c.Original[key]=value;c.Scaled[key]=tVal*mScale;count=count+1
-                                else missing=true end
-                            end
-                            if count>0 and (spec[1]~="BoxElems" or not missing) then changes[#changes+1]=c end
+                for _,spec in ipairs(shapes)do
+                    local array=(ag and get(ag,spec[1])) or get(body,spec[1])
+                    local shape=element(array,0)
+                    if shape then
+                        local c={Body=body,Kind=spec[1],Original={},Scaled={}}
+                        local count,missing=0,false
+                        for _,key in ipairs(spec[2])do
+                            local value=get(shape,key)
+                            if finite(value) and value>=0 then
+                                c.Original[key]=value;c.Scaled[key]=value*scale*mScale;count=count+1
+                            else missing=true end
                         end
+                        if count>0 and (spec[1]~="BoxElems" or not missing) then changes[#changes+1]=c end
                     end
                 end
             end
@@ -20763,102 +20609,4 @@ local function check()
 end
 check()
 end
-
-;(function()
-    local wasHidden = { helmet = false, backpack = false, armor = false }
-
-    local function getAvatarComp(player)
-        local comp = nil
-        pcall(function()
-            if player.CharacterAvatarComp2_BP and slua and slua.isValid and slua.isValid(player.CharacterAvatarComp2_BP) then
-                comp = player.CharacterAvatarComp2_BP
-            elseif player.AvatarComponent2 and slua and slua.isValid and slua.isValid(player.AvatarComponent2) then
-                comp = player.AvatarComponent2
-            elseif type(player.getAvatarComponent2) == "function" then
-                local c = player:getAvatarComponent2()
-                if c and slua and slua.isValid and slua.isValid(c) then comp = c end
-            end
-        end)
-        return comp
-    end
-
-    local function setSlotVis(comp, slotEnum, visible)
-        if not comp or not slotEnum then return end
-        pcall(function()
-            if type(comp.SetAvatarVisibility) == "function" then
-                comp:SetAvatarVisibility(slotEnum, visible, true)
-            end
-        end)
-        pcall(function()
-            if type(comp.SetSlotVisibility) == "function" then
-                comp:SetSlotVisibility(slotEnum, visible)
-            end
-        end)
-    end
-
-    _G.Aye641GearHideTick = function()
-        local cfg = _G.LexusConfig
-        if not cfg then return end
-        local hideH = (cfg.HideHelmet == true)
-        local hideB = (cfg.HideBackpack == true)
-        local hideA = (cfg.HideArmor == true)
-        if not hideH and not hideB and not hideA and not (wasHidden.helmet or wasHidden.backpack or wasHidden.armor) then
-            return
-        end
-
-        pcall(function()
-            if not GameplayData or type(GameplayData.GetPlayerCharacter) ~= "function" then return end
-            local player = GameplayData.GetPlayerCharacter()
-            if not (slua and slua.isValid and slua.isValid(player)) then return end
-            local comp = getAvatarComp(player)
-            if not comp then return end
-
-            local EAvatarSlotType = nil
-            pcall(function() EAvatarSlotType = import("EAvatarSlotType") end)
-            local helmetSlot   = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_HelmetEquipemtSlot) or 9
-            local backpackSlot = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackpackEquipemtSlot) or 8
-            local armorSlot    = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_ArmorEquipemtSlot) or 10
-
-            if hideH then
-                setSlotVis(comp, helmetSlot, false)
-                wasHidden.helmet = true
-            elseif wasHidden.helmet then
-                setSlotVis(comp, helmetSlot, true)
-                wasHidden.helmet = false
-            end
-
-            if hideB then
-                setSlotVis(comp, backpackSlot, false)
-                wasHidden.backpack = true
-            elseif wasHidden.backpack then
-                setSlotVis(comp, backpackSlot, true)
-                wasHidden.backpack = false
-            end
-
-            if hideA then
-                setSlotVis(comp, armorSlot, false)
-                wasHidden.armor = true
-            elseif wasHidden.armor then
-                setSlotVis(comp, armorSlot, true)
-                wasHidden.armor = false
-            end
-        end)
-    end
-
-    local function gearLoop()
-        if _G.__Aye641GearLoopToken ~= gearLoop then return end
-        pcall(_G.Aye641GearHideTick)
-        local cfg = _G.LexusConfig
-        local anyOn = cfg and (cfg.HideHelmet == true or cfg.HideBackpack == true or cfg.HideArmor == true)
-        local okT, t = pcall(require, "common.time_ticker")
-        if okT and t and type(t.AddTimerOnce) == "function" then
-            t.AddTimerOnce(anyOn and 0.35 or 1.0, gearLoop)
-        end
-    end
-    _G.__Aye641GearLoopToken = gearLoop
-    local okT, t = pcall(require, "common.time_ticker")
-    if okT and t and type(t.AddTimerOnce) == "function" then
-        t.AddTimerOnce(1.0, gearLoop)
-    end
-end)()
 return true
