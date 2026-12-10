@@ -18092,74 +18092,31 @@ local function clampAngles(angles)
     return angles
 end
 
-local function Aye641SafeEnemyScan(radius)
+_G.GetEnemyTargetsFromActors = function(radius)
     local result = {}
-    local player = GameplayData and GameplayData.GetPlayerCharacter and GameplayData.GetPlayerCharacter()
+    local player = GameplayData.GetPlayerCharacter()
     if not (slua and slua.isValid and slua.isValid(player)) then return result end
 
-    local allCharacters = nil
-    if ESPShared and type(ESPShared.GetFramePawns) == "function" then
-        pcall(function() allCharacters = ESPShared.GetFramePawns() end)
+    local allCharacters = {}
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
     end
-    if not allCharacters and GameplayData then
-        if type(GameplayData.GetAllPlayerCharacters) == "function" then
-            pcall(function() allCharacters = GameplayData.GetAllPlayerCharacters() end)
-        elseif GameplayData.GameCharacters then
-            allCharacters = {}
-            for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
-        end
-    end
-    if type(allCharacters) ~= "table" then return result end
 
-    local myTeam = nil
-    pcall(function()
-        if type(player.GetTeamID) == "function" then myTeam = player:GetTeamID()
-        elseif player.TeamID ~= nil then myTeam = player.TeamID end
-    end)
-
+    local myTeam = player:GetTeamID()
     for _, actor in pairs(allCharacters) do
-        local okActor = false
-        pcall(function()
-            if not (slua.isValid(actor) and actor ~= player) then return end
-            if actor.bDead == true or actor.bDead == 1 or actor.bIsDead == true or actor.bIsDead == 1 or actor.bIsDeadFlag == true or actor.bIsDeadFlag == 1 then return end
-            local isAlive = false
-            if type(actor.IsDead) == "function" and actor:IsDead() == true then return end
-            if type(actor.IsAlive) == "function" then
-                local al = actor:IsAlive()
-                if al == true or al == 1 then isAlive = true
-                elseif type(actor.IsNearDeath) == "function" and (actor:IsNearDeath() == true or actor:IsNearDeath() == 1) then isAlive = true end
-            elseif type(actor.Health) == "number" and actor.Health > 0 then
-                isAlive = true
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
+                end
             end
-            if not isAlive then return end
-
-            local theirTeam = nil
-            if type(actor.GetTeamID) == "function" then theirTeam = actor:GetTeamID()
-            elseif actor.TeamID ~= nil then theirTeam = actor.TeamID end
-            if theirTeam == nil and actor.PlayerState then
-                if type(actor.PlayerState.GetTeamID) == "function" then theirTeam = actor.PlayerState:GetTeamID()
-                elseif actor.PlayerState.TeamID ~= nil then theirTeam = actor.PlayerState.TeamID end
-            end
-
-            if myTeam ~= nil and theirTeam ~= nil then
-                if tostring(theirTeam) == tostring(myTeam) then return end
-            elseif theirTeam == nil then
-                if not (actor.bIsAI == true or actor.IsAI == true) then return end
-            end
-
-            local dist = (type(player.GetDistanceTo) == "function") and player:GetDistanceTo(actor) or nil
-            if type(dist) == "number" and dist == dist and dist <= radius then
-                okActor = true
-            end
-        end)
-        if okActor then
-            table.insert(result, actor)
         end
     end
     return result
 end
-
-_G.GetEnemyTargetsFromActors = Aye641SafeEnemyScan
 
 
 _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
@@ -18383,11 +18340,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                 sy = sy + visPts[i].Y
                 sz = sz + visPts[i].Z
             end
-            local avgPt = { X = sx / #visPts, Y = sy / #visPts, Z = sz / #visPts }
-            if #visPts == 1 or isPointVisible(avgPt) then
-                return true, avgPt
-            end
-            return true, visPts[1]
+            return true, { X = sx / #visPts, Y = sy / #visPts, Z = sz / #visPts }
         end
     end
 
@@ -18428,39 +18381,24 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         return vx, vy, vz
     end
 
-    local function sanitizeVel(vx, vy, vz)
-        if vx ~= vx or vy ~= vy or vz ~= vz then return 0, 0, 0 end
-        local spd = math.sqrt(vx*vx + vy*vy + vz*vz)
-        if spd == math.huge or spd > 4500.0 then
-            if spd > 4500.0 and spd < 10000.0 then
-                local s = 4500.0 / spd
-                return vx * s, vy * s, vz * s
-            end
-            return 0, 0, 0
-        end
-        return vx, vy, vz
-    end
-
-    local tvx, tvy, tvz = sanitizeVel(readVel(bestTarget))
-    local pvx, pvy, pvz = sanitizeVel(readVel(player))
+    local tvx, tvy, tvz = readVel(bestTarget)
+    local pvx, pvy, pvz = readVel(player)
 
     local bulletSpeed = 80000.0
     pcall(function()
         if weapon and weapon.ShootWeaponEntityComp then
             local comp = weapon.ShootWeaponEntityComp
             local spd = comp.BulletFireSpeed or comp.BulletSpeed or comp.InitialSpeed
-            if type(spd) == "number" and spd == spd and spd > 10 then
+            if type(spd) == "number" and spd > 10 then
                 bulletSpeed = (spd < 1000) and (spd * 100.0) or spd
             end
         end
         if bulletSpeed == 80000.0 and weapon and type(weapon.GetWeaponName) == "function" then
             local wn = tostring(weapon:GetWeaponName() or ""):lower()
             if wn:find("mk14",1,true) or wn:find("slr",1,true) or wn:find("sks",1,true) then bulletSpeed = 85300.0
-            elseif wn:find("awm",1,true) or wn:find("m24",1,true) or wn:find("kar",1,true) or wn:find("amr",1,true) or wn:find("mosin",1,true) or wn:find("mini",1,true) or wn:find("qbu",1,true) or wn:find("dsr",1,true) or wn:find("m200",1,true) then bulletSpeed = 90000.0
-            elseif wn:find("m416",1,true) or wn:find("scar",1,true) or wn:find("aug",1,true) or wn:find("qbz",1,true) or wn:find("g36",1,true) or wn:find("famas",1,true) or wn:find("m16",1,true) then bulletSpeed = 88000.0
-            elseif wn:find("akm",1,true) or wn:find("m762",1,true) or wn:find("groza",1,true) or wn:find("ace32",1,true) or wn:find("honey",1,true) then bulletSpeed = 71500.0
+            elseif wn:find("awm",1,true) or wn:find("m24",1,true) or wn:find("kar",1,true) or wn:find("amr",1,true) or wn:find("mosin",1,true) or wn:find("mini",1,true) or wn:find("qbu",1,true) then bulletSpeed = 90000.0
             elseif wn:find("vss",1,true) then bulletSpeed = 33000.0
-            elseif wn:find("ump",1,true) or wn:find("uzi",1,true) or wn:find("vector",1,true) or wn:find("thompson",1,true) or wn:find("bizon",1,true) or wn:find("mp5",1,true) or wn:find("p90",1,true) or wn:find("js9",1,true) then bulletSpeed = 42000.0
+            elseif wn:find("ump",1,true) or wn:find("uzi",1,true) or wn:find("vector",1,true) or wn:find("thompson",1,true) or wn:find("bizon",1,true) or wn:find("mp5",1,true) or wn:find("p90",1,true) then bulletSpeed = 42000.0
             elseif wn:find("s12",1,true) or wn:find("s686",1,true) or wn:find("s1897",1,true) or wn:find("dbs",1,true) or wn:find("ns2000",1,true) then bulletSpeed = 36000.0
             end
         end
@@ -18533,8 +18471,17 @@ _G.AimTouch = function()
         local currentAmmo = 1
         
         if slua.isValid(weapon) then
-            if _G.Aye641ClassifyWeapon then
-                isShotgun, isSniper, isMortar = _G.Aye641ClassifyWeapon(weapon)
+            local wID = type(weapon.GetWeaponID) == "function" and weapon:GetWeaponID() or 0
+            local wName = type(weapon.GetWeaponName) == "function" and weapon:GetWeaponName() or ""
+            
+            if (wID >= 1030000 and wID < 1040000) or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014") then 
+                isShotgun = true 
+            end
+            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
+                isSniper = true
+            end
+            if wName:lower():find("mortar") or wName:lower():find("cối") then
+                isMortar = true
             end
             
             if type(weapon.GetCurrentAmmo) == "function" then
@@ -18709,8 +18656,24 @@ _G.AimTouch = function()
                 end
                 if entry.hidden or not entry.pos then break end
                 tPos = entry.pos
-            elseif _G.Aye641GetBonePos then
-                tPos = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
+                end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
+                    end
+                end
             end
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
             
@@ -19956,7 +19919,31 @@ local function clampAngles(angles)
     return angles
 end
 
-A.GetEnemyTargetsFromActors = _G.GetEnemyTargetsFromActors
+A.GetEnemyTargetsFromActors = function(radius)
+    local result = {}
+    local player = GameplayData.GetPlayerCharacter()
+    if not (slua and slua.isValid and slua.isValid(player)) then return result end
+
+    local allCharacters = {}
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
+    end
+
+    local myTeam = player:GetTeamID()
+    for _, actor in pairs(allCharacters) do
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
+                end
+            end
+        end
+    end
+    return result
+end
 
 A.AimTouch = function()
     local ok,err=pcall(function()
@@ -19986,8 +19973,21 @@ A.AimTouch = function()
         local currentAmmo = 1
         
         if slua.isValid(weapon) then
-            if _G.Aye641ClassifyWeapon then
-                isShotgun, isSniper, isMortar = _G.Aye641ClassifyWeapon(weapon)
+            local wID = type(weapon.GetWeaponID) == "function" and weapon:GetWeaponID() or 0
+            local wName = type(weapon.GetWeaponName) == "function" and weapon:GetWeaponName() or ""
+            
+            local wLower=wName:lower()
+            if (wID >= 1030000 and wID < 1040000)
+                or wName:find("S686") or wName:find("S1897") or wName:find("S12") or wName:find("DBS") or wName:find("M1014")
+                or wName:find("NS2000") or wName:find("DP12") or wName:find("M1887") or wName:find("AA12") or wName:find("Saiga")
+                or wLower:find("shotgun") or wLower:find("shot_gun") or wLower:find("sawed") then
+                isShotgun = true
+            end
+            if wName:find("Kar98") or wName:find("M24") or wName:find("AWM") or wName:find("Mosin") or wName:find("Win94") or wName:find("AMR") or wName:find("SKS") or wName:find("SLR") or wName:find("Mini") or wName:find("Mk14") or wName:find("QBU") or wName:find("Mk12") or wName:find("VSS") then
+                isSniper = true
+            end
+            if wLower:find("mortar") or wLower:find("cối") then
+                isMortar = true
             end
             
             if type(weapon.GetCurrentAmmo) == "function" then
@@ -20120,7 +20120,6 @@ A.AimTouch = function()
             useVisCheck = A.Config.AimTouchHipVisCheck
             igKnock = A.Config.AimTouchHipIgKnock
             igBot = A.Config.AimTouchHipIgBot
-            predVal = A.State.CustomTextData.AimTouchScopePred or 1
         end
 
         local currentMaxDist = maxDistMeters * 100
@@ -20224,8 +20223,24 @@ A.AimTouch = function()
                 end
                 if entry.hidden or not entry.pos then break end
                 tPos = entry.pos
-            elseif _G.Aye641GetBonePos then
-                tPos = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
+                end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
+                    end
+                end
             end
             if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
             
@@ -20297,7 +20312,7 @@ A.AimTouch = function()
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
         if not isMortar and _G.Aye641BallisticSolve then
-            local predScale = math.max(0.0, math.min(3.0, tonumber(predVal) or 1.0))
+            local predScale = (predVal == 0) and 0 or 1.0
             finalBonePos = _G.Aye641BallisticSolve(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
         end
 
