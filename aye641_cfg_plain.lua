@@ -18583,9 +18583,10 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         t = d / bulletSpeed
     end
 
-    -- True ballistic gravity drop compensation (+0.5 * g * t^2, g = 980 cm/s^2)
-    local gravityDrop = math.min(500.0, 0.5 * 980.0 * (t * t))
-    pz = pz + gravityDrop
+    -- Distance-based downward recoil compensation relative to the selected bone
+    local distM = distCm / 100.0
+    local zOffset = math.min(500.0, (distM * 0.35) + (distM * distM * 0.0040))
+    pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
         return g_vipserver_ESPV3(px, py, pz)
@@ -18910,17 +18911,6 @@ _G.AimTouch = function()
                 recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
         end
-        local dRecP, dRecY = 0, 0
-        if isFiring then
-            if _G.XthrlenState.prevRecP ~= nil then
-                dRecP = ((recPitch - _G.XthrlenState.prevRecP + 180) % 360) - 180
-                dRecY = ((recYaw   - _G.XthrlenState.prevRecY + 180) % 360) - 180
-            end
-            _G.XthrlenState.prevRecP, _G.XthrlenState.prevRecY = recPitch, recYaw
-        else
-            _G.XthrlenState.prevRecP, _G.XthrlenState.prevRecY = nil, nil
-        end
-
         local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
         local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
@@ -18935,8 +18925,7 @@ _G.AimTouch = function()
         local maxTurnRate=15.0+3585.0*(normalized*normalized)
 
         _G.XthrlenState.offPitch=0;_G.XthrlenState.offYaw=0
-        local pitchStep=dPitch*alpha - dRecP*(1.0-alpha)
-        local yawStep=dYaw*alpha - dRecY*(1.0-alpha)
+        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
@@ -20515,17 +20504,6 @@ A.AimTouch = function()
                 recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
         end
-        local dRecP, dRecY = 0, 0
-        if isFiring then
-            if A.State.prevRecP ~= nil then
-                dRecP = ((recPitch - A.State.prevRecP + 180) % 360) - 180
-                dRecY = ((recYaw   - A.State.prevRecY + 180) % 360) - 180
-            end
-            A.State.prevRecP, A.State.prevRecY = recPitch, recYaw
-        else
-            A.State.prevRecP, A.State.prevRecY = nil, nil
-        end
-
         local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
         local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
@@ -20550,8 +20528,7 @@ A.AimTouch = function()
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
 
         A.State.offPitch=0;A.State.offYaw=0
-        local pitchStep=dPitch*alpha - dRecP*(1.0-alpha)
-        local yawStep=dYaw*alpha - dRecY*(1.0-alpha)
+        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
