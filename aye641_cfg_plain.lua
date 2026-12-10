@@ -2608,7 +2608,7 @@ function _G.InitModMenuTab()
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(ESPSelectedValue(c,v)) end},
             {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила залёта Magic Bullet (%)",
-                Min=50,Max=180,MinValue=50,MaxValue=180,min=50,max=180,
+                Min=50,Max=200,MinValue=50,MaxValue=200,min=50,max=200,
                 GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(ESPSelectedValue(c,v)) or false end},
             {Key="LunarMagicFOVVisible",UI=AliasMap.Switcher,Text="Круг волшебной пули",ExpandHandle="LunarMagicBullet",
@@ -2748,10 +2748,10 @@ function _G.InitModMenuTab()
             {Key="LunarMagic",UI=AliasMap.Switcher,Text="ВОЛШЕБНАЯ ПУЛЯ",ExpandIndex=0,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(v) end},
-            {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила волшебной пули (%)",ExpandHandle="LunarMagic",
-                Min=50,Max=180,MinValue=50,MaxValue=180,min=50,max=180,
+            {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила волшебной пули (%)",
+                Min=50,Max=200,MinValue=50,MaxValue=200,min=50,max=200,
                 GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(v) or false end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(v) or false end},
             {Key="LunarMagicFOVVisible",UI=AliasMap.Switcher,Text="Круг волшебной пули",ExpandHandle="LunarMagic",
                 SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicFOVVisible end,
@@ -17076,7 +17076,7 @@ F.SetMagicFOVVisible=function(value)
     return true
 end
 F.SetMagicScale=function(value)
-    local n=number(value,50,180,100)
+    local n=number(value,50,200,100)
     if S.MagicScale==n then return true end
     S.MagicScale=n
     if F.Magic then pcall(F.Magic.Stop); F.Magic.Due=0 end
@@ -17278,7 +17278,7 @@ do
     B.Diagnostics.Snapshot=snapshot()
     function B.GetDiagnosticText()
         if not F.Settings.MagicEnabled and not next(B.Records) and not next(B.Geometry) then return "" end
-        return "MAGIC BULLET "..tostring(B.Status or "inactive").."\n"..tostring(B.Diagnostics.LastSkipReason or "zaletik physics active")
+        return "MAGIC "..tostring(B.Status or "inactive").."\n"..tostring(B.Diagnostics.LastSkipReason or "instance behavior unverified")
     end
 
     local function valid(v)return v and g_vipserver_ESPValid(v)end
@@ -17359,28 +17359,9 @@ do
             assert(finite(actual) and math.abs(actual-value)<=math.max(1,math.abs(value))*1e-5,"physics extent write not accepted")
         end
     end
-    -- Zaletik PhysicsAsset profile extracted from CH_Base_SK_PhysicsAsset_New.uexp
-    -- Clamped organic hitbox profile (avoids extreme >50-139 unit offsets that trigger ShootVerify 7-day bans)
-    local zaletikTargets={
-        head       ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=14}, SphereElems={Radius=20}},
-        neck_01    ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=18}, SphereElems={Radius=20}},
-        pelvis     ={BoxElems={X=28,Y=26,Z=42}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
-        spine_01   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
-        spine_02   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
-        spine_03   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
-        upperarm_l ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
-        upperarm_r ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
-        lowerarm_l ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
-        lowerarm_r ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
-        hand_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
-        hand_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
-        thigh_l    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
-        thigh_r    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
-        calf_l     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
-        calf_r     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
-        foot_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
-        foot_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
-    }
+    local scales={head=3,neck_01=2.5,pelvis=2.5,spine_01=2.5,spine_02=2.5,spine_03=2.5,
+        upperarm_l=2.5,upperarm_r=2.5,lowerarm_l=2.3,lowerarm_r=2.3,hand_l=2,hand_r=2,
+        thigh_l=2.5,thigh_r=2.5,calf_l=2.3,calf_r=2.3,foot_l=2,foot_r=2}
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
         return pcall(function()return mesh.PhysicsAssetOverride end)
@@ -17432,31 +17413,29 @@ do
         return false,firstError or "refresh_api_unavailable"
     end
     local function makePlan(a)
-        local mScale=math.max(0.5,math.min(1.8,(tonumber(F.Settings.MagicScale) or 100)/100.0))
+        local mScale=math.max(0.5,math.min(2.0,(tonumber(F.Settings.MagicScale) or 100)/100.0))
         local changes={}
         local setups=a.SkeletalBodySetups
         for i=0,79 do
             local body=element(setups,i)
             if not body or not valid(body) then break end
             local name=tostring(get(body,"BoneName") or ""):lower()
-            local target=zaletikTargets[name]
-            if not target then
-                for pattern,cfg in pairs(zaletikTargets)do if name:find(pattern,1,true)then target=cfg;break end end
+            local scale=scales[name]
+            if not scale then
+                for pattern,mul in pairs(scales)do if name:find(pattern,1,true)then scale=mul;break end end
             end
-            if target then
+            if scale then
                 local ag=get(body,"AggGeom")
                 for _,spec in ipairs(shapes)do
-                    local kindTargets=target[spec[1]]
                     local array=(ag and get(ag,spec[1])) or get(body,spec[1])
                     local shape=element(array,0)
-                    if shape and kindTargets then
+                    if shape then
                         local c={Body=body,Kind=spec[1],Original={},Scaled={}}
                         local count,missing=0,false
                         for _,key in ipairs(spec[2])do
                             local value=get(shape,key)
-                            local tv=kindTargets[key]
-                            if finite(value) and value>=0 and finite(tv) then
-                                c.Original[key]=value;c.Scaled[key]=math.max(value,tv*mScale);count=count+1
+                            if finite(value) and value>=0 then
+                                c.Original[key]=value;c.Scaled[key]=value*scale*mScale;count=count+1
                             else missing=true end
                         end
                         if count>0 and (spec[1]~="BoxElems" or not missing) then changes[#changes+1]=c end
@@ -17596,9 +17575,9 @@ do
     end
 
     local function point(c,frame)
-        local aim1=F.Settings.AimEnabled
+        local aim1=F.Settings.AimEnabled and not F.Settings.Aim2Enabled
         local target=F.Settings.AimTarget
-        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "pelvis" or "head")) or "pelvis"
+        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "calf_l" or "head")) or "pelvis"
         local function usable(p)
             local x,y,z=ESPShared.VectorValues(p)
             if x and (x~=0 or y~=0 or z~=0) then return p end
@@ -17611,7 +17590,7 @@ do
         if not p then return end
         local x,y,z=ESPShared.VectorValues(p)
         -- Match Aim1's existing location fallback; never modify cached/native vectors.
-        if aim1 then z=z+(target==2 and 40 or (target==3 and -2 or 70)) end
+        if aim1 then z=z+(target==2 and 40 or (target==3 and -60 or 70)) end
         return g_vipserver_ESPV3(x,y,z)
     end
     local function currentLife(c)
@@ -17630,7 +17609,15 @@ do
         if tostring(mine)==tostring(theirs)then return 1 end
         local frame=currentLife(c)
         if not frame then return 2 end
-        return 5
+        local p=point(c,frame)
+        local x,y,z=ESPShared.VectorValues(p)
+        if not x then return 3 end
+        local out=g_vipserver_ESPV2(0,0)
+        local ok,yes,returned=pcall(function()return pc:ProjectWorldLocationToScreen(p,out,false)end)
+        if returned and finite(get(returned,"X")) and finite(get(returned,"Y")) then out=returned end
+        if not ok or (yes~=true and yes~=1) or not finite(out.X) or not finite(out.Y)
+            or out.X<0 or out.Y<0 or out.X>w or out.Y>h then return 3 end
+        return (out.X-w*.5)^2+(out.Y-h*.5)^2<=radius^2 and 5 or 4
     end
     function B.Tick(now)
         if B.InTransaction or B.Refreshing or B.Stopping then return end
@@ -17679,7 +17666,7 @@ do
         end
         if B.StopRequested then B.Stop();return end
         if now<(B.Due or 0) then return end
-        B.Due=now+.08
+        B.Due=now+.10
         if not F.Settings.MagicEnabled then
             B.Status=(next(B.Records) or next(B.Geometry)) and "restore_pending" or "inactive"
             B.Due=now+.5;return
@@ -17692,7 +17679,7 @@ do
             B.Status="pawn_snapshot_unavailable";B.Diagnostics.LastSkipReason=B.Status;B.Due=now+.5
             return
         end
-        local budget=6
+        local budget=2
         local seen,groups={},{}
         for _,actor in ipairs(pawns)do
             stats.Pawns=stats.Pawns+1
@@ -18325,10 +18312,15 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
 
         local probes = {
             { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z },
-            { X = headPos.X + rx * 6.5, Y = headPos.Y + ry * 6.5, Z = headPos.Z },
-            { X = headPos.X - rx * 6.5, Y = headPos.Y - ry * 6.5, Z = headPos.Z },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 5.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 4.0 },
+            { X = headPos.X + rx * 3.5, Y = headPos.Y + ry * 3.5, Z = headPos.Z },
+            { X = headPos.X - rx * 3.5, Y = headPos.Y - ry * 3.5, Z = headPos.Z },
+            { X = headPos.X + rx * 7.0, Y = headPos.Y + ry * 7.0, Z = headPos.Z },
+            { X = headPos.X - rx * 7.0, Y = headPos.Y - ry * 7.0, Z = headPos.Z },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 3.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 6.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 3.5 },
+            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 4.5 },
+            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 4.5 },
         }
 
         if isPointVisible(probes[1]) then
@@ -18363,106 +18355,36 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     return false, nil
 end
 
-_G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predVal, isMortar)
-    if not rawPos then return rawPos end
-    local out = {X = rawPos.X, Y = rawPos.Y, Z = rawPos.Z}
-    if isMortar then return out end
-    local pv = tonumber(predVal)
-    if not pv or pv <= 0 then pv = 1 end
-    local leadMul = 1.0 + (pv - 1.0) * 0.15
-
-    local bulletSpeed = nil
-    local gravScale = 1.0
-    pcall(function()
-        if weapon then
-            local comp = weapon.ShootWeaponEntityComp
-                or (type(weapon.GetShootWeaponEntityComponent) == "function" and weapon:GetShootWeaponEntityComponent())
-                or weapon.ShootWeaponEntity
-            if comp then
-                local sp = tonumber(comp.BulletFireSpeed or comp.BulletSpeed or comp.InitialSpeed)
-                if sp and sp > 0 then
-                    bulletSpeed = (sp < 3000) and (sp * 100.0) or sp
-                end
-                local gs = tonumber(comp.BulletGravityScale or comp.ProjectileGravityScale)
-                if gs and gs >= 0 and gs <= 5 then gravScale = gs end
-            end
-            if not bulletSpeed and type(weapon.GetBulletSpeed) == "function" then
-                local sp = tonumber(weapon:GetBulletSpeed())
-                if sp and sp > 0 then bulletSpeed = (sp < 3000) and (sp * 100.0) or sp end
-            end
-        end
-    end)
-    if not bulletSpeed or bulletSpeed < 10000 then
-        local wName = ""
-        pcall(function()
-            if weapon and type(weapon.GetWeaponName) == "function" then
-                wName = tostring(weapon:GetWeaponName() or ""):lower()
-            end
-        end)
-        if wName:find("awm") or wName:find("kar98") or wName:find("m24") or wName:find("amr") or wName:find("dsr") or wName:find("mini") or wName:find("slr") or wName:find("sks") or wName:find("mk14") or wName:find("mosin") then
-            bulletSpeed = 90000.0
-        elseif wName:find("ump") or wName:find("uzi") or wName:find("vector") or wName:find("mp5") or wName:find("thommy") or wName:find("bizon") or wName:find("p90") or wName:find("vss") then
-            bulletSpeed = 42000.0
-        elseif wName:find("s686") or wName:find("s1897") or wName:find("s12k") or wName:find("dbs") or wName:find("dp12") then
-            bulletSpeed = 36000.0
-        else
-            bulletSpeed = 80000.0
-        end
-    end
-
-    local vx, vy, vz = 0, 0, 0
-    pcall(function()
-        if target and type(target.GetVelocity) == "function" then
-            local v = target:GetVelocity()
-            if v then
-                vx = tonumber(v.X) or 0
-                vy = tonumber(v.Y) or 0
-                vz = tonumber(v.Z) or 0
-            end
-        end
-    end)
-
-    local tof = 0.0
-    for _ = 1, 3 do
-        local px = rawPos.X + vx * tof * leadMul
-        local py = rawPos.Y + vy * tof * leadMul
-        local pz = rawPos.Z + vz * tof * leadMul
-        local dx, dy, dz = px - camLoc.X, py - camLoc.Y, pz - camLoc.Z
-        local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
-        tof = distCm / bulletSpeed
-    end
-    -- Calibrated for PUBGM 100m zeroing: no lift inside ~120m, controlled drop beyond.
-    local gEff = math.max(0.5, math.min(1.35, gravScale))
-    local dropTof = math.max(0.0, tof - 0.15)
-    local dropComp = 0.5 * (380.0 * gEff) * dropTof * dropTof
-    out.X = rawPos.X + vx * tof * leadMul
-    out.Y = rawPos.Y + vy * tof * leadMul
-    out.Z = rawPos.Z + vz * tof * leadMul + dropComp
-    return out
-end
 _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
     if not finalBonePos then return finalBonePos end
     local bx, by, bz = finalBonePos.X, finalBonePos.Y, finalBonePos.Z
-    local vx, vy, vz = 0, 0, 0
-    pcall(function()
-        if type(bestTarget.GetVelocity) == "function" then
-            local v = bestTarget:GetVelocity()
-            if v then vx, vy, vz = v.X or 0, v.Y or 0, v.Z or 0 end
-        end
-        if vx == 0 and vy == 0 and vz == 0 then
-            local veh = bestTarget.CurrentVehicle
-            if veh and type(veh.GetVelocity) == "function" then
-                local v = veh:GetVelocity()
-                if v then vx, vy, vz = v.X or 0, v.Y or 0, v.Z or 0 end
-            elseif bestTarget.RootComponent and type(bestTarget.RootComponent.GetComponentVelocity) == "function" then
-                local v = bestTarget.RootComponent:GetComponentVelocity()
-                if v then vx, vy, vz = v.X or 0, v.Y or 0, v.Z or 0 end
+
+    local function readVel(actor)
+        local vx, vy, vz = 0, 0, 0
+        if not actor then return vx, vy, vz end
+        pcall(function()
+            if type(actor.GetVelocity) == "function" then
+                local v = actor:GetVelocity()
+                if v then vx, vy, vz = tonumber(v.X) or 0, tonumber(v.Y) or 0, tonumber(v.Z) or 0 end
             end
-        end
-    end)
+            if vx == 0 and vy == 0 and vz == 0 then
+                local veh = actor.CurrentVehicle
+                if veh and type(veh.GetVelocity) == "function" then
+                    local v = veh:GetVelocity()
+                    if v then vx, vy, vz = tonumber(v.X) or 0, tonumber(v.Y) or 0, tonumber(v.Z) or 0 end
+                elseif actor.RootComponent and type(actor.RootComponent.GetComponentVelocity) == "function" then
+                    local v = actor.RootComponent:GetComponentVelocity()
+                    if v then vx, vy, vz = tonumber(v.X) or 0, tonumber(v.Y) or 0, tonumber(v.Z) or 0 end
+                end
+            end
+        end)
+        return vx, vy, vz
+    end
+
+    local tvx, tvy, tvz = readVel(bestTarget)
+    local pvx, pvy, pvz = readVel(player)
 
     local bulletSpeed = 80000.0
-    local gravScale = 1.0
     pcall(function()
         if weapon and weapon.ShootWeaponEntityComp then
             local comp = weapon.ShootWeaponEntityComp
@@ -18470,8 +18392,6 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
             if type(spd) == "number" and spd > 10 then
                 bulletSpeed = (spd < 1000) and (spd * 100.0) or spd
             end
-            local gs = comp.GravityScale
-            if type(gs) == "number" and gs > 0 and gs < 10 then gravScale = gs end
         end
         if bulletSpeed == 80000.0 and weapon and type(weapon.GetWeaponName) == "function" then
             local wn = tostring(weapon:GetWeaponName() or ""):lower()
@@ -18484,35 +18404,42 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         end
     end)
 
-    local cx, cy, cz = camLoc.X, camLoc.Y, camLoc.Z
+    -- Advance camera origin by one tick of our velocity; combine target velocity with mild relative compensation
+    local cx = camLoc.X + pvx * 0.012
+    local cy = camLoc.Y + pvy * 0.012
+    local cz = camLoc.Z + pvz * 0.012
+
+    local rvx = tvx - pvx * 0.15
+    local rvy = tvy - pvy * 0.15
+    local rvz = tvz - pvz * 0.15
+
     local dx0, dy0, dz0 = bx - cx, by - cy, bz - cz
     local distCm = math.sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0)
     local pMul = (predScale == nil) and 1.0 or predScale
-    local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
-    local t = (distCm / bulletSpeed) * dragMul
+    local t = distCm / bulletSpeed
     local px, py, pz = bx, by, bz
 
     for _ = 1, 4 do
         if pMul > 0 then
-            px = bx + vx * t * pMul
-            py = by + vy * t * pMul
-            pz = bz + vz * t * pMul
+            px = bx + rvx * t * pMul
+            py = by + rvy * t * pMul
+            pz = bz + rvz * t * pMul
         end
         local ddx, ddy, ddz = px - cx, py - cy, pz - cz
         local d = math.sqrt(ddx*ddx + ddy*ddy + ddz*ddz)
-        dragMul = 1.0 + math.min(0.20, d / 150000.0)
-        t = (d / bulletSpeed) * dragMul
+        t = d / bulletSpeed
     end
 
-    if distCm > 10000.0 then
-        local g = 980.0 * gravScale
-        local tZero = (10000.0 / bulletSpeed) * (1.0 + 10000.0 / 150000.0)
-        local drop = 0.5 * g * (t * t - tZero * tZero)
-        if drop > 0 and drop < 4000.0 then
-            pz = pz + drop
-        end
-    end
+    -- Distance-based downward offset relative to the selected bone (independent of crouch/prone):
+    -- 50m -> ~21cm (neck), 100m -> ~42cm (chest), 150m -> ~63cm (stomach),
+    -- 200m -> ~84cm (thighs), 250m -> ~105cm (knees), 300m -> ~126cm (ankles)
+    local distM = distCm / 100.0
+    local zOffset = math.min(150.0, distM * 0.45)
+    pz = pz - zOffset
 
+    if type(g_vipserver_ESPV3) == "function" then
+        return g_vipserver_ESPV3(px, py, pz)
+    end
     return {X = px, Y = py, Z = pz}
 end
 
@@ -18849,8 +18776,8 @@ _G.AimTouch = function()
         local alpha=math.min(0.5,1.0-(1.0-strength)^(dt/0.011))
         local maxTurnRate=10.0+35.0*normalized
         if isFiring then
-            alpha = math.max(alpha, 0.85)
-            maxTurnRate = math.max(maxTurnRate, 1200.0)
+            alpha = 1.0
+            maxTurnRate = 3600.0
         end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
@@ -20401,7 +20328,7 @@ A.AimTouch = function()
             finalBonePos = _G.Aye641BallisticSolve(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
         end
 
-        if smoothIdle then
+        if smoothIdle and not isFiring then
             local fNow=A.Now()
             local filter=A.Filter
             if filter and filter.target==bestTarget and fNow>=filter.time and (fNow-filter.time)<0.20 then
@@ -20465,8 +20392,8 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            alpha = math.max(alpha, 0.85)
-            maxTurnRate = math.max(maxTurnRate, 1200.0)
+            alpha = 1.0
+            maxTurnRate = 3600.0
         end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
@@ -20483,7 +20410,7 @@ A.AimTouch = function()
             local scale=stepLimit/stepLength
             pitchStep=pitchStep*scale;yawStep=yawStep*scale
         end
-        if smoothIdle then
+        if smoothIdle and not isFiring then
             -- V9.6: acceleration limit so the lock ramps in and eases out
             -- instead of starting/stopping instantly (that felt like lag).
             local state=A.State
