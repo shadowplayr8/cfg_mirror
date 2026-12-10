@@ -18434,7 +18434,7 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     -- 50m -> ~21cm (neck), 100m -> ~42cm (chest), 150m -> ~63cm (stomach),
     -- 200m -> ~84cm (thighs), 250m -> ~105cm (knees), 300m -> ~126cm (ankles)
     local distM = distCm / 100.0
-    local zOffset = math.min(400.0, (distM * 0.35) + (distM * distM * 0.0020))
+    local zOffset = math.min(500.0, (distM * 0.35) + (distM * distM * 0.0040))
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
