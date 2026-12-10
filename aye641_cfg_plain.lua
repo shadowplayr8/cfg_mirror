@@ -18454,18 +18454,27 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
     end)
 
     local tof = 0.0
+    local distCm = 0.0
     for _ = 1, 4 do
         local px = rawPos.X + vx * tof * leadMul
         local py = rawPos.Y + vy * tof * leadMul
         local pz = rawPos.Z + vz * tof * leadMul
         local dx, dy, dz = px - origin.X, py - origin.Y, pz - origin.Z
-        local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
         local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
         tof = (distCm / bulletSpeed) * dragMul
     end
+    local gEff = 980.0 * math.max(0.5, math.min(1.5, gravScale))
+    local dropComp = 0.0
+    if distCm > 10000.0 then
+        local tZero = (10000.0 / bulletSpeed) * (1.0 + 10000.0 / 150000.0)
+        local dropAtDist = 0.5 * gEff * tof * tof
+        local zeroLift = (0.5 * gEff * tZero * tZero) * (distCm / 10000.0)
+        dropComp = math.max(0.0, dropAtDist - zeroLift)
+    end
     out.X = rawPos.X + vx * tof * leadMul
     out.Y = rawPos.Y + vy * tof * leadMul
-    out.Z = rawPos.Z + vz * tof * leadMul
+    out.Z = rawPos.Z + vz * tof * leadMul + dropComp
     return out
 end
 _G.AimTouch = function()
@@ -18658,14 +18667,7 @@ _G.AimTouch = function()
                 local entry = _G.AimTouchVisCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    local offX, offY, offZ = 0, 0, 0
-                    if visOk and visPos and _G.Aye641GetBonePos then
-                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
-                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
-                        end
-                    end
-                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
+                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
                     _G.AimTouchVisCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -18685,7 +18687,7 @@ _G.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(player.GetDistanceTo, player, target)
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
@@ -18718,18 +18720,10 @@ _G.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if useVisCheck and _G.AimTouchVisCache then
+        if not finalBonePos and useVisCheck and _G.AimTouchVisCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = _G.AimTouchVisCache[bId]
-            if bEntry and not bEntry.hidden then
-                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
-                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
-                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
-                    end
-                elseif bEntry.pos then
-                    finalBonePos = bEntry.pos
-                end
-            end
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -18774,9 +18768,8 @@ _G.AimTouch = function()
         local alphaCap=0.88
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing
-            maxTurnRate=math.max(maxTurnRate, 2400.0)
-            alpha=1.0
+            maxTurnRate=math.max(maxTurnRate, 1200.0)
+            alpha=math.max(alpha, 0.85)
         end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
@@ -19850,7 +19843,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV2=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
@@ -20210,14 +20203,7 @@ A.AimTouch = function()
                 local entry = A.VisibilityCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    local offX, offY, offZ = 0, 0, 0
-                    if visOk and visPos and _G.Aye641GetBonePos then
-                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
-                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
-                        end
-                    end
-                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
+                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
                     A.VisibilityCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -20237,7 +20223,7 @@ A.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(player.GetDistanceTo, player, target)
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
@@ -20280,18 +20266,10 @@ A.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if useVisCheck and A.VisibilityCache then
+        if not finalBonePos and useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden then
-                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
-                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
-                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
-                    end
-                elseif bEntry.pos then
-                    finalBonePos = bEntry.pos
-                end
-            end
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -20364,9 +20342,8 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing
-            maxTurnRate=math.max(maxTurnRate, 2400.0)
-            alpha=1.0
+            maxTurnRate=math.max(maxTurnRate, 1200.0)
+            alpha=math.max(alpha, 0.85)
         end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
@@ -20518,7 +20495,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
@@ -20878,14 +20855,7 @@ A.AimTouch = function()
                 local entry = A.VisibilityCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    local offX, offY, offZ = 0, 0, 0
-                    if visOk and visPos and _G.Aye641GetBonePos then
-                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
-                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
-                        end
-                    end
-                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
+                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
                     A.VisibilityCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -20905,7 +20875,7 @@ A.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(player.GetDistanceTo, player, target)
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
@@ -20948,18 +20918,10 @@ A.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if useVisCheck and A.VisibilityCache then
+        if not finalBonePos and useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden then
-                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
-                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
-                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
-                    end
-                elseif bEntry.pos then
-                    finalBonePos = bEntry.pos
-                end
-            end
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -21032,9 +20994,8 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing
-            maxTurnRate=math.max(maxTurnRate, 2400.0)
-            alpha=1.0
+            maxTurnRate=math.max(maxTurnRate, 1200.0)
+            alpha=math.max(alpha, 0.85)
         end
 
         -- Camera-relative ADS error already accounts for view/controller offset.
