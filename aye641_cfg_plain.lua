@@ -1,9 +1,11 @@
 -- Aye641 Safe Match Lifecycle BP
 do
 local parent=_G
-local runtimeKey='Aye641SafeMatch'
-if parent[runtimeKey] then return true end
-local R={phase='waiting_match',ready=false,loaded=false,errors=0};parent[runtimeKey]=R
+local runtimeKey='__sys_match_rt'
+local loadedReg=package and package.loaded
+if loadedReg and loadedReg[runtimeKey] then return true end
+local R={phase='waiting_match',ready=false,loaded=false,errors=0}
+if loadedReg then loadedReg[runtimeKey]=R end
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
@@ -94,8 +96,9 @@ local function hideCredits()
  call(env.CleanUpPermanentDungCu)
 end
 local function leave()
- R.ready=false;R.phase='lobby';saved={}
- freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
+ R.ready=false;R.phase='lobby';R.world=nil;R.pc=nil;saved={}
+ freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions);freeze(env.XthrlenConfig)
+ if type(env.XthrlenState)=='table'then env.XthrlenState.offPitch=0;env.XthrlenState.offYaw=0 end
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
  local f=env.LunarFeatures
  if f then
@@ -107,7 +110,12 @@ local function leave()
  env.Aye641VisPointCache=nil
  for _,key in ipairs({'Aye641AimV2','Aye641AimV3'})do
   local a=env[key]
-  if a then freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil;a.VisibilityCache=nil;call(a.Sync)end
+  if a then
+   freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil
+   a.VisibilityCache=nil;a.TargetCache=nil;a.Diagnostics=nil
+   if type(a.State)=='table'then a.State.aimVelP=nil;a.State.aimVelY=nil;a.State.offPitch=0;a.State.offYaw=0 end
+   call(a.Sync)
+  end
  end
  local n=env.Aye641NewFeatures
  if n then freeze(n.Settings);call(n.Stop)end
@@ -2061,14 +2069,18 @@ end
 
 _G.WHABypass = {
     Init = function()
+        -- Safe non-destructive guards only by default; aggressive hooks that drop
+        -- ShootVerify / BulletHitInfoUploadData or hook debug.getinfo trigger bans when shooting.
         InstallUltimateWallhackBypass()
-        InstallAimbotRecoilBypass()
         InstallAdvancedDetectionBypass()
         InstallDeviceBanBypass()
-        InstallUnifiedSecurityBypass()
-        InstallZaletikMagicBypass()
-        InstallLakichMergedWatcher()
-        InstallGokubaAkmodBypass()
+        if _G.Aye641EnableAggressiveBypasses == true then
+            InstallAimbotRecoilBypass()
+            InstallUnifiedSecurityBypass()
+            InstallZaletikMagicBypass()
+            InstallLakichMergedWatcher()
+            InstallGokubaAkmodBypass()
+        end
         DisableNativePakMountChecksEarly()
         ShowBypassActiveBanner6s()
     end
@@ -2344,29 +2356,7 @@ local function DoServerSync(char)
         local pc = char:GetPlayerControllerSafety()
         if not slua.isValid(pc) then return end
         
-        if _G.MemoryConfig.SyncMethod == "ServerMove" then
-            local vel = cm.Velocity or char:GetVelocity()
-            if vel then
-                local timestamp = os.clock()
-                local accel = FVector(0, 0, 0)
-                local offsetX = math.random(-3, 3)
-                local offsetY = math.random(-3, 3)
-                local spoofedPos = FVector(pos.X + offsetX, pos.Y + offsetY, pos.Z - 20 + math.random(-5, 5))
-                if cm.ServerMove then
-                    cm:ServerMove(timestamp, accel, spoofedPos, vel)
-                end
-            end
-        end
-        
-        if _G.MemoryConfig.SyncMethod == "Teleport" then
-            if _G.CustomFeatures and _G.CustomFeatures.FlyMode and _G.CustomFeatures.FlyMode.ENABLED then
-                local groundZ = pos.Z - 250 + math.random(-20, 20)
-                local spoofedPos = FVector(pos.X + math.random(-5, 5), pos.Y + math.random(-5, 5), groundZ)
-                if char.ServerTeleport then
-                    char:ServerTeleport(spoofedPos, char:K2_GetActorRotation())
-                end
-            end
-        end
+        -- ServerMove / ServerTeleport spoofing removed (triggers server movement-validation bans).
         
         if _G.MemoryConfig.SyncMethod == "Attribute" then
             if char.ForceNetUpdate then char:ForceNetUpdate() end
@@ -12968,7 +12958,7 @@ local function InstallMissingBypasses()
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
-pcall(InstallMissingBypasses)
+if _G.Aye641EnableAggressiveBypasses == true then pcall(InstallMissingBypasses) end
 -- ============================================================================
 
 -- ↓↓↓ YEH PURANI LINES HAIN — INKO MAT CHHEDO ↓↓↓
@@ -18132,10 +18122,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -75 then
-        angles.Pitch = -75
-    elseif angles.Pitch > 75 then
-        angles.Pitch = 75
+    if angles.Pitch < -85 then
+        angles.Pitch = -85
+    elseif angles.Pitch > 85 then
+        angles.Pitch = 85
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -18425,7 +18415,9 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
                 wName = tostring(weapon:GetWeaponName() or ""):lower()
             end
         end)
-        if wName:find("awm") or wName:find("kar98") or wName:find("m24") or wName:find("amr") or wName:find("dsr") or wName:find("mini") or wName:find("slr") or wName:find("sks") or wName:find("mk14") or wName:find("mosin") then
+        if wName:find("mk14") or wName:find("slr") or wName:find("sks") then
+            bulletSpeed = 85300.0
+        elseif wName:find("awm") or wName:find("kar98") or wName:find("m24") or wName:find("amr") or wName:find("dsr") or wName:find("mini") or wName:find("mosin") then
             bulletSpeed = 90000.0
         elseif wName:find("ump") or wName:find("uzi") or wName:find("vector") or wName:find("mp5") or wName:find("thommy") or wName:find("bizon") or wName:find("p90") or wName:find("vss") then
             bulletSpeed = 42000.0
@@ -18446,21 +18438,49 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
                 vz = tonumber(v.Z) or 0
             end
         end
+        if (vx * vx + vy * vy + vz * vz) < 1.0 and target then
+            local veh = target.CurrentVehicle or (type(target.GetVehicle) == "function" and target:GetVehicle())
+            if veh and type(veh.GetVelocity) == "function" then
+                local v = veh:GetVelocity()
+                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
+            elseif target.RootComponent and type(target.RootComponent.GetComponentVelocity) == "function" then
+                local v = target.RootComponent:GetComponentVelocity()
+                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
+            end
+        end
+    end)
+
+    local origin = camLoc
+    pcall(function()
+        if player and type(player.K2_GetActorLocation) == "function" then
+            local pLoc = player:K2_GetActorLocation()
+            if pLoc and (pLoc.X ~= 0 or pLoc.Y ~= 0 or pLoc.Z ~= 0) then origin = pLoc end
+        elseif player and type(player.GetActorLocation) == "function" then
+            local pLoc = player:GetActorLocation()
+            if pLoc and (pLoc.X ~= 0 or pLoc.Y ~= 0 or pLoc.Z ~= 0) then origin = pLoc end
+        end
     end)
 
     local tof = 0.0
-    for _ = 1, 3 do
+    local distCm = 0.0
+    for _ = 1, 4 do
         local px = rawPos.X + vx * tof * leadMul
         local py = rawPos.Y + vy * tof * leadMul
         local pz = rawPos.Z + vz * tof * leadMul
-        local dx, dy, dz = px - camLoc.X, py - camLoc.Y, pz - camLoc.Z
-        local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
-        tof = distCm / bulletSpeed
+        local dx, dy, dz = px - origin.X, py - origin.Y, pz - origin.Z
+        distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
+        tof = (distCm / bulletSpeed) * dragMul
     end
-    -- Calibrated for PUBGM 100m zeroing: no lift inside ~120m, controlled drop beyond.
-    local gEff = math.max(0.5, math.min(1.35, gravScale))
-    local dropTof = math.max(0.0, tof - 0.15)
-    local dropComp = 0.5 * (380.0 * gEff) * dropTof * dropTof
+    -- Exact 100m zeroing drop with UE4 gravity (980 cm/s^2 * gravScale)
+    local gEff = 980.0 * math.max(0.5, math.min(1.5, gravScale))
+    local dropComp = 0.0
+    if distCm > 10000.0 then
+        local tZero = 10000.0 / bulletSpeed
+        local dropAtDist = 0.5 * gEff * tof * tof
+        local zeroLift = (0.5 * gEff * tZero * tZero) * (distCm / 10000.0)
+        dropComp = math.max(0.0, dropAtDist - zeroLift)
+    end
     out.X = rawPos.X + vx * tof * leadMul
     out.Y = rawPos.Y + vy * tof * leadMul
     out.Z = rawPos.Z + vz * tof * leadMul + dropComp
@@ -18597,6 +18617,7 @@ _G.AimTouch = function()
             useVisCheck = _G.XthrlenConfig.AimTouchHipVisCheck
             igKnock = _G.XthrlenConfig.AimTouchHipIgKnock
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
+            predVal = _G.XthrlenState.CustomTextData.AimTouchHipPred or _G.XthrlenState.CustomTextData.AimTouchScopePred or 1
         end
 
         local currentMaxDist = maxDistMeters * 100 
@@ -18635,11 +18656,7 @@ _G.AimTouch = function()
             repeat
             if not slua.isValid(target) then break end
             
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
+
             
             if igKnock and target.HealthStatus == 1 then break end
             
@@ -18678,7 +18695,12 @@ _G.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            if distScreen > FOV_RADIUS then break end
+            local effFov = FOV_RADIUS
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            if okD and type(tDist) == "number" and tDist < 600 then
+                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
+            end
+            if distScreen > effFov then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -18706,16 +18728,11 @@ _G.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = nil
-        if useVisCheck and _G.AimTouchVisCache then
+        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+        if not finalBonePos and useVisCheck and _G.AimTouchVisCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = _G.AimTouchVisCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then
-                finalBonePos = bEntry.pos
-            end
-        end
-        if not finalBonePos then
-            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -18760,7 +18777,8 @@ _G.AimTouch = function()
         local alphaCap=0.88
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            maxTurnRate=math.max(maxTurnRate,2400.0)
+            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
 
@@ -18781,7 +18799,7 @@ _G.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then _G.LunarFeatures.Error("Aim",err) end
 end
@@ -19170,56 +19188,44 @@ function E.RestoreWeapons()
  for object,r in pairs(originals)do restoreRecord(object,r);if not next(r)then originals[object]=nil end end
 end
 function E.WeaponTick(player)
- local active=S.SmallCrosshair or false or S.NoRecoil or false
- if not active then E.RestoreWeapons();return end
- local wm=field(player,'WeaponManagerComponent');local weapon=field(wm,'CurrentWeaponReplicated')
- local ok,w=call(wm,'GetCurrentUsingWeapon');if ok and valid(w)then weapon=w end
- if not valid(weapon)then ok,w=call(player,'GetCurrentShootWeapon');if ok then weapon=w end end
- if not valid(weapon)then ok,w=call(player,'GetCurrentWeapon');if ok then weapon=w end end
- local entities,seen={},{}
- local function add(e)if valid(e)and not seen[e]then seen[e]=true;entities[#entities+1]=e end end
- if valid(weapon)then
-  local got,entity=call(weapon,'GetShootWeaponEntityComponent');if got then add(entity)end
-  add(field(weapon,'ShootWeaponEntityComp'));add(field(weapon,'ShootWeaponEntity'));add(field(weapon,'ShootWeaponEntity_GEN_VARIABLE'))
-  local component=field(weapon,'ShootWeaponComponent');add(component);add(field(component,'ShootWeaponEntityComponent'))
+ -- Never mutate ShootWeaponEntity / RecoilInfo / Spread fields in memory (triggers 7-day ShootVerify bans).
+ -- SmallCrosshair is purely visual in CrosshairTick; NoRecoil uses safe camera pitch compensation only while firing.
+ E.RestoreWeapons()
+ if not S.NoRecoil then
+  E.WeaponStatus = 'Выкл'
+  return
  end
- for object,r in pairs(originals)do if not seen[object]then restoreRecord(object,r);if not next(r)then originals[object]=nil end end end
- -- Safe organic floor (never 0.0) to prevent 7-day ShootWeaponEntity / ShootVerify data-modify bans
- local reduction=math.max(0,math.min(68,tonumber(65)or 65));local factor=S.NoRecoil and(1-reduction/100)or nil
- local shakeFactor=false and 0.35 or factor
- local touched=0
- for _,e in ipairs(entities)do
-  local r=originals[e]or{};originals[e]=r
-  local function scale(key,f)
-   if f==nil then if r[key]~=nil and assign(e,key,r[key])then r[key]=nil end;return end
-   local value=field(e,key);if type(value)~='number'then return end
-   if r[key]==nil then r[key]=value end
-   if assign(e,key,r[key]*f)then touched=touched+1 end
-  end
-  for _,key in ipairs(spreadFields)do scale(key,S.SmallCrosshair and 0.45 or nil)end
-  for _,key in ipairs(recoilFields)do scale(key,factor)end
-  for _,key in ipairs(shakeFields)do scale(key,shakeFactor)end
-  if false then
-   local interval=tonumber(field(e,'ShootInterval'))
-   if interval and interval>0 then r.ShootInterval=r.ShootInterval or interval;assign(e,'ShootInterval',math.max(0.02,r.ShootInterval/math.max(1,math.min(3,tonumber(1.5)or 1.5))))end
-  else scale('ShootInterval',nil)end
-  local function nested(key,fields,f)
-   local object=field(e,key);local saved=r.__nested and r.__nested[key]
-   if not object then return end
-   if f==nil then
-    if saved then for k,v in pairs(saved)do assign(object,k,v)end;pcall(function()e[key]=object end);r.__nested[key]=nil end
-    return
-   end
-   r.__nested=r.__nested or{};saved=saved or{};r.__nested[key]=saved
-   for _,k in ipairs(fields)do
-    local v=field(object,k)
-    if type(v)=='number'then if saved[k]==nil then saved[k]=v end;if assign(object,k,saved[k]*f)then touched=touched+1 end end
-   end
-   pcall(function()e[key]=object end)
-  end
-  nested('RecoilInfo',recoilInfoFields,factor);nested('ShootCameraShake',{'Scale'},shakeFactor)
+ local aimOn = (_G.XthrlenConfig and _G.XthrlenConfig.AimTouchEnable)
+  or (_G.Aye641AimV2 and _G.Aye641AimV2.Settings and _G.Aye641AimV2.Settings.AimEnabled)
+  or (_G.Aye641AimV3 and _G.Aye641AimV3.Settings and _G.Aye641AimV3.Settings.AimEnabled)
+ if aimOn then
+  E.WeaponStatus = 'Контроль отдачи через Aim'
+  return
  end
- E.WeaponStatus=touched>0 and('Параметров оружия: '..touched)or'Подходящие параметры оружия не найдены'
+ local isFiring = field(player, 'bIsWeaponFiring') == true
+ if not isFiring then
+  local wm = field(player, 'WeaponManagerComponent')
+  if wm then isFiring = field(wm, 'bIsWeaponFiring') == true end
+ end
+ if not isFiring then
+  E.WeaponStatus = 'Готово (ожидание выстрела)'
+  return
+ end
+ local pc = E.PC()
+ if valid(pc) then
+  pcall(function()
+   local rot = pc:GetControlRotation()
+   if rot and type(rot.Pitch) == 'number' and type(rot.Yaw) == 'number' then
+    local isADS = field(player, 'bIsGunADS') == true
+    local pitchPull = isADS and 0.28 or 0.18
+    local newPitch = rot.Pitch - pitchPull
+    if newPitch > 180 then newPitch = newPitch - 360 end
+    if newPitch < -75 then newPitch = -75 elseif newPitch > 75 then newPitch = 75 end
+    pc:SetControlRotation({Pitch = newPitch, Yaw = rot.Yaw, Roll = 0})
+   end
+  end)
+ end
+ E.WeaponStatus = 'Компенсация камеры активна'
 end
 function E.CrosshairTick()
  local root=E.crosshair
@@ -19482,6 +19488,7 @@ local function restoreActor(actor,r)
 end
 local nextFastRadScan = 0
 function N.SceneTick()
+ local now=os.clock()
  for actor,r in pairs(savedActors)do
   local keep=false;for key in pairs(r.flags)do if S[key]then keep=true;break end end
   if not keep then restoreActor(actor,r)end
@@ -19511,7 +19518,6 @@ function N.SceneTick()
   end)
  end
  if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoTrees)then sceneQueue=nil;return end
- local now=os.clock()
  if S.PurpleRadiation and not S.NoRadiation and now >= nextFastRadScan then
   nextFastRadScan = now + 2.5
   pcall(function()
@@ -19925,10 +19931,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -75 then
-        angles.Pitch = -75
-    elseif angles.Pitch > 75 then
-        angles.Pitch = 75
+    if angles.Pitch < -85 then
+        angles.Pitch = -85
+    elseif angles.Pitch > 85 then
+        angles.Pitch = 85
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -20194,11 +20200,7 @@ A.AimTouch = function()
             repeat
             if not slua.isValid(target) then break end
             
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
+
             
             if igKnock and target.HealthStatus == 1 then break end
             
@@ -20237,7 +20239,12 @@ A.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            if distScreen > FOV_RADIUS then break end
+            local effFov = FOV_RADIUS
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            if okD and type(tDist) == "number" and tDist < 600 then
+                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
+            end
+            if distScreen > effFov then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -20275,16 +20282,11 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = nil
-        if useVisCheck and A.VisibilityCache then
+        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+        if not finalBonePos and useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then
-                finalBonePos = bEntry.pos
-            end
-        end
-        if not finalBonePos then
-            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -20357,7 +20359,8 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            maxTurnRate=math.max(maxTurnRate,2400.0)
+            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
 
@@ -20401,7 +20404,7 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then A.Error("Aim",err) end
 end
@@ -20581,10 +20584,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -75 then
-        angles.Pitch = -75
-    elseif angles.Pitch > 75 then
-        angles.Pitch = 75
+    if angles.Pitch < -85 then
+        angles.Pitch = -85
+    elseif angles.Pitch > 85 then
+        angles.Pitch = 85
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -20850,11 +20853,7 @@ A.AimTouch = function()
             repeat
             if not slua.isValid(target) then break end
             
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
+
             
             if igKnock and target.HealthStatus == 1 then break end
             
@@ -20893,7 +20892,12 @@ A.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            if distScreen > FOV_RADIUS then break end
+            local effFov = FOV_RADIUS
+            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            if okD and type(tDist) == "number" and tDist < 600 then
+                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
+            end
+            if distScreen > effFov then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -20931,16 +20935,11 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = nil
-        if useVisCheck and A.VisibilityCache then
+        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+        if not finalBonePos and useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then
-                finalBonePos = bEntry.pos
-            end
-        end
-        if not finalBonePos then
-            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
+            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -21013,7 +21012,8 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            maxTurnRate=math.max(maxTurnRate,2400.0)
+            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
 
@@ -21057,7 +21057,7 @@ A.AimTouch = function()
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
         out = clampAngles(out)
-        pc:SetControlRotation(out, "AimTouch")
+        pc:SetControlRotation(out)
     end)
     if not ok then A.Error("Aim",err) end
 end
