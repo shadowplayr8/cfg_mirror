@@ -2729,10 +2729,10 @@ function _G.InitModMenuTab()
                 EventType=-14050701,EventID=1,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimEnabled end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAim(v) end},
-            {Key="LunarAimSpeed",UI=AliasMap.Slider,Text="Скорость наведения (100-120)",ExpandHandle="LunarAim",
-                MinValue=100,MaxValue=120,Min=100,Max=120,min=100,max=120,
+            {Key="LunarAimSpeed",UI=AliasMap.Slider,Text="Скорость наведения (1-200)",ExpandHandle="LunarAim",
+                MinValue=1,MaxValue=200,Min=1,Max=200,min=1,max=200,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimSpeed or 100 end,
-                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetAimSpeed(v) end},
+                SetFunc=function(c,v) if v==nil then v=c end; return _G.LunarFeatures and _G.LunarFeatures.SetAimSpeed(v) end},
             {Key="LunarAimTarget",UI=AliasMap.Switcher,Text="Точка наведения",ExpandHandle="LunarAim",
                 SwitcherText={"Голова","Тело","Ноги"},SwitcherValue={1,2,3},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.AimTarget or 1 end,
@@ -16823,7 +16823,7 @@ local function number(value,lo,hi,fallback)
 end
 F.Clamp=number
 S.AimEnabled=(S.AimEnabled==true)
-S.AimSpeed=number(S.AimSpeed,100,120,100)
+S.AimSpeed=number(S.AimSpeed,1,200,100)
 S.AimTarget=number(S.AimTarget,1,3,1)
 S.WallEnabled=S.WallEnabled==true
 S.WallVisible=number(S.WallVisible,1,7,1)
@@ -16845,7 +16845,7 @@ if io and io.open then
                 local enabled=content:match("AimEnabled%s*=%s*(%a+)")
                 if enabled=="true" or enabled=="false" then S.AimEnabled=enabled=="true" end
                 local speed=content:match("AimSpeed%s*=%s*([%d%.%-]+)")
-                if speed then S.AimSpeed=number(speed,100,120,S.AimSpeed) end
+                if speed then S.AimSpeed=number(speed,1,200,S.AimSpeed) end
                 local target=content:match("AimTarget%s*=%s*([%d%.%-]+)")
                 if target then S.AimTarget=number(target,1,3,S.AimTarget) end
                 local wall=content:match("WallEnabled%s*=%s*(%a+)")
@@ -17010,7 +17010,7 @@ F.SetAim=function(value)
 end
 F.SetAimSpeed=function(value)
     local previous=S.AimSpeed
-    S.AimSpeed=number(value,100,120,100)
+    S.AimSpeed=number(value,1,200,100)
     if S.AimSpeed~=previous then
         F.AimLastClock=nil;F.AimDue=0
         _G.XthrlenState=_G.XthrlenState or {}
@@ -18409,9 +18409,9 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     local cy = camLoc.Y + pvy * 0.012
     local cz = camLoc.Z + pvz * 0.012
 
-    local rvx = tvx - pvx * 0.15
-    local rvy = tvy - pvy * 0.15
-    local rvz = tvz - pvz * 0.15
+    local rvx = tvx
+    local rvy = tvy
+    local rvz = tvz
 
     local dx0, dy0, dz0 = bx - cx, by - cy, bz - cz
     local distCm = math.sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0)
@@ -18749,45 +18749,33 @@ _G.AimTouch = function()
             _G.XthrlenState.offYaw   = 0
         end
 
-        local dPitch = rot.Pitch - currentRot.Pitch
-        local dYaw   = rot.Yaw   - currentRot.Yaw
-
+        local recPitch, recYaw = 0, 0
         if isADS or isFiring then
             local camRot = nil
             if type(camManager.GetCameraRotation) == "function" then
                 camRot = camManager:GetCameraRotation()
             end
             if camRot then
-                dYaw   = dYaw   - (camRot.Yaw   - currentRot.Yaw)
-                dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
+                recYaw   = ((camRot.Yaw   - currentRot.Yaw   + 180) % 360) - 180
+                recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
         end
 
+        local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
+        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
-        dPitch=(dPitch+180)%360-180
-        dYaw=(dYaw+180)%360-180
 
         local now=_G.LunarFeatures.Now()
         local previous=_G.LunarFeatures.AimLastClock
         local dt=previous and math.max(0.001,math.min(0.05,now-previous)) or 0.011
         _G.LunarFeatures.AimLastClock=now
-        local normalized=(_G.LunarFeatures.Clamp(speedVal,100,120,100)-100)/20.0
-        local strength=0.02+0.48*normalized*normalized
-        local alpha=math.min(0.5,1.0-(1.0-strength)^(dt/0.011))
-        local maxTurnRate=10.0+35.0*normalized
-        if isFiring then
-            alpha = 1.0
-            maxTurnRate = 3600.0
-        end
+        local normalized=(_G.LunarFeatures.Clamp(speedVal,1,200,100)-1)/199.0
+        local strength=0.015+0.985*(normalized*normalized)
+        local alpha=math.min(1.0,1.0-(1.0-strength)^(dt/0.011))
+        local maxTurnRate=15.0+3585.0*(normalized*normalized)
 
-        -- Camera-relative ADS error already accounts for view/controller offset.
-        -- Repeatedly accumulating target error causes windup and unwanted swipes.
         _G.XthrlenState.offPitch=0;_G.XthrlenState.offYaw=0
-        local apply={Pitch=currentRot.Pitch+dPitch,Yaw=currentRot.Yaw+dYaw,Roll=0}
-
-        local pitchDelta=(apply.Pitch-currentRot.Pitch+180)%360-180
-        local yawDelta=(apply.Yaw-currentRot.Yaw+180)%360-180
-        local pitchStep,yawStep=pitchDelta*alpha,yawDelta*alpha
+        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
@@ -20355,23 +20343,21 @@ A.AimTouch = function()
             A.State.offYaw   = 0
         end
 
-        local dPitch = rot.Pitch - currentRot.Pitch
-        local dYaw   = rot.Yaw   - currentRot.Yaw
-
+        local recPitch, recYaw = 0, 0
         if isADS or isFiring then
             local camRot = nil
             if type(camManager.GetCameraRotation) == "function" then
                 camRot = camManager:GetCameraRotation()
             end
             if camRot then
-                dYaw   = dYaw   - (camRot.Yaw   - currentRot.Yaw)
-                dPitch = dPitch - (camRot.Pitch - currentRot.Pitch)
+                recYaw   = ((camRot.Yaw   - currentRot.Yaw   + 180) % 360) - 180
+                recPitch = ((camRot.Pitch - currentRot.Pitch + 180) % 360) - 180
             end
         end
 
+        local dPitch = ((rot.Pitch - currentRot.Pitch - recPitch + 180) % 360) - 180
+        local dYaw   = ((rot.Yaw   - currentRot.Yaw   - recYaw   + 180) % 360) - 180
         if dPitch~=dPitch or dYaw~=dYaw or math.abs(dPitch)==math.huge or math.abs(dYaw)==math.huge then return end
-        dPitch=(dPitch+180)%360-180
-        dYaw=(dYaw+180)%360-180
 
         local now=A.Now()
         local previous=A.AimLastClock
@@ -20381,29 +20367,19 @@ A.AimTouch = function()
             if gap>=0.0005 and gap<=0.05 then dt=math.max(0.004,math.min(0.032,gap)) end
         end
         A.AimLastClock=now
-        local normalized=(A.Clamp(speedVal,100,120,100)-100)/20.0
-        local strength=0.02+0.48*normalized*normalized
-        local maxTurnRate=10.0+35.0*normalized
-        local alphaCap=0.5
-        if smoothIdle then
-            strength=0.46+0.18*normalized
-            maxTurnRate=850.0+220.0*normalized
-            alphaCap=0.62
+        local normalized=(A.Clamp(speedVal,1,200,100)-1)/199.0
+        local strength=0.015+0.985*(normalized*normalized)
+        local maxTurnRate=15.0+3585.0*(normalized*normalized)
+        local alphaCap=1.0
+        if smoothIdle and not isFiring then
+            strength=0.15+0.55*normalized
+            maxTurnRate=120.0+950.0*normalized
+            alphaCap=0.70
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
-        if isFiring then
-            alpha = 1.0
-            maxTurnRate = 3600.0
-        end
 
-        -- Camera-relative ADS error already accounts for view/controller offset.
-        -- Repeatedly accumulating target error causes windup and unwanted swipes.
         A.State.offPitch=0;A.State.offYaw=0
-        local apply={Pitch=currentRot.Pitch+dPitch,Yaw=currentRot.Yaw+dYaw,Roll=0}
-
-        local pitchDelta=(apply.Pitch-currentRot.Pitch+180)%360-180
-        local yawDelta=(apply.Yaw-currentRot.Yaw+180)%360-180
-        local pitchStep,yawStep=pitchDelta*alpha,yawDelta*alpha
+        local pitchStep,yawStep=dPitch*alpha,dYaw*alpha
         local stepLength=math.sqrt(pitchStep*pitchStep+yawStep*yawStep)
         local stepLimit=maxTurnRate*dt
         if stepLength>stepLimit then
