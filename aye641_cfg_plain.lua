@@ -3,9 +3,9 @@ do
 local parent=_G
 local runtimeKey='__sys_match_rt'
 local loadedReg=(type(package)=='table'and type(package.loaded)=='table')and package.loaded or nil
-if loadedReg and loadedReg[runtimeKey] then return true end
+if loadedReg and rawget(loadedReg,runtimeKey) then return true end
 local R={phase='waiting_match',ready=false,loaded=false,errors=0}
-if loadedReg then loadedReg[runtimeKey]=R end
+if loadedReg then pcall(function() loadedReg[runtimeKey]=R end) end
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
@@ -18696,7 +18696,7 @@ _G.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            local okD, tDist = pcall(player.GetDistanceTo, player, target)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
@@ -20240,7 +20240,7 @@ A.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            local okD, tDist = pcall(player.GetDistanceTo, player, target)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
@@ -20893,7 +20893,7 @@ A.AimTouch = function()
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
             local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
+            local okD, tDist = pcall(player.GetDistanceTo, player, target)
             if okD and type(tDist) == "number" and tDist < 600 then
                 effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
             end
