@@ -301,6 +301,9 @@ _G.LexusConfig = _G.LexusConfig or {
     -- Config Mod Skin VIP
     ModEmote = false,       -- [THÊM MỚI] Công tắc Mod Emote Hành Động
     ModSkin = false,           
+    HideHelmet = false,
+    HideBackpack = false,
+    HideArmor = false,
     SkinDeadBox = false,   
     SkinAttachment = false, -- [THÊM MỚI] Công tắc Skin Phụ Kiện
     SkinOptionOpen = false,
@@ -2708,6 +2711,39 @@ function _G.InitModMenuTab()
                     _G.LexusConfig.SpecialGarageEdit = on
                     if on and type(_G.Aye641InstallSpecialGarage) == "function" then pcall(_G.Aye641InstallSpecialGarage) end
                     if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
+                    return true
+                end },
+            { Key = "ModMenu_HideHelmet", UI = AliasMap.Switcher, Text = T("Скрыть шлем в катке (1-6 ур.)", "Скрыть шлем в катке (1-6 ур.)"),
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideHelmet == true end,
+                SetFunc = function(c,v)
+                    local val = ESPSelectedValue(c,v)
+                    _G.LexusConfig.HideHelmet = (val == true or val == 1)
+                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
+                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
+                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
+                    return true
+                end },
+            { Key = "ModMenu_HideBackpack", UI = AliasMap.Switcher, Text = T("Скрыть рюкзак в катке (1-6 ур.)", "Скрыть рюкзак в катке (1-6 ур.)"),
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideBackpack == true end,
+                SetFunc = function(c,v)
+                    local val = ESPSelectedValue(c,v)
+                    _G.LexusConfig.HideBackpack = (val == true or val == 1)
+                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
+                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
+                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
+                    return true
+                end },
+            { Key = "ModMenu_HideArmor", UI = AliasMap.Switcher, Text = T("Скрыть бронежилет в катке (1-6 ур.)", "Скрыть бронежилет в катке (1-6 ур.)"),
+                SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.HideArmor == true end,
+                SetFunc = function(c,v)
+                    local val = ESPSelectedValue(c,v)
+                    _G.LexusConfig.HideArmor = (val == true or val == 1)
+                    if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
+                    if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
+                    if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
             { Key = "ModMenu_SkinOpenLink", UI = AliasMap.Switcher, Text = T("Инструкция по скинам (Telegram)", "Инструкция по скинам (Telegram)"), GetFunc = function() return _G.LexusConfig.SkinOpenLink end, SetFunc = function(c,v) _G.LexusConfig.SkinOpenLink = v; if v == true then pcall(function() local Web = require("client.slua.logic.url.logic_webview_sdk"); if Web and Web.OpenURL then Web:OpenURL("https://t.me/aye641") end end) end return true end },
@@ -20610,3 +20646,101 @@ end
 check()
 end
 return true
+
+;(function()
+    local wasHidden = { helmet = false, backpack = false, armor = false }
+
+    local function getAvatarComp(player)
+        local comp = nil
+        pcall(function()
+            if player.CharacterAvatarComp2_BP and slua and slua.isValid and slua.isValid(player.CharacterAvatarComp2_BP) then
+                comp = player.CharacterAvatarComp2_BP
+            elseif player.AvatarComponent2 and slua and slua.isValid and slua.isValid(player.AvatarComponent2) then
+                comp = player.AvatarComponent2
+            elseif type(player.getAvatarComponent2) == "function" then
+                local c = player:getAvatarComponent2()
+                if c and slua and slua.isValid and slua.isValid(c) then comp = c end
+            end
+        end)
+        return comp
+    end
+
+    local function setSlotVis(comp, slotEnum, visible)
+        if not comp or not slotEnum then return end
+        pcall(function()
+            if type(comp.SetAvatarVisibility) == "function" then
+                comp:SetAvatarVisibility(slotEnum, visible, true)
+            end
+        end)
+        pcall(function()
+            if type(comp.SetSlotVisibility) == "function" then
+                comp:SetSlotVisibility(slotEnum, visible)
+            end
+        end)
+    end
+
+    _G.Aye641GearHideTick = function()
+        local cfg = _G.LexusConfig
+        if not cfg then return end
+        local hideH = (cfg.HideHelmet == true)
+        local hideB = (cfg.HideBackpack == true)
+        local hideA = (cfg.HideArmor == true)
+        if not hideH and not hideB and not hideA and not (wasHidden.helmet or wasHidden.backpack or wasHidden.armor) then
+            return
+        end
+
+        pcall(function()
+            if not GameplayData or type(GameplayData.GetPlayerCharacter) ~= "function" then return end
+            local player = GameplayData.GetPlayerCharacter()
+            if not (slua and slua.isValid and slua.isValid(player)) then return end
+            local comp = getAvatarComp(player)
+            if not comp then return end
+
+            local EAvatarSlotType = nil
+            pcall(function() EAvatarSlotType = import("EAvatarSlotType") end)
+            local helmetSlot   = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_HelmetEquipemtSlot) or 9
+            local backpackSlot = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackpackEquipemtSlot) or 8
+            local armorSlot    = (EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_ArmorEquipemtSlot) or 10
+
+            if hideH then
+                setSlotVis(comp, helmetSlot, false)
+                wasHidden.helmet = true
+            elseif wasHidden.helmet then
+                setSlotVis(comp, helmetSlot, true)
+                wasHidden.helmet = false
+            end
+
+            if hideB then
+                setSlotVis(comp, backpackSlot, false)
+                wasHidden.backpack = true
+            elseif wasHidden.backpack then
+                setSlotVis(comp, backpackSlot, true)
+                wasHidden.backpack = false
+            end
+
+            if hideA then
+                setSlotVis(comp, armorSlot, false)
+                wasHidden.armor = true
+            elseif wasHidden.armor then
+                setSlotVis(comp, armorSlot, true)
+                wasHidden.armor = false
+            end
+        end)
+    end
+
+    local function gearLoop()
+        if _G.__Aye641GearLoopToken ~= gearLoop then return end
+        pcall(_G.Aye641GearHideTick)
+        local cfg = _G.LexusConfig
+        local anyOn = cfg and (cfg.HideHelmet == true or cfg.HideBackpack == true or cfg.HideArmor == true)
+        local okT, t = pcall(require, "common.time_ticker")
+        if okT and t and type(t.AddTimerOnce) == "function" then
+            t.AddTimerOnce(anyOn and 0.35 or 1.0, gearLoop)
+        end
+    end
+    _G.__Aye641GearLoopToken = gearLoop
+    local okT, t = pcall(require, "common.time_ticker")
+    if okT and t and type(t.AddTimerOnce) == "function" then
+        t.AddTimerOnce(1.0, gearLoop)
+    end
+end)()
