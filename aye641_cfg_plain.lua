@@ -18366,8 +18366,31 @@ _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
     return {X = loc.X, Y = loc.Y, Z = loc.Z + zOff}
 end
 
+_G.Aye641IsSingleFireMode = function(weapon)
+    if not (slua and slua.isValid and slua.isValid(weapon)) then return false end
+    local single = false
+    pcall(function()
+        local mode = weapon.CurrentWeaponShootMode
+        if mode == nil then mode = weapon.ShootMode end
+        if mode == nil then mode = weapon.FireMode end
+        if mode == nil and weapon.ShootWeaponEntityComp and slua.isValid(weapon.ShootWeaponEntityComp) then
+            local comp = weapon.ShootWeaponEntityComp
+            mode = comp.CurrentFireMode
+            if mode == nil then mode = comp.ShootMode end
+            if mode == nil then mode = comp.FireMode end
+        end
+        if type(mode) == "number" then
+            single = (mode == 0)
+        elseif type(mode) == "string" then
+            single = mode:lower():find("single", 1, true) ~= nil
+        end
+    end)
+    return single
+end
+
 _G.Aye641ClassifyWeapon = function(weapon)
     local isShotgun, isSniper, isMortar = false, false, false
+    local isDMR = false
     if not (slua and slua.isValid and slua.isValid(weapon)) then return isShotgun, isSniper, isMortar end
     local wID = 0
     local wName = ""
@@ -18394,19 +18417,27 @@ _G.Aye641ClassifyWeapon = function(weapon)
         isMortar = true
     end
 
-    -- Check Snipers & DMRs first (includes Metro Royale dual-attribute DMRs like Mk14 1030701/103007/1030007)
-    if (wID >= 1030000 and wID < 1040000)
+    -- DMRs: Sniper Aim ONLY on Single-fire mode; Regular Aim on Auto/Burst
+    local isDmrId = (wID == 103004 or wID == 103005 or wID == 103006 or wID == 103007 or wID == 103009 or wID == 103010 or wID == 103013 or wID == 103014)
+        or (wID == 1030004 or wID == 1030005 or wID == 1030006 or wID == 1030007 or wID == 1030009 or wID == 1030010 or wID == 1030013 or wID == 1030014 or wID == 1030701)
+    if isDmrId
+        or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
+        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true) or wLower:find("qbu", 1, true)
+        or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true) or wLower:find("dmr", 1, true) then
+        isDMR = true
+        if _G.Aye641IsSingleFireMode(weapon) then
+            isSniper = true
+        end
+    elseif (wID >= 1030000 and wID < 1040000)
         or (wID >= 103000 and wID < 104000)
         or wLower:find("kar98", 1, true) or wLower:find("m24", 1, true) or wLower:find("awm", 1, true) or wLower:find("mosin", 1, true)
-        or wLower:find("win94", 1, true) or wLower:find("amr", 1, true) or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
-        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true) or wLower:find("qbu", 1, true)
-        or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true) or wLower:find("dsr", 1, true)
-        or wLower:find("m200", 1, true) or wLower:find("dmr", 1, true) or wLower:find("sniper", 1, true) then
+        or wLower:find("win94", 1, true) or wLower:find("amr", 1, true) or wLower:find("dsr", 1, true)
+        or wLower:find("m200", 1, true) or wLower:find("sniper", 1, true) then
         isSniper = true
     end
 
     -- Shotguns only (104xxxx / 104xxx), never override DMR/Sniper or Mortar
-    if not isSniper and not isMortar then
+    if not isSniper and not isDMR and not isMortar then
         if (wID >= 1040000 and wID < 1050000)
             or (wID >= 104000 and wID < 105000)
             or wName:find("S686") or wName:find("S1897") or wName:find("S12")
@@ -18725,8 +18756,16 @@ _G.AimTouch = function()
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
         end
 
-        local currentMaxDist = maxDistMeters * 100 
-        local enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
+        local currentMaxDist = maxDistMeters * 100
+        local aimClockV1 = _G.LunarFeatures.Now()
+        local scanCacheV1 = _G.AimTouchTargetCache
+        local enemies
+        if scanCacheV1 and scanCacheV1.range == currentMaxDist and aimClockV1 >= scanCacheV1.time and (aimClockV1 - scanCacheV1.time) < 0.05 then
+            enemies = scanCacheV1.enemies
+        else
+            enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
+            if enemies and #enemies > 0 then _G.AimTouchTargetCache = { time = aimClockV1, enemies = enemies, range = currentMaxDist } else _G.AimTouchTargetCache = nil end
+        end
         if not enemies or #enemies == 0 then return end
         
         if not AimV2 then pcall(function() AimV2 = import("Vector2D") end) end
@@ -20315,12 +20354,12 @@ A.AimTouch = function()
         local aimClock=A.Now()
         local enemies
         local scanCache=A.TargetCache
-        if smoothIdle and scanCache and scanCache.range==currentMaxDist
-            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
+        if scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.05 then
             enemies=scanCache.enemies
         else
             enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+            if enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} else A.TargetCache=nil end
         end
         if not enemies or #enemies == 0 then return end
         
