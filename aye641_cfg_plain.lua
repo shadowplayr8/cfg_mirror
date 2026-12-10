@@ -18367,29 +18367,18 @@ _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
 end
 
 _G.Aye641IsSingleFireMode = function(weapon)
-    if not weapon then return false end
+    if not (slua and slua.isValid and slua.isValid(weapon)) then return false end
     local single = false
     pcall(function()
-        local mode = nil
-        if type(weapon.GetCurrentShootMode) == "function" then
-            mode = weapon:GetCurrentShootMode()
-        elseif weapon.CurrentWeaponShootMode ~= nil then
-            mode = weapon.CurrentWeaponShootMode
-        elseif weapon.ShootMode ~= nil then
-            mode = weapon.ShootMode
-        elseif weapon.FireMode ~= nil then
-            mode = weapon.FireMode
-        elseif weapon.ShootWeaponEntityComp then
+        local mode = weapon.CurrentWeaponShootMode
+        if mode == nil then mode = weapon.ShootMode end
+        if mode == nil then mode = weapon.FireMode end
+        if mode == nil and weapon.ShootWeaponEntityComp then
             local comp = weapon.ShootWeaponEntityComp
             mode = comp.CurrentFireMode or comp.ShootMode or comp.FireMode
         end
         if type(mode) == "number" then
-            local esm = UEnums and (UEnums.EWeaponShootMode or UEnums.EShootMode or UEnums.EFireMode)
-            if esm and (esm.Single ~= nil or esm.SingleShot ~= nil) then
-                single = (mode == (esm.Single or esm.SingleShot))
-            else
-                single = (mode == 0)
-            end
+            single = (mode == 0)
         elseif type(mode) == "string" then
             single = mode:lower():find("single", 1, true) ~= nil
         end
@@ -18474,83 +18463,32 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         prefPos = headPos
     end
 
-    local FV = _G.Aye641FVector
-    if not FV then
-        FV = _G.FVector or _G.Vector
-        if not FV and type(import) == "function" then
-            for _, nm in ipairs({"Vector", "FVector"}) do
-                local okV, mV = pcall(import, nm)
-                if okV and mV then FV = mV; break end
-            end
-        end
-        _G.Aye641FVector = FV
-    end
-
     local function toVec(x, y, z)
-        if FV then
-            local okV, res = pcall(FV, x, y, z)
-            if okV and res then return res end
-        end
         if type(g_vipserver_ESPV3) == "function" then
             return g_vipserver_ESPV3(x, y, z)
         end
         return { X = x, Y = y, Z = z }
     end
 
-    -- Eye/lean-aware origin list (never from pelvis/groin; checks leaned head, Scope socket, and camera)
-    local origins = {}
-    pcall(function()
-        local pHead = _G.Aye641GetBonePos(player, "head", 1)
-        if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
-            pHead = _G.Aye641GetBonePos(player, "Head", 1)
-        end
-        if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
-            -- Eye level & leaned crown level
-            origins[#origins + 1] = toVec(pHead.X, pHead.Y, pHead.Z + 8.0)
-            origins[#origins + 1] = toVec(pHead.X, pHead.Y, pHead.Z + 14.0)
-            -- Lateral lean/peek eye offsets perpendicular to target sightline
-            local dx = headPos.X - pHead.X
-            local dy = headPos.Y - pHead.Y
-            local h = math.sqrt(dx * dx + dy * dy)
-            if h > 1e-3 then
-                local rx, ry = -dy / h, dx / h
-                origins[#origins + 1] = toVec(pHead.X + rx * 18.0, pHead.Y + ry * 18.0, pHead.Z + 8.0)
-                origins[#origins + 1] = toVec(pHead.X - rx * 18.0, pHead.Y - ry * 18.0, pHead.Z + 8.0)
-            end
-        end
-
-        local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
-        if not w and player and type(player.GetCurrentShootWeapon) == "function" then
-            w = player:GetCurrentShootWeapon()
-        end
-        if w and type(w.GetSocketLocation) == "function" then
-            local okS, sp = pcall(w.GetSocketLocation, w, "Scope")
-            if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
-                origins[#origins + 1] = toVec(sp.X, sp.Y, sp.Z)
-            end
-        end
-    end)
-
-    if camLoc then
-        origins[#origins + 1] = toVec(camLoc.X, camLoc.Y, camLoc.Z)
-    end
-    origins[#origins + 1] = toVec(0, 0, 0)
-
-    -- Head-only visibility check using safe native LineOfSightTo (bAlternateChecks=true)
     local visible = false
     if pc and type(pc.LineOfSightTo) == "function" then
-        for _, viewPt in ipairs(origins) do
-            local okL, resL = pcall(pc.LineOfSightTo, pc, target, viewPt, true)
-            if okL and resL == true then
-                visible = true
-                break
+        -- 1. Check from local player's eyes/head (handles leaning behind cover)
+        pcall(function()
+            local pHead = _G.Aye641GetBonePos(player, "head", 1)
+            if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
+                local okE, resE = pcall(pc.LineOfSightTo, pc, target, toVec(pHead.X, pHead.Y, pHead.Z + 10.0), true)
+                if okE and resE == true then visible = true end
             end
+        end)
+        -- 2. Check from camera location
+        if not visible and camLoc then
+            local okC, resC = pcall(pc.LineOfSightTo, pc, target, toVec(camLoc.X, camLoc.Y, camLoc.Z), true)
+            if okC and resC == true then visible = true end
         end
+        -- 3. Default engine LineOfSightTo fallback
         if not visible then
             local ok1, res1 = pcall(pc.LineOfSightTo, pc, target)
-            if ok1 and res1 == true then
-                visible = true
-            end
+            if ok1 and res1 == true then visible = true end
         end
     end
 
