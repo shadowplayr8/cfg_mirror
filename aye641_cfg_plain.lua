@@ -18410,12 +18410,28 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- When leaning/peeking behind cover, check from both camLoc and player's leaned head bone
+    -- When leaning/peeking behind cover, check from camLoc, leaned head bone, and weapon muzzle/scope
     local eyeOrigins = { camLoc }
     pcall(function()
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
             eyeOrigins[#eyeOrigins + 1] = pHead
+        end
+        local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
+        if not w and player and type(player.GetCurrentShootWeapon) == "function" then
+            w = player:GetCurrentShootWeapon()
+        end
+        if w and type(w.GetSocketLocation) == "function" then
+            for _, sName in ipairs({"Muzzle", "Scope"}) do
+                local okS, sp = pcall(w.GetSocketLocation, w, sName)
+                if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
+                    eyeOrigins[#eyeOrigins + 1] = sp
+                end
+            end
+        end
+        local handR = _G.Aye641GetBonePos(player, "hand_r", 2)
+        if handR and (handR.X ~= 0 or handR.Y ~= 0 or handR.Z ~= 0) then
+            eyeOrigins[#eyeOrigins + 1] = handR
         end
     end)
 
@@ -18478,28 +18494,36 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             return true, headPos
         end
 
-        local visPts = {}
         for idx = 2, #probes do
             if isPointVisible(probes[idx]) then
-                visPts[#visPts + 1] = probes[idx]
+                return true, probes[idx]
             end
-        end
-        if #visPts > 0 then
-            local sx, sy, sz = 0, 0, 0
-            for i = 1, #visPts do
-                sx = sx + visPts[i].X
-                sy = sy + visPts[i].Y
-                sz = sz + visPts[i].Z
-            end
-            return true, { X = sx / #visPts, Y = sy / #visPts, Z = sz / #visPts }
         end
     end
 
-    -- 3. If head is covered, fall back to whichever body/limb bone is visible
-    for _, bName in ipairs({"spine_03", "spine_02", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
+    -- 3. If head is covered, fall back to whichever body/limb bone or visible edge is exposed
+    local refX, refY = camLoc.X, camLoc.Y
+    local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
+    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
-        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
-            return true, bp
+        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
+            if isPointVisible(bp) then
+                return true, bp
+            end
+            local bdx = bp.X - refX
+            local bdy = bp.Y - refY
+            local bhor = math.sqrt(bdx * bdx + bdy * bdy)
+            local brx = (bhor > 1e-3) and (-bdy / bhor) or 1.0
+            local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
+            local offsets = torsoBones[bName]
+                and { {12, 0}, {-12, 0}, {18, 0}, {-18, 0}, {0, 8} }
+                or  { {6, 0}, {-6, 0} }
+            for _, off in ipairs(offsets) do
+                local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
+                if isPointVisible(edgePt) then
+                    return true, edgePt
+                end
+            end
         end
     end
 
@@ -18585,7 +18609,7 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
 
     -- Distance-based downward recoil compensation relative to the selected bone
     local distM = distCm / 100.0
-    local zOffset = math.min(500.0, (distM * 0.35) + (distM * distM * 0.0040))
+    local zOffset = math.min(500.0, (distM * 0.35) + (distM * distM * 0.0020))
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
