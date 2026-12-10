@@ -18431,8 +18431,41 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         prefPos = headPos
     end
 
-    local ksl = KismetSystemLibrary
-    local canTrace = (ksl ~= nil and type(ksl.LineTraceSingle) == "function" and type(HitResult) == "function")
+    local ksl = _G.Aye641KSL
+    if not ksl then
+        ksl = UKismetSystemLibrary or KismetSystemLibrary
+        if not ksl and type(import) == "function" then
+            local okK, mK = pcall(import, "KismetSystemLibrary")
+            if okK and mK then ksl = mK end
+        end
+        _G.Aye641KSL = ksl
+    end
+
+    local HR = _G.Aye641HitResult
+    if not HR then
+        HR = _G.HitResult or _G.FHitResult
+        if not HR and type(import) == "function" then
+            for _, nm in ipairs({"HitResult", "FHitResult"}) do
+                local okH, mH = pcall(import, nm)
+                if okH and mH then HR = mH; break end
+            end
+        end
+        _G.Aye641HitResult = HR
+    end
+
+    local FV = _G.Aye641FVector
+    if not FV then
+        FV = _G.FVector or _G.Vector
+        if not FV and type(import) == "function" then
+            for _, nm in ipairs({"Vector", "FVector"}) do
+                local okV, mV = pcall(import, nm)
+                if okV and mV then FV = mV; break end
+            end
+        end
+        _G.Aye641FVector = FV
+    end
+
+    local canTrace = (ksl ~= nil and type(ksl.LineTraceSingle) == "function" and HR ~= nil)
     local world = nil
     local traceCh = nil
     local ignoreArr = nil
@@ -18441,6 +18474,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         pcall(function()
             world = (player and type(player.GetWorld) == "function" and player:GetWorld())
                 or (pc and type(pc.GetWorld) == "function" and pc:GetWorld())
+                or (slua and type(slua.getWorld) == "function" and slua.getWorld())
             local ett = UEnums and UEnums.ETraceTypeQuery
             if ett then
                 traceCh = ett.TraceTypeQuery1 or ett.TraceTypeQuery_Visibility or ett.Visibility or ett[1]
@@ -18463,10 +18497,25 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     end
 
     local function toVec(v)
-        if type(FVector) == "function" then
-            return FVector(v.X, v.Y, v.Z)
+        if FV then
+            local okV, res = pcall(FV, v.X, v.Y, v.Z)
+            if okV and res then return res end
+        end
+        if type(g_vipserver_ESPV3) == "function" then
+            return g_vipserver_ESPV3(v.X, v.Y, v.Z)
         end
         return v
+    end
+
+    local function isActorRelated(act, ownerActor)
+        if not act or not ownerActor then return false end
+        if act == ownerActor then return true end
+        local okRel, rel = pcall(function()
+            if type(act.GetOwner) == "function" and act:GetOwner() == ownerActor then return true end
+            if type(act.GetAttachParentActor) == "function" and act:GetAttachParentActor() == ownerActor then return true end
+            return false
+        end)
+        return okRel and rel == true
     end
 
     -- When leaning/peeking behind cover, check from camLoc, eye-level leaned head, and Scope (only if Scope isn't clipped through a wall from head)
@@ -18487,9 +18536,16 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
                 local scopeClear = true
                 if canTrace and eyeHead then
-                    local hScope = HitResult()
-                    local blocked = ksl.LineTraceSingle(world, toVec(eyeHead), toVec(sp), traceCh, false, ignoreArr, 0, hScope, true)
-                    if blocked then scopeClear = false end
+                    local okHS, hScope = pcall(HR)
+                    if okHS and hScope then
+                        local blocked = ksl.LineTraceSingle(world, toVec(eyeHead), toVec(sp), traceCh, true, ignoreArr, 0, hScope, true)
+                        if blocked then
+                            local hAct = (type(hScope.GetActor) == "function" and hScope:GetActor()) or hScope.Actor or nil
+                            if not isActorRelated(hAct, player) then
+                                scopeClear = false
+                            end
+                        end
+                    end
                 end
                 if scopeClear then
                     eyeOrigins[#eyeOrigins + 1] = sp
@@ -18504,14 +18560,15 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             local vis = false
             local okTrace = pcall(function()
                 for _, origin in ipairs(eyeOrigins) do
-                    local hit = HitResult()
-                    local gotHit = ksl.LineTraceSingle(world, toVec(origin), toVec(pt), traceCh, false, ignoreArr, 0, hit, true)
+                    local okH, hit = pcall(HR)
+                    if not okH or not hit then break end
+                    local gotHit = ksl.LineTraceSingle(world, toVec(origin), toVec(pt), traceCh, true, ignoreArr, 0, hit, true)
                     if not gotHit then
                         vis = true
                         return
                     else
                         local hitActor = (type(hit.GetActor) == "function" and hit:GetActor()) or hit.Actor or nil
-                        if hitActor == target then
+                        if isActorRelated(hitActor, target) or isActorRelated(hitActor, player) then
                             vis = true
                             return
                         end
@@ -18532,7 +18589,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return true, prefPos, selBoneName
     end
 
-    -- 2. Probe 5 points on Head (center, left/right +-6.5cm, top +5.5cm, chin -4.0cm)
+    -- 2. Probe Head thoroughly (center, sides up to +-9.5cm, top/helmet +10cm, chin -4cm, diagonals)
     if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
         local dx = headPos.X - camLoc.X
         local dy = headPos.Y - camLoc.Y
@@ -18546,11 +18603,14 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             { X = headPos.X - rx * 3.5, Y = headPos.Y - ry * 3.5, Z = headPos.Z },
             { X = headPos.X + rx * 7.0, Y = headPos.Y + ry * 7.0, Z = headPos.Z },
             { X = headPos.X - rx * 7.0, Y = headPos.Y - ry * 7.0, Z = headPos.Z },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 3.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 6.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 3.5 },
-            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 4.5 },
-            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 4.5 },
+            { X = headPos.X + rx * 9.5, Y = headPos.Y + ry * 9.5, Z = headPos.Z },
+            { X = headPos.X - rx * 9.5, Y = headPos.Y - ry * 9.5, Z = headPos.Z },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 4.0 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 7.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 10.0 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 4.0 },
+            { X = headPos.X + rx * 5.0, Y = headPos.Y + ry * 5.0, Z = headPos.Z + 5.5 },
+            { X = headPos.X - rx * 5.0, Y = headPos.Y - ry * 5.0, Z = headPos.Z + 5.5 },
         }
 
         if isPointVisible(probes[1]) then
@@ -18564,10 +18624,10 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         end
     end
 
-    -- 3. If head is covered, fall back to whichever body/limb bone or visible edge is exposed
+    -- 3. If head is covered, fall back to whichever neck/torso/limb bone or tiniest visible edge is exposed
     local refX, refY = camLoc.X, camLoc.Y
-    local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
-    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
+    local torsoBones = { neck_01 = true, spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
+    for _, bName in ipairs({"neck_01", "clavicle_l", "clavicle_r", "spine_03", "spine_02", "spine_01", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
         if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
             if isPointVisible(bp) then
@@ -18579,8 +18639,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             local brx = (bhor > 1e-3) and (-bdy / bhor) or 1.0
             local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
             local offsets = torsoBones[bName]
-                and { {12, 0}, {-12, 0}, {18, 0}, {-18, 0}, {0, 8} }
-                or  { {6, 0}, {-6, 0} }
+                and { {8, 0}, {-8, 0}, {15, 0}, {-15, 0}, {22, 0}, {-22, 0}, {0, 8}, {0, -8} }
+                or  { {5, 0}, {-5, 0}, {10, 0}, {-10, 0}, {0, 5}, {0, -5} }
             for _, off in ipairs(offsets) do
                 local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
                 if isPointVisible(edgePt) then
@@ -19049,88 +19109,103 @@ local CreditTextWidget = nil
 local RightTextWidget = nil
 
 local function CreateCreditText()
-  -- ---------- LEFT TEXT (TG) - RED STYLISH ----------
-  if not (CreditTextWidget and slua.isValid(CreditTextWidget)) then
-    pcall(function()
-      local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock")
-      if not txt or not slua.isValid(txt) then return end
+  local wl = import("WidgetLayoutLibrary")
+  local LC = _G.FLinearColor or import("LinearColor")
+  local SC = _G.FSlateColor
+  local V2D = _G.FVector2D or import("Vector2D")
+  local Anch = _G.FAnchors
+  local hud = nil
+  pcall(function() hud = require("game_frontend_hud") end)
 
-      local hud = require("game_frontend_hud")
-      if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
-        hud.AddToContainer(UIContainers.Top, txt, 9999)
-      end
-
-      -- Yahan brackets aur bullet change kiye hain jo game support karega
-      txt:SetText("> TELEGRAM <  |  @aye641")
-      txt:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0, 0, 1)))  -- RED
-
-      if txt.Font then
-        local font = txt.Font
-        font.Size = 10
-        font.TypefaceFontName = "Bold"
-        txt.Font = font
-      end
-
-      txt:SetShadowOffset(FVector2D(1, 1))
-      txt:SetShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.8))
-
-      local WidgetLayoutLibrary = import("WidgetLayoutLibrary")
-      if WidgetLayoutLibrary then
-        local slot = WidgetLayoutLibrary.SlotAsCanvasSlot(txt)
-        if slot then
-          slot:SetAnchors(FAnchors(0, 1, 0, 1))       -- left-bottom
-          slot:SetAlignment(FVector2D(0, 1))
-          slot:SetPosition(FVector2D(25, -45))
-          slot:SetSize(FVector2D(260, 30))            -- wide
+  local function makeBadge(nameText, textColor, accentColor, isRight, posX, posY, width)
+    local panel = CGame:NewObjectFromPath("/Script/UMG.CanvasPanel")
+    if not (panel and slua.isValid(panel)) then return nil end
+    if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
+      hud.AddToContainer(UIContainers.Top, panel, 9999)
+    end
+    if wl and wl.SlotAsCanvasSlot then
+      local slot = wl.SlotAsCanvasSlot(panel)
+      if slot then
+        if Anch then
+          slot:SetAnchors(isRight and Anch(1, 1, 1, 1) or Anch(0, 1, 0, 1))
+        end
+        if V2D then
+          slot:SetAlignment(isRight and V2D(1, 1) or V2D(0, 1))
+          slot:SetPosition(V2D(posX, posY))
+          slot:SetSize(V2D(width, 24))
         end
       end
+    end
 
-      if UEnums and UEnums.ESlateVisibility then
-        txt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+    local bg = CGame:NewObjectFromPath("/Script/UMG.Border")
+    if bg and slua.isValid(bg) then
+      panel:AddChildToCanvas(bg)
+      if LC and bg.SetBrushColor then pcall(bg.SetBrushColor, bg, LC(0.05, 0.06, 0.10, 0.70)) end
+      local bSlot = wl and wl.SlotAsCanvasSlot and wl.SlotAsCanvasSlot(bg)
+      if bSlot and V2D then bSlot:SetPosition(V2D(0, 0)); bSlot:SetSize(V2D(width, 24)) end
+      if UEnums and UEnums.ESlateVisibility then bg:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
+    end
+
+    local bar = CGame:NewObjectFromPath("/Script/UMG.Border")
+    if bar and slua.isValid(bar) then
+      panel:AddChildToCanvas(bar)
+      if accentColor and bar.SetBrushColor then pcall(bar.SetBrushColor, bar, accentColor) end
+      local barSlot = wl and wl.SlotAsCanvasSlot and wl.SlotAsCanvasSlot(bar)
+      if barSlot and V2D then
+        barSlot:SetPosition(V2D(isRight and (width - 3) or 0, 2))
+        barSlot:SetSize(V2D(3, 20))
       end
+      if UEnums and UEnums.ESlateVisibility then bar:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
+    end
 
-      CreditTextWidget = txt
+    local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock")
+    if txt and slua.isValid(txt) then
+      panel:AddChildToCanvas(txt)
+      txt:SetText(nameText)
+      pcall(function()
+        if SC and textColor then txt:SetColorAndOpacity(SC(textColor))
+        elseif textColor then txt:SetColorAndOpacity(textColor) end
+      end)
+      if txt.Font then
+        local f = txt.Font; f.Size = 9; f.TypefaceFontName = "Bold"; txt.Font = f
+      end
+      pcall(function()
+        if txt.SetShadowOffset and V2D then txt:SetShadowOffset(V2D(1, 1)) end
+        if txt.SetShadowColorAndOpacity and LC then txt:SetShadowColorAndOpacity(LC(0, 0, 0, 0.90)) end
+      end)
+      local tSlot = wl and wl.SlotAsCanvasSlot and wl.SlotAsCanvasSlot(txt)
+      if tSlot and V2D then
+        tSlot:SetPosition(V2D(isRight and 8 or 10, 3))
+        tSlot:SetSize(V2D(width - 16, 20))
+      end
+      if UEnums and UEnums.ESlateVisibility then txt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
+    end
+
+    if UEnums and UEnums.ESlateVisibility then
+      panel:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+    end
+    return panel
+  end
+
+  if not (CreditTextWidget and slua.isValid(CreditTextWidget)) then
+    pcall(function()
+      CreditTextWidget = makeBadge(
+        "TG: @aye641",
+        LC and LC(0.92, 0.94, 1.0, 0.96),
+        LC and LC(0.95, 0.25, 0.45, 0.95),
+        false, 22, -18, 128
+      )
     end)
   end
 
-  -- ---------- RIGHT TEXT (LUA PAK) - GREEN ----------
   if not (RightTextWidget and slua.isValid(RightTextWidget)) then
     pcall(function()
-      local txt2 = CGame:NewObjectFromPath("/Script/UMG.TextBlock")
-      if not txt2 or not slua.isValid(txt2) then return end
-
-      local hud = require("game_frontend_hud")
-      if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
-        hud.AddToContainer(UIContainers.Top, txt2, 9999)
-      end
-
-      -- Isme [ ] pehle se theek dikh rahe the, isliye wahi rakha hai
-      txt2:SetText("LikotarfCfg V3")
-      txt2:SetColorAndOpacity(FSlateColor(FLinearColor(0.65, 0.2, 1, 1)))  -- PURPLE
-
-      if txt2.Font then
-        local font = txt2.Font
-        font.Size = 8
-        font.TypefaceFontName = "Bold"
-        txt2.Font = font
-      end
-
-      local WidgetLayoutLibrary = import("WidgetLayoutLibrary")
-      if WidgetLayoutLibrary then
-        local slot = WidgetLayoutLibrary.SlotAsCanvasSlot(txt2)
-        if slot then
-          slot:SetAnchors(FAnchors(1, 1, 1, 1))       -- right-bottom
-          slot:SetAlignment(FVector2D(1, 1))
-          slot:SetPosition(FVector2D(-25, -45))
-          slot:SetSize(FVector2D(220, 30))
-        end
-      end
-
-      if UEnums and UEnums.ESlateVisibility then
-        txt2:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-      end
-
-      RightTextWidget = txt2
+      RightTextWidget = makeBadge(
+        "LikotarfCfg V3",
+        LC and LC(0.84, 0.72, 1.0, 0.98),
+        LC and LC(0.68, 0.28, 1.0, 0.95),
+        true, -22, -18, 138
+      )
     end)
   end
 end
@@ -19454,13 +19529,19 @@ function E.CrosshairTick()
  if S.SmallCrosshair and ppm and ppm.InitESPCanvas() and size then
   if not valid(root)or E.crosshairParent~=ppm.ESPCanvas then
    if valid(root)then root:RemoveFromParent()end
-   root=widget("CanvasPanel",ppm.ESPCanvas,0,0,8,8);E.crosshair=root;E.crosshairParent=ppm.ESPCanvas
+   root=widget("CanvasPanel",ppm.ESPCanvas,0,0,14,14);E.crosshair=root;E.crosshairParent=ppm.ESPCanvas
    root:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-   for _,r in ipairs({{0,3,8,1},{3,0,1,8}})do
-    local b=widget("Border",root,r[1],r[2],r[3],r[4]);b:SetBrushColor(import("LinearColor")(1,1,1,0.95));b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   local outline=import("LinearColor")(0,0,0,0.75)
+   local fg=import("LinearColor")(1,1,1,0.96)
+   for _,r in ipairs({{0,5.5,5,3},{9,5.5,5,3},{5.5,0,3,5},{5.5,9,3,5}})do
+    local ob=widget("Border",root,r[1],r[2],r[3],r[4]);ob:SetBrushColor(outline);ob:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    end
+   for _,r in ipairs({{1,6.25,3.5,1.5},{9.5,6.25,3.5,1.5},{6.25,1,1.5,3.5},{6.25,9.5,1.5,3.5}})do
+    local b=widget("Border",root,r[1],r[2],r[3],r[4]);b:SetBrushColor(fg);b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   end
+   local dot=widget("Border",root,6,6,2,2);dot:SetBrushColor(fg);dot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
   end
-  root.Slot:SetPosition(V2(size.X/(2*scale)-4,size.Y/(2*scale)-4));root.Slot:SetZOrder(9400)
+  root.Slot:SetPosition(V2(size.X/(2*scale)-7,size.Y/(2*scale)-7));root.Slot:SetZOrder(9400)
   root:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
  else
   if valid(root)then root:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end
@@ -19470,16 +19551,21 @@ function E.CrosshairTick()
  if S.PurpleCrosshair and ppm and ppm.InitESPCanvas() and size then
   if not valid(pRoot)or E.purpleCrosshairParent~=ppm.ESPCanvas then
    if valid(pRoot)then pRoot:RemoveFromParent()end
-   pRoot=widget("CanvasPanel",ppm.ESPCanvas,0,0,22,22);E.purpleCrosshair=pRoot;E.purpleCrosshairParent=ppm.ESPCanvas
+   pRoot=widget("CanvasPanel",ppm.ESPCanvas,0,0,24,24);E.purpleCrosshair=pRoot;E.purpleCrosshairParent=ppm.ESPCanvas
    pRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-   local neon=import("LinearColor")(0.76,0.22,1.0,0.96)
-   local core=import("LinearColor")(0.94,0.75,1.0,1.0)
-   for _,r in ipairs({{2,10,5,2},{15,10,5,2},{10,2,2,5},{10,15,2,5}})do
+   local shadow=import("LinearColor")(0.04,0.02,0.08,0.72)
+   local neon=import("LinearColor")(0.76,0.28,1.0,0.98)
+   local core=import("LinearColor")(0.96,0.88,1.0,1.0)
+   for _,r in ipairs({{1,10.5,7,3},{16,10.5,7,3},{10.5,1,3,7},{10.5,16,3,7}})do
+    local sb=widget("Border",pRoot,r[1],r[2],r[3],r[4]);sb:SetBrushColor(shadow);sb:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   end
+   for _,r in ipairs({{2,11.1,5.5,1.8},{16.5,11.1,5.5,1.8},{11.1,2,1.8,5.5},{11.1,16.5,1.8,5.5}})do
     local b=widget("Border",pRoot,r[1],r[2],r[3],r[4]);b:SetBrushColor(neon);b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    end
-   local dot=widget("Border",pRoot,9.5,9.5,3,3);dot:SetBrushColor(core);dot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   local dotBg=widget("Border",pRoot,10,10,4,4);dotBg:SetBrushColor(shadow);dotBg:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   local dot=widget("Border",pRoot,10.8,10.8,2.4,2.4);dot:SetBrushColor(core);dot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
   end
-  pRoot.Slot:SetPosition(V2(size.X/(2*scale)-11,size.Y/(2*scale)-11));pRoot.Slot:SetZOrder(9410)
+  pRoot.Slot:SetPosition(V2(size.X/(2*scale)-12,size.Y/(2*scale)-12));pRoot.Slot:SetZOrder(9410)
   pRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
  else
   if valid(pRoot)then pRoot:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end
@@ -19492,9 +19578,14 @@ function E.CrosshairTick()
    if valid(vRoot)then vRoot:RemoveFromParent()end
    vRoot=widget("CanvasPanel",ppm.ESPCanvas,0,0,sw,sh);E.purpleVignette=vRoot;E.purpleVignetteParent=ppm.ESPCanvas;E.pvW=sw;E.pvH=sh
    vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-   local glow=import("LinearColor")(0.65,0.14,1.0,0.45)
-   local edge=import("LinearColor")(0.78,0.26,1.0,0.75)
-   for _,r in ipairs({{0,0,sw,2,edge},{0,sh-2,sw,2,edge},{0,0,2,sh,edge},{sw-2,0,2,sh,edge},{2,2,sw-4,3,glow},{2,sh-5,sw-4,3,glow},{2,2,3,sh-4,glow},{sw-5,2,3,sh-4,glow}})do
+   local outer=import("LinearColor")(0.72,0.22,1.0,0.65)
+   local mid=import("LinearColor")(0.60,0.14,0.95,0.30)
+   local inner=import("LinearColor")(0.52,0.10,0.90,0.12)
+   for _,r in ipairs({
+    {0,0,sw,2,outer},{0,sh-2,sw,2,outer},{0,0,2,sh,outer},{sw-2,0,2,sh,outer},
+    {2,2,sw-4,4,mid},{2,sh-6,sw-4,4,mid},{2,2,4,sh-4,mid},{sw-6,2,4,sh-4,mid},
+    {6,6,sw-12,8,inner},{6,sh-14,sw-12,8,inner},{6,6,8,sh-12,inner},{sw-14,6,8,sh-12,inner}
+   })do
     local b=widget("Border",vRoot,r[1],r[2],r[3],r[4]);b:SetBrushColor(r[5]);b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    end
   end
@@ -19504,6 +19595,7 @@ function E.CrosshairTick()
   if valid(vRoot)then vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end
  end
 end
+
 local options={
  Unlock120FPS={{'t.MaxFPS',120,60},{'r.FrameRateLimit',120,60},{'r.Mobile.DesiredMaxFPS',120,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
@@ -19870,51 +19962,65 @@ _G.Aye641TickFPSHUD = function()
  local w = _G.__Aye641FPSWidget
  if not (w and slua and slua.isValid and slua.isValid(w)) then
   pcall(function()
-   local txt = CGame:NewObjectFromPath('/Script/UMG.TextBlock')
-   if not txt or not (slua and slua.isValid and slua.isValid(txt)) then return end
+   local panel = CGame:NewObjectFromPath('/Script/UMG.CanvasPanel')
+   if not panel or not (slua and slua.isValid and slua.isValid(panel)) then return end
    local hud = require('game_frontend_hud')
    if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
-    hud.AddToContainer(UIContainers.Top, txt, 9999)
+    hud.AddToContainer(UIContainers.Top, panel, 9999)
    else
     local okCanvas, canvas = pcall(g_vipserver_ESPGetCanvas)
-    if okCanvas and valid(canvas) then canvas:AddChildToCanvas(txt) end
+    if okCanvas and valid(canvas) then canvas:AddChildToCanvas(panel) end
    end
-   pcall(function()
-    if FSlateColor and FLinearColor then
-     txt:SetColorAndOpacity(FSlateColor(FLinearColor(0.70, 0.25, 1.0, 1.0)))
-    elseif LinearColor then
-     txt:SetColorAndOpacity(LinearColor(0.70, 0.25, 1.0, 1.0))
-    end
-   end)
-   if txt.Font then
-    pcall(function()
-     local f = txt.Font
-     f.Size = 11
-     f.TypefaceFontName = 'Bold'
-     txt.Font = f
-    end)
-   end
-   pcall(function()
-    if txt.SetShadowOffset and FVector2D then txt:SetShadowOffset(FVector2D(1, 1)) end
-    if txt.SetShadowColorAndOpacity and FLinearColor then txt:SetShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.85)) end
-   end)
    local WL = import('WidgetLayoutLibrary')
    if WL and WL.SlotAsCanvasSlot then
-    local slot = WL.SlotAsCanvasSlot(txt)
+    local slot = WL.SlotAsCanvasSlot(panel)
     if slot then
      if FAnchors then slot:SetAnchors(FAnchors(0, 0, 0, 0)) end
      if FVector2D then
       slot:SetAlignment(FVector2D(0, 0))
-      slot:SetPosition(FVector2D(25, 22))
-      slot:SetSize(FVector2D(220, 30))
+      slot:SetPosition(FVector2D(20, 10))
+      slot:SetSize(V2D and V2D(175, 26) or FVector2D(175, 26))
      end
     end
    end
-   if UEnums and UEnums.ESlateVisibility then
-    txt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   local bg = CGame:NewObjectFromPath('/Script/UMG.Border')
+   if bg and slua.isValid(bg) then
+    panel:AddChildToCanvas(bg)
+    if FLinearColor and bg.SetBrushColor then pcall(bg.SetBrushColor, bg, FLinearColor(0.05, 0.06, 0.10, 0.76)) end
+    local bs = WL and WL.SlotAsCanvasSlot and WL.SlotAsCanvasSlot(bg)
+    if bs and FVector2D then bs:SetPosition(FVector2D(0, 0)); bs:SetSize(FVector2D(175, 26)) end
+    if UEnums and UEnums.ESlateVisibility then bg:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
    end
-   _G.__Aye641FPSWidget = txt
-   w = txt
+   local accent = CGame:NewObjectFromPath('/Script/UMG.Border')
+   if accent and slua.isValid(accent) then
+    panel:AddChildToCanvas(accent)
+    if FLinearColor and accent.SetBrushColor then pcall(accent.SetBrushColor, accent, FLinearColor(0.68, 0.28, 1.0, 0.96)) end
+    local as = WL and WL.SlotAsCanvasSlot and WL.SlotAsCanvasSlot(accent)
+    if as and FVector2D then as:SetPosition(FVector2D(0, 2)); as:SetSize(FVector2D(3, 22)) end
+    if UEnums and UEnums.ESlateVisibility then accent:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
+   end
+   local txt = CGame:NewObjectFromPath('/Script/UMG.TextBlock')
+   if txt and slua.isValid(txt) then
+    panel:AddChildToCanvas(txt)
+    if txt.Font then
+     pcall(function()
+      local f = txt.Font; f.Size = 10; f.TypefaceFontName = 'Bold'; txt.Font = f
+     end)
+    end
+    pcall(function()
+     if txt.SetShadowOffset and FVector2D then txt:SetShadowOffset(FVector2D(1, 1)) end
+     if txt.SetShadowColorAndOpacity and FLinearColor then txt:SetShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.90)) end
+    end)
+    local ts = WL and WL.SlotAsCanvasSlot and WL.SlotAsCanvasSlot(txt)
+    if ts and FVector2D then ts:SetPosition(FVector2D(10, 4)); ts:SetSize(FVector2D(160, 20)) end
+    if UEnums and UEnums.ESlateVisibility then txt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end
+    _G.__Aye641FPSText = txt
+   end
+   if UEnums and UEnums.ESlateVisibility then
+    panel:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   end
+   _G.__Aye641FPSWidget = panel
+   w = panel
   end)
  end
  if w and slua and slua.isValid and slua.isValid(w) then
@@ -19922,7 +20028,16 @@ _G.Aye641TickFPSHUD = function()
    if UEnums and UEnums.ESlateVisibility then
     w:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    end
-   w:SetText('@aye641 | FPS: ' .. tostring(fpsDisplay))
+   local t = _G.__Aye641FPSText
+   if t and slua.isValid(t) then
+    t:SetText('@aye641  |  ' .. tostring(fpsDisplay) .. ' FPS')
+    local col = (fpsDisplay >= 55 and {0.32, 0.95, 0.58, 1.0}) or (fpsDisplay >= 35 and {1.0, 0.78, 0.28, 1.0}) or {1.0, 0.35, 0.35, 1.0}
+    if FSlateColor and FLinearColor then
+     t:SetColorAndOpacity(FSlateColor(FLinearColor(col[1], col[2], col[3], col[4])))
+    elseif LinearColor then
+     t:SetColorAndOpacity(LinearColor(col[1], col[2], col[3], col[4]))
+    end
+   end
   end)
  end
 end
