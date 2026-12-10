@@ -18114,10 +18114,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -85 then
-        angles.Pitch = -85
-    elseif angles.Pitch > 85 then
-        angles.Pitch = 85
+    if angles.Pitch < -75 then
+        angles.Pitch = -75
+    elseif angles.Pitch > 75 then
+        angles.Pitch = 75
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -18430,27 +18430,6 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
                 vz = tonumber(v.Z) or 0
             end
         end
-        if (vx * vx + vy * vy + vz * vz) < 1.0 and target then
-            local veh = target.CurrentVehicle or (type(target.GetVehicle) == "function" and target:GetVehicle())
-            if veh and type(veh.GetVelocity) == "function" then
-                local v = veh:GetVelocity()
-                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
-            elseif target.RootComponent and type(target.RootComponent.GetComponentVelocity) == "function" then
-                local v = target.RootComponent:GetComponentVelocity()
-                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
-            end
-        end
-    end)
-
-    local origin = camLoc
-    pcall(function()
-        if player and type(player.K2_GetActorLocation) == "function" then
-            local pLoc = player:K2_GetActorLocation()
-            if pLoc and (pLoc.X ~= 0 or pLoc.Y ~= 0 or pLoc.Z ~= 0) then origin = pLoc end
-        elseif player and type(player.GetActorLocation) == "function" then
-            local pLoc = player:GetActorLocation()
-            if pLoc and (pLoc.X ~= 0 or pLoc.Y ~= 0 or pLoc.Z ~= 0) then origin = pLoc end
-        end
     end)
 
     local tof = 0.0
@@ -18459,7 +18438,7 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         local px = rawPos.X + vx * tof * leadMul
         local py = rawPos.Y + vy * tof * leadMul
         local pz = rawPos.Z + vz * tof * leadMul
-        local dx, dy, dz = px - origin.X, py - origin.Y, pz - origin.Z
+        local dx, dy, dz = px - camLoc.X, py - camLoc.Y, pz - camLoc.Z
         distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
         local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
         tof = (distCm / bulletSpeed) * dragMul
@@ -18608,7 +18587,6 @@ _G.AimTouch = function()
             useVisCheck = _G.XthrlenConfig.AimTouchHipVisCheck
             igKnock = _G.XthrlenConfig.AimTouchHipIgKnock
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
-            predVal = _G.XthrlenState.CustomTextData.AimTouchHipPred or _G.XthrlenState.CustomTextData.AimTouchScopePred or 1
         end
 
         local currentMaxDist = maxDistMeters * 100 
@@ -18686,12 +18664,7 @@ _G.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
-            if okD and type(tDist) == "number" and tDist < 600 then
-                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
-            end
-            if distScreen > effFov then break end
+            if distScreen > FOV_RADIUS then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -18719,11 +18692,16 @@ _G.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and _G.AimTouchVisCache then
+        local finalBonePos = nil
+        if useVisCheck and _G.AimTouchVisCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = _G.AimTouchVisCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden and bEntry.pos then
+                finalBonePos = bEntry.pos
+            end
+        end
+        if not finalBonePos then
+            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -19914,10 +19892,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -85 then
-        angles.Pitch = -85
-    elseif angles.Pitch > 85 then
-        angles.Pitch = 85
+    if angles.Pitch < -75 then
+        angles.Pitch = -75
+    elseif angles.Pitch > 75 then
+        angles.Pitch = 75
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -20222,12 +20200,7 @@ A.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
-            if okD and type(tDist) == "number" and tDist < 600 then
-                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
-            end
-            if distScreen > effFov then break end
+            if distScreen > FOV_RADIUS then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -20265,11 +20238,16 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and A.VisibilityCache then
+        local finalBonePos = nil
+        if useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden and bEntry.pos then
+                finalBonePos = bEntry.pos
+            end
+        end
+        if not finalBonePos then
+            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -20566,10 +20544,10 @@ local function clampAngles(angles)
     if angles.Pitch > 180 then angles.Pitch = angles.Pitch - 360 end
     if angles.Pitch < -180 then angles.Pitch = angles.Pitch + 360 end
 
-    if angles.Pitch < -85 then
-        angles.Pitch = -85
-    elseif angles.Pitch > 85 then
-        angles.Pitch = 85
+    if angles.Pitch < -75 then
+        angles.Pitch = -75
+    elseif angles.Pitch > 75 then
+        angles.Pitch = 75
     end
 
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
@@ -20874,12 +20852,7 @@ A.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            local effFov = FOV_RADIUS
-            local okD, tDist = pcall(function() return player:GetDistanceTo(target) end)
-            if okD and type(tDist) == "number" and tDist < 600 then
-                effFov = math.max(FOV_RADIUS, viewportSize.X * 0.45)
-            end
-            if distScreen > effFov then break end
+            if distScreen > FOV_RADIUS then break end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -20917,11 +20890,16 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and A.VisibilityCache then
+        local finalBonePos = nil
+        if useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden and bEntry.pos then
+                finalBonePos = bEntry.pos
+            end
+        end
+        if not finalBonePos then
+            finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
