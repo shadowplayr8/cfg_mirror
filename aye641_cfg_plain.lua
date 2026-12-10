@@ -18672,7 +18672,7 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
 
     -- Distance-based downward recoil compensation relative to the selected bone
     local distM = distCm / 100.0
-    local zOffset = math.min(500.0, (distM * 0.35) + (distM * distM * 0.0020))
+    local zOffset = math.min(500.0, 6.0 + (distM * 0.42) + (distM * distM * 0.0026))
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
