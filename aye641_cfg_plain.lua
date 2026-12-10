@@ -18290,74 +18290,31 @@ local function clampAngles(angles)
     return angles
 end
 
-local function Aye641SafeEnemyScan(radius)
+_G.GetEnemyTargetsFromActors = function(radius)
     local result = {}
-    local player = GameplayData and GameplayData.GetPlayerCharacter and GameplayData.GetPlayerCharacter()
+    local player = GameplayData.GetPlayerCharacter()
     if not (slua and slua.isValid and slua.isValid(player)) then return result end
 
-    local allCharacters = nil
-    if ESPShared and type(ESPShared.GetFramePawns) == "function" then
-        pcall(function() allCharacters = ESPShared.GetFramePawns() end)
+    local allCharacters = {}
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
     end
-    if not allCharacters and GameplayData then
-        if type(GameplayData.GetAllPlayerCharacters) == "function" then
-            pcall(function() allCharacters = GameplayData.GetAllPlayerCharacters() end)
-        elseif GameplayData.GameCharacters then
-            allCharacters = {}
-            for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
-        end
-    end
-    if type(allCharacters) ~= "table" then return result end
 
-    local myTeam = nil
-    pcall(function()
-        if type(player.GetTeamID) == "function" then myTeam = player:GetTeamID()
-        elseif player.TeamID ~= nil then myTeam = player.TeamID end
-    end)
-
+    local myTeam = player:GetTeamID()
     for _, actor in pairs(allCharacters) do
-        local okActor = false
-        pcall(function()
-            if not (slua.isValid(actor) and actor ~= player) then return end
-            if actor.bDead == true or actor.bDead == 1 or actor.bIsDead == true or actor.bIsDead == 1 or actor.bIsDeadFlag == true or actor.bIsDeadFlag == 1 then return end
-            if type(actor.IsDead) == "function" and actor:IsDead() == true then return end
-            local isAlive = false
-            if type(actor.IsAlive) == "function" then
-                local al = actor:IsAlive()
-                if al == true or al == 1 then isAlive = true
-                elseif type(actor.IsNearDeath) == "function" and (actor:IsNearDeath() == true or actor:IsNearDeath() == 1) then isAlive = true end
-            elseif type(actor.Health) == "number" and actor.Health > 0 then
-                isAlive = true
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
+                end
             end
-            if not isAlive then return end
-
-            local theirTeam = nil
-            if type(actor.GetTeamID) == "function" then theirTeam = actor:GetTeamID()
-            elseif actor.TeamID ~= nil then theirTeam = actor.TeamID end
-            if theirTeam == nil and actor.PlayerState then
-                if type(actor.PlayerState.GetTeamID) == "function" then theirTeam = actor.PlayerState:GetTeamID()
-                elseif actor.PlayerState.TeamID ~= nil then theirTeam = actor.PlayerState.TeamID end
-            end
-
-            if myTeam ~= nil and theirTeam ~= nil then
-                if tostring(theirTeam) == tostring(myTeam) then return end
-            elseif theirTeam == nil then
-                if not (actor.bIsAI == true or actor.IsAI == true) then return end
-            end
-
-            local dist = (type(player.GetDistanceTo) == "function") and player:GetDistanceTo(actor) or nil
-            if type(dist) == "number" and dist == dist and dist <= radius then
-                okActor = true
-            end
-        end)
-        if okActor then
-            table.insert(result, actor)
         end
     end
     return result
 end
-
-_G.GetEnemyTargetsFromActors = Aye641SafeEnemyScan
 
 
 _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
@@ -18427,8 +18384,8 @@ _G.Aye641IsWeaponAuto = function(weapon)
             return nil
         end
         local candidates = {}
-        if type(weapon.GetFireMode) == "function" then candidates[#candidates+1] = weapon:GetFireMode() end
-        if type(weapon.GetShootMode) == "function" then candidates[#candidates+1] = weapon:GetShootMode() end
+        if weapon.GetFireMode then local ok, v = pcall(function() return weapon:GetFireMode() end); if ok then candidates[#candidates+1] = v end end
+        if weapon.GetShootMode then local ok, v = pcall(function() return weapon:GetShootMode() end); if ok then candidates[#candidates+1] = v end end
         candidates[#candidates+1] = weapon.FireMode
         candidates[#candidates+1] = weapon.CurFireMode
         candidates[#candidates+1] = weapon.CurrentFireMode
@@ -18436,8 +18393,8 @@ _G.Aye641IsWeaponAuto = function(weapon)
         candidates[#candidates+1] = weapon.CurShootMode
         local comp = weapon.ShootWeaponComponent or weapon.ShootWeaponEntityComp
         if comp then
-            if type(comp.GetFireMode) == "function" then candidates[#candidates+1] = comp:GetFireMode() end
-            if type(comp.GetShootMode) == "function" then candidates[#candidates+1] = comp:GetShootMode() end
+            if comp.GetFireMode then local ok, v = pcall(function() return comp:GetFireMode() end); if ok then candidates[#candidates+1] = v end end
+            if comp.GetShootMode then local ok, v = pcall(function() return comp:GetShootMode() end); if ok then candidates[#candidates+1] = v end end
             candidates[#candidates+1] = comp.FireMode
             candidates[#candidates+1] = comp.CurFireMode
             candidates[#candidates+1] = comp.CurrentFireMode
@@ -18717,21 +18674,8 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         return vx, vy, vz
     end
 
-    local function sanitizeVel(vx, vy, vz)
-        if vx ~= vx or vy ~= vy or vz ~= vz then return 0, 0, 0 end
-        local spd = math.sqrt(vx*vx + vy*vy + vz*vz)
-        if spd == math.huge or spd > 4500.0 then
-            if spd > 4500.0 and spd < 10000.0 then
-                local s = 4500.0 / spd
-                return vx * s, vy * s, vz * s
-            end
-            return 0, 0, 0
-        end
-        return vx, vy, vz
-    end
-
-    local tvx, tvy, tvz = sanitizeVel(readVel(bestTarget))
-    local pvx, pvy, pvz = sanitizeVel(readVel(player))
+    local tvx, tvy, tvz = readVel(bestTarget)
+    local pvx, pvy, pvz = readVel(player)
 
     local bulletSpeed = 80000.0
     pcall(function()
@@ -18932,15 +18876,7 @@ _G.AimTouch = function()
         end
 
         local currentMaxDist = maxDistMeters * 100 
-        local v1Clock = _G.LunarFeatures.Now()
-        local enemies
-        local v1Cache = _G.LunarFeatures._V1TargetCache
-        if v1Cache and v1Cache.range == currentMaxDist and v1Clock >= v1Cache.time and (v1Clock - v1Cache.time) < 0.05 then
-            enemies = v1Cache.enemies
-        else
-            enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
-            if enemies and #enemies > 0 then _G.LunarFeatures._V1TargetCache = {time = v1Clock, enemies = enemies, range = currentMaxDist} end
-        end
+        local enemies = _G.GetEnemyTargetsFromActors(currentMaxDist)
         if not enemies or #enemies == 0 then return end
         
         if not AimV2 then pcall(function() AimV2 = import("Vector2D") end) end
@@ -18979,6 +18915,13 @@ _G.AimTouch = function()
         for i, target in ipairs(enemies) do
             repeat
             if not slua.isValid(target) then break end
+            
+            pcall(function()
+                if slua.isValid(target.Mesh) then
+                    target.Mesh.MeshComponentUpdateFlag = 0
+                end
+            end)
+            
             if igKnock and target.HealthStatus == 1 then break end
             
             if igBot then
@@ -18988,28 +18931,19 @@ _G.AimTouch = function()
                 if slua.isValid(pState) and (pState.bIsABot or pState.bIsBot) then tIsBot = true end
                 if tIsBot then break end
             end
-
-            local basePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-            if not basePos or (basePos.X == 0 and basePos.Y == 0 and basePos.Z == 0) then break end
-
-            local preScreen = FVector2D()
-            local preOk, preOut = pc:ProjectWorldLocationToScreen(basePos, preScreen, false)
-            if preOut then preScreen = preOut end
-            if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
-            local pdx = preScreen.X - centerX
-            local pdy = preScreen.Y - centerY
-            local preDistScreen = math.sqrt(pdx*pdx + pdy*pdy)
-            if preDistScreen > (FOV_RADIUS + 45) then break end
-
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
-
-            local tPos = basePos
-            local distScreen = preDistScreen
+            
+            local tPos = nil
             if useVisCheck and _G.Aye641ResolveVisibleBone then
+                local prePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+                if not prePos or (prePos.X == 0 and prePos.Y == 0 and prePos.Z == 0) then break end
+                local preScreen = FVector2D()
+                local preOk, preOut = pc:ProjectWorldLocationToScreen(prePos, preScreen, false)
+                if preOut then preScreen = preOut end
+                if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
+                local pdx = preScreen.X - centerX
+                local pdy = preScreen.Y - centerY
+                if math.sqrt(pdx*pdx + pdy*pdy) > (FOV_RADIUS + 45) then break end
+
                 local curTime = _G.LunarFeatures.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 _G.AimTouchVisCache = _G.AimTouchVisCache or {}
@@ -19026,14 +18960,36 @@ _G.AimTouch = function()
                 else
                     tPos = entry.pos
                 end
-                local screen = FVector2D()
-                local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
-                if outScreen then screen=outScreen end
-                if not success or screen.X <= 0 or screen.Y <= 0 then break end
-                local dx = screen.X - centerX
-                local dy = screen.Y - centerY
-                distScreen = math.sqrt(dx*dx + dy*dy)
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
+                end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
+                    end
+                end
             end
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
+            
+            local screen = FVector2D()
+            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
+            if outScreen then screen=outScreen end
+            if not success or screen.X <= 0 or screen.Y <= 0 then break end
+            
+            local dx = screen.X - centerX
+            local dy = screen.Y - centerY
+            local distScreen = math.sqrt(dx*dx + dy*dy)
+            
             if distScreen > FOV_RADIUS then break end
             
             local currentScore = distScreen
@@ -20266,7 +20222,31 @@ local function clampAngles(angles)
     return angles
 end
 
-A.GetEnemyTargetsFromActors = _G.GetEnemyTargetsFromActors
+A.GetEnemyTargetsFromActors = function(radius)
+    local result = {}
+    local player = GameplayData.GetPlayerCharacter()
+    if not (slua and slua.isValid and slua.isValid(player)) then return result end
+
+    local allCharacters = {}
+    if GameplayData.GetAllPlayerCharacters then
+        allCharacters = GameplayData.GetAllPlayerCharacters()
+    elseif GameplayData.GameCharacters then
+        for _, char in pairs(GameplayData.GameCharacters) do table.insert(allCharacters, char) end
+    end
+
+    local myTeam = player:GetTeamID()
+    for _, actor in pairs(allCharacters) do
+        if slua.isValid(actor) and actor ~= player and actor.GetTeamID and actor:IsAlive() then
+            if actor:GetTeamID() ~= myTeam then
+                local dist = player:GetDistanceTo(actor)
+                if dist <= radius then
+                    table.insert(result, actor)
+                end
+            end
+        end
+    end
+    return result
+end
 
 A.AimTouch = function()
     local ok,err=pcall(function()
@@ -20432,7 +20412,6 @@ A.AimTouch = function()
             useVisCheck = A.Config.AimTouchHipVisCheck
             igKnock = A.Config.AimTouchHipIgKnock
             igBot = A.Config.AimTouchHipIgBot
-            predVal = A.State.CustomTextData.AimTouchScopePred or 1
         end
 
         local currentMaxDist = maxDistMeters * 100
@@ -20441,12 +20420,12 @@ A.AimTouch = function()
         local aimClock=A.Now()
         local enemies
         local scanCache=A.TargetCache
-        if scanCache and scanCache.range==currentMaxDist
-            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.05 then
+        if smoothIdle and scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
             enemies=scanCache.enemies
         else
             enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
         end
         if not enemies or #enemies == 0 then return end
         
@@ -20510,6 +20489,13 @@ A.AimTouch = function()
         for i, target in ipairs(enemies) do
             repeat
             if not slua.isValid(target) then break end
+            
+            pcall(function()
+                if slua.isValid(target.Mesh) then
+                    target.Mesh.MeshComponentUpdateFlag = 0
+                end
+            end)
+            
             if igKnock and target.HealthStatus == 1 then break end
             
             if igBot then
@@ -20519,28 +20505,19 @@ A.AimTouch = function()
                 if slua.isValid(pState) and (pState.bIsABot or pState.bIsBot) then tIsBot = true end
                 if tIsBot then break end
             end
-
-            local basePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
-            if not basePos or (basePos.X == 0 and basePos.Y == 0 and basePos.Z == 0) then break end
-
-            local preScreen = FVector2D()
-            local preOk, preOut = pc:ProjectWorldLocationToScreen(basePos, preScreen, false)
-            if preOut then preScreen = preOut end
-            if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
-            local pdx = preScreen.X - centerX
-            local pdy = preScreen.Y - centerY
-            local preDistScreen = math.sqrt(pdx*pdx + pdy*pdy)
-            if preDistScreen > (FOV_RADIUS + 45) then break end
-
-            pcall(function()
-                if slua.isValid(target.Mesh) then
-                    target.Mesh.MeshComponentUpdateFlag = 0
-                end
-            end)
-
-            local tPos = basePos
-            local distScreen = preDistScreen
+            
+            local tPos = nil
             if useVisCheck and _G.Aye641ResolveVisibleBone then
+                local prePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+                if not prePos or (prePos.X == 0 and prePos.Y == 0 and prePos.Z == 0) then break end
+                local preScreen = FVector2D()
+                local preOk, preOut = pc:ProjectWorldLocationToScreen(prePos, preScreen, false)
+                if preOut then preScreen = preOut end
+                if not preOk or preScreen.X <= 0 or preScreen.Y <= 0 then break end
+                local pdx = preScreen.X - centerX
+                local pdy = preScreen.Y - centerY
+                if math.sqrt(pdx*pdx + pdy*pdy) > (FOV_RADIUS + 45) then break end
+
                 local curTime = A.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
@@ -20557,14 +20534,36 @@ A.AimTouch = function()
                 else
                     tPos = entry.pos
                 end
-                local screen = FVector2D()
-                local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
-                if outScreen then screen=outScreen end
-                if not success or screen.X <= 0 or screen.Y <= 0 then break end
-                local dx = screen.X - centerX
-                local dy = screen.Y - centerY
-                distScreen = math.sqrt(dx*dx + dy*dy)
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
+                end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
+                    end
+                end
             end
+            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then break end
+            
+            local screen = FVector2D()
+            local success,outScreen = pc:ProjectWorldLocationToScreen(tPos, screen, false)
+            if outScreen then screen=outScreen end
+            if not success or screen.X <= 0 or screen.Y <= 0 then break end
+            
+            local dx = screen.X - centerX
+            local dy = screen.Y - centerY
+            local distScreen = math.sqrt(dx*dx + dy*dy)
+            
             if distScreen > FOV_RADIUS then break end
             
             local currentScore = distScreen
