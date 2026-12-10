@@ -17529,10 +17529,10 @@ do
     -- Exact CH_Base_SK_PhysicsAsset_New parameters ported from zaletik (scaled by MagicScale 50%-200%)
     local zaletikTargets={
         head={Kind="SphereElems",Values={Radius=31.5}},
-        pelvis={Kind="BoxElems",Values={X=70.0,Y=66.0,Z=139.0}},
-        spine_01={Kind="BoxElems",Values={X=30.0,Y=48.0,Z=90.0}},
-        spine_02={Kind="BoxElems",Values={X=30.0,Y=45.0,Z=90.0}},
-        spine_03={Kind="BoxElems",Values={X=49.0,Y=66.0,Z=136.0}},
+        pelvis={Kind="BoxElems",Values={X=44.0,Y=46.0,Z=36.0}},
+        spine_01={Kind="BoxElems",Values={X=30.0,Y=42.0,Z=28.0}},
+        spine_02={Kind="BoxElems",Values={X=30.0,Y=42.0,Z=28.0}},
+        spine_03={Kind="BoxElems",Values={X=38.0,Y=48.0,Z=34.0}},
         upperarm_l={Kind="SphylElems",Values={Radius=32.0,Length=54.0}},
         lowerarm_l={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
         lowerarm_r={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
@@ -18672,7 +18672,7 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
 
     -- Distance-based downward recoil compensation relative to the selected bone
     local distM = distCm / 100.0
-    local zOffset = math.min(500.0, 6.0 + (distM * 0.42) + (distM * distM * 0.0026))
+    local zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
