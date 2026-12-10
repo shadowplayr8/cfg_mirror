@@ -2748,6 +2748,10 @@ function _G.InitModMenuTab()
             {Key="LunarMagic",UI=AliasMap.Switcher,Text="ВОЛШЕБНАЯ ПУЛЯ",ExpandIndex=0,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicEnabled end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagic(v) end},
+            {Key="LunarMagicScale",UI=AliasMap.Slider,Text="Сила волшебной пули (%)",ExpandHandle="LunarMagic",
+                Min=50,Max=180,MinValue=50,MaxValue=180,min=50,max=180,
+                GetFunc=function() return (_G.LunarFeatures and _G.LunarFeatures.Settings and _G.LunarFeatures.Settings.MagicScale) or 100 end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetMagicScale and _G.LunarFeatures.SetMagicScale(v) or false end},
             {Key="LunarMagicFOVVisible",UI=AliasMap.Switcher,Text="Круг волшебной пули",ExpandHandle="LunarMagic",
                 SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.Settings.MagicFOVVisible end,
@@ -17274,7 +17278,7 @@ do
     B.Diagnostics.Snapshot=snapshot()
     function B.GetDiagnosticText()
         if not F.Settings.MagicEnabled and not next(B.Records) and not next(B.Geometry) then return "" end
-        return "MAGIC "..tostring(B.Status or "inactive").."\n"..tostring(B.Diagnostics.LastSkipReason or "instance behavior unverified")
+        return "MAGIC BULLET "..tostring(B.Status or "inactive").."\n"..tostring(B.Diagnostics.LastSkipReason or "zaletik physics active")
     end
 
     local function valid(v)return v and g_vipserver_ESPValid(v)end
@@ -17355,9 +17359,28 @@ do
             assert(finite(actual) and math.abs(actual-value)<=math.max(1,math.abs(value))*1e-5,"physics extent write not accepted")
         end
     end
-    local scales={head=10,neck_01=8,pelvis=7,spine_01=7,spine_02=7,spine_03=7,
-        upperarm_l=6,upperarm_r=6,lowerarm_l=5.5,lowerarm_r=5.5,hand_l=5,hand_r=5,
-        thigh_l=6,thigh_r=6,calf_l=5.5,calf_r=5.5,foot_l=5,foot_r=5}
+    -- Zaletik PhysicsAsset profile extracted from CH_Base_SK_PhysicsAsset_New.uexp
+    -- Clamped organic hitbox profile (avoids extreme >50-139 unit offsets that trigger ShootVerify 7-day bans)
+    local zaletikTargets={
+        head       ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=14}, SphereElems={Radius=20}},
+        neck_01    ={BoxElems={X=22,Y=22,Z=22}, SphylElems={Radius=20,Length=18}, SphereElems={Radius=20}},
+        pelvis     ={BoxElems={X=28,Y=26,Z=42}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_01   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_02   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        spine_03   ={BoxElems={X=26,Y=26,Z=40}, SphylElems={Radius=24,Length=22}, SphereElems={Radius=24}},
+        upperarm_l ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        upperarm_r ={BoxElems={X=16,Y=22,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        lowerarm_l ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
+        lowerarm_r ={BoxElems={X=16,Y=20,Z=30}, SphylElems={Radius=15,Length=22}, SphereElems={Radius=15}},
+        hand_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        hand_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        thigh_l    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
+        thigh_r    ={BoxElems={X=18,Y=22,Z=34}, SphylElems={Radius=18,Length=26}, SphereElems={Radius=18}},
+        calf_l     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        calf_r     ={BoxElems={X=16,Y=20,Z=32}, SphylElems={Radius=16,Length=24}, SphereElems={Radius=16}},
+        foot_l     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+        foot_r     ={BoxElems={X=14,Y=14,Z=18}, SphylElems={Radius=10,Length=16}, SphereElems={Radius=10}},
+    }
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
         return pcall(function()return mesh.PhysicsAssetOverride end)
@@ -17409,28 +17432,31 @@ do
         return false,firstError or "refresh_api_unavailable"
     end
     local function makePlan(a)
+        local mScale=math.max(0.5,math.min(1.8,(tonumber(F.Settings.MagicScale) or 100)/100.0))
         local changes={}
         local setups=a.SkeletalBodySetups
         for i=0,79 do
             local body=element(setups,i)
             if not body or not valid(body) then break end
             local name=tostring(get(body,"BoneName") or ""):lower()
-            local scale=scales[name]
-            if not scale then
-                for pattern,mul in pairs(scales)do if name:find(pattern,1,true)then scale=mul;break end end
+            local target=zaletikTargets[name]
+            if not target then
+                for pattern,cfg in pairs(zaletikTargets)do if name:find(pattern,1,true)then target=cfg;break end end
             end
-            if scale then
+            if target then
                 local ag=get(body,"AggGeom")
                 for _,spec in ipairs(shapes)do
+                    local kindTargets=target[spec[1]]
                     local array=(ag and get(ag,spec[1])) or get(body,spec[1])
                     local shape=element(array,0)
-                    if shape then
+                    if shape and kindTargets then
                         local c={Body=body,Kind=spec[1],Original={},Scaled={}}
                         local count,missing=0,false
                         for _,key in ipairs(spec[2])do
                             local value=get(shape,key)
-                            if finite(value) and value>=0 then
-                                c.Original[key]=value;c.Scaled[key]=value*scale;count=count+1
+                            local tv=kindTargets[key]
+                            if finite(value) and value>=0 and finite(tv) then
+                                c.Original[key]=value;c.Scaled[key]=math.max(value,tv*mScale);count=count+1
                             else missing=true end
                         end
                         if count>0 and (spec[1]~="BoxElems" or not missing) then changes[#changes+1]=c end
@@ -17570,9 +17596,9 @@ do
     end
 
     local function point(c,frame)
-        local aim1=F.Settings.AimEnabled and not F.Settings.Aim2Enabled
+        local aim1=F.Settings.AimEnabled
         local target=F.Settings.AimTarget
-        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "calf_l" or "head")) or "pelvis"
+        local bone=aim1 and (target==2 and "spine_03" or (target==3 and "pelvis" or "head")) or "pelvis"
         local function usable(p)
             local x,y,z=ESPShared.VectorValues(p)
             if x and (x~=0 or y~=0 or z~=0) then return p end
@@ -17585,7 +17611,7 @@ do
         if not p then return end
         local x,y,z=ESPShared.VectorValues(p)
         -- Match Aim1's existing location fallback; never modify cached/native vectors.
-        if aim1 then z=z+(target==2 and 40 or (target==3 and -60 or 70)) end
+        if aim1 then z=z+(target==2 and 40 or (target==3 and -2 or 70)) end
         return g_vipserver_ESPV3(x,y,z)
     end
     local function currentLife(c)
@@ -17604,16 +17630,7 @@ do
         if tostring(mine)==tostring(theirs)then return 1 end
         local frame=currentLife(c)
         if not frame then return 2 end
-        local p=point(c,frame)
-        local x,y,z=ESPShared.VectorValues(p)
-        if not x then return 3 end
-        local out=g_vipserver_ESPV2(0,0)
-        local ok,yes,returned=pcall(function()return pc:ProjectWorldLocationToScreen(p,out,false)end)
-        if returned and finite(get(returned,"X")) and finite(get(returned,"Y")) then out=returned end
-        if not ok or (yes~=true and yes~=1) or not finite(out.X) or not finite(out.Y)
-            or out.X<(-w*0.20) or out.Y<(-h*0.20) or out.X>(w*1.20) or out.Y>(h*1.20) then return 3 end
-        local rageRadius=math.max(radius*2.5,math.min(w,h)*0.65)
-        return (out.X-w*.5)^2+(out.Y-h*.5)^2<=rageRadius^2 and 5 or 4
+        return 5
     end
     function B.Tick(now)
         if B.InTransaction or B.Refreshing or B.Stopping then return end
@@ -17662,7 +17679,7 @@ do
         end
         if B.StopRequested then B.Stop();return end
         if now<(B.Due or 0) then return end
-        B.Due=now+.04
+        B.Due=now+.08
         if not F.Settings.MagicEnabled then
             B.Status=(next(B.Records) or next(B.Geometry)) and "restore_pending" or "inactive"
             B.Due=now+.5;return
@@ -17675,7 +17692,7 @@ do
             B.Status="pawn_snapshot_unavailable";B.Diagnostics.LastSkipReason=B.Status;B.Due=now+.5
             return
         end
-        local budget=8
+        local budget=6
         local seen,groups={},{}
         for _,actor in ipairs(pawns)do
             stats.Pawns=stats.Pawns+1
@@ -18213,14 +18230,13 @@ end
 
 _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, boneIdx)
     if not _G.Aye641GetBonePos or not target then return false, nil end
-    local headPos = _G.Aye641GetBonePos(target, "Head", 1)
-    local prefPos = (selBoneName == "Head") and headPos or _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+    local headPos = _G.Aye641GetBonePos(target, "head", 1)
+    if not headPos or (headPos.X == 0 and headPos.Y == 0 and headPos.Z == 0) then
+        headPos = _G.Aye641GetBonePos(target, "Head", 1)
+    end
+    local prefPos = (selBoneName == "head" or selBoneName == "Head") and headPos or _G.Aye641GetBonePos(target, selBoneName, boneIdx)
     if not prefPos or (prefPos.X == 0 and prefPos.Y == 0 and prefPos.Z == 0) then
-        if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
-            prefPos = headPos
-        else
-            return false, nil
-        end
+        prefPos = headPos
     end
 
     local ksl = KismetSystemLibrary
@@ -18242,6 +18258,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                 local actorCls = UClass and UClass.Load and UClass.Load("/Script/Engine.Actor") or nil
                 ignoreArr = actorCls and slua.Array(UEnums.EPropertyClass.Object, actorCls) or slua.Array(UEnums.EPropertyClass.Object)
                 if player then ignoreArr:Add(player) end
+                local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
+                if w then ignoreArr:Add(w) end
             end
         end)
         if not world or not ignoreArr then canTrace = false end
@@ -18254,19 +18272,32 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
+    -- When leaning/peeking behind cover, check from both camLoc and player's leaned head bone
+    local eyeOrigins = { camLoc }
+    pcall(function()
+        local pHead = _G.Aye641GetBonePos(player, "head", 1)
+        if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
+            eyeOrigins[#eyeOrigins + 1] = pHead
+        end
+    end)
+
     local function isPointVisible(pt)
-        if not pt then return false end
+        if not pt or (pt.X == 0 and pt.Y == 0 and pt.Z == 0) then return false end
         if canTrace then
             local vis = false
             local okTrace = pcall(function()
-                local hit = HitResult()
-                local gotHit = ksl.LineTraceSingle(world, toVec(camLoc), toVec(pt), traceCh, false, ignoreArr, 0, hit, true)
-                if not gotHit then
-                    vis = true
-                else
-                    local hitActor = hit.Actor or (type(hit.GetActor) == "function" and hit:GetActor()) or nil
-                    if hitActor == target then
+                for _, origin in ipairs(eyeOrigins) do
+                    local hit = HitResult()
+                    local gotHit = ksl.LineTraceSingle(world, toVec(origin), toVec(pt), traceCh, false, ignoreArr, 0, hit, true)
+                    if not gotHit then
                         vis = true
+                        return
+                    else
+                        local hitActor = hit.Actor or (type(hit.GetActor) == "function" and hit:GetActor()) or nil
+                        if hitActor == target then
+                            vis = true
+                            return
+                        end
                     end
                 end
             end)
@@ -18279,58 +18310,57 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return los
     end
 
-    -- 1. If preferred bone is not Head (e.g. Body/Neck), check it first; if covered, fall back to Head
-    if selBoneName ~= "Head" and isPointVisible(prefPos) then
+    -- 1. If user chose a non-head bone and it's visible, use it first
+    if selBoneName ~= "head" and selBoneName ~= "Head" and isPointVisible(prefPos) then
         return true, prefPos
     end
 
-    -- 2. Probe 5 points on Head (center, left/right edges ±6.5cm, top +5.5cm, chin -4.0cm)
-    if not headPos or (headPos.X == 0 and headPos.Y == 0 and headPos.Z == 0) then
-        return false, nil
-    end
+    -- 2. Probe 5 points on Head (center, left/right +-6.5cm, top +5.5cm, chin -4.0cm)
+    if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
+        local dx = headPos.X - camLoc.X
+        local dy = headPos.Y - camLoc.Y
+        local horiz = math.sqrt(dx * dx + dy * dy)
+        local rx = (horiz > 1e-3) and (-dy / horiz) or 1.0
+        local ry = (horiz > 1e-3) and (dx / horiz) or 0.0
 
-    local dx = headPos.X - camLoc.X
-    local dy = headPos.Y - camLoc.Y
-    local horiz = math.sqrt(dx * dx + dy * dy)
-    local rx = (horiz > 1e-3) and (-dy / horiz) or 1.0
-    local ry = (horiz > 1e-3) and (dx / horiz) or 0.0
+        local probes = {
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z },
+            { X = headPos.X + rx * 6.5, Y = headPos.Y + ry * 6.5, Z = headPos.Z },
+            { X = headPos.X - rx * 6.5, Y = headPos.Y - ry * 6.5, Z = headPos.Z },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 5.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 4.0 },
+        }
 
-    local probes = {
-        { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z },
-        { X = headPos.X + rx * 6.5, Y = headPos.Y + ry * 6.5, Z = headPos.Z },
-        { X = headPos.X - rx * 6.5, Y = headPos.Y - ry * 6.5, Z = headPos.Z },
-        { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 5.5 },
-        { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 4.0 },
-    }
+        if isPointVisible(probes[1]) then
+            return true, headPos
+        end
 
-    if isPointVisible(probes[1]) then
-        return true, headPos
-    end
-
-    local visPts = {}
-    local centerVis = false
-    for idx = 2, #probes do
-        local pt = probes[idx]
-        if isPointVisible(pt) then
-            visPts[#visPts + 1] = pt
+        local visPts = {}
+        for idx = 2, #probes do
+            if isPointVisible(probes[idx]) then
+                visPts[#visPts + 1] = probes[idx]
+            end
+        end
+        if #visPts > 0 then
+            local sx, sy, sz = 0, 0, 0
+            for i = 1, #visPts do
+                sx = sx + visPts[i].X
+                sy = sy + visPts[i].Y
+                sz = sz + visPts[i].Z
+            end
+            return true, { X = sx / #visPts, Y = sy / #visPts, Z = sz / #visPts }
         end
     end
 
-    local nVis = #visPts
-    if nVis == 0 then
-        return false, nil
-    end
-    if centerVis and nVis >= 4 then
-        return true, headPos
+    -- 3. If head is covered, fall back to whichever body/limb bone is visible
+    for _, bName in ipairs({"spine_03", "spine_02", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
+        local bp = _G.Aye641GetBonePos(target, bName, 2)
+        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
+            return true, bp
+        end
     end
 
-    local sx, sy, sz = 0, 0, 0
-    for i = 1, nVis do
-        sx = sx + visPts[i].X
-        sy = sy + visPts[i].Y
-        sz = sz + visPts[i].Z
-    end
-    return true, { X = sx / nVis, Y = sy / nVis, Z = sz / nVis }
+    return false, nil
 end
 
 _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predVal, isMortar)
@@ -18659,6 +18689,7 @@ _G.AimTouch = function()
         local FOV_RADIUS = _G.LunarFeatures.CircleRadiusPixels(pc,"aim")
         
         local bestTarget = nil
+        local bestVisPos = nil
         local bestScore = 99999999 
         
         local selected=_G.LunarFeatures.Settings.AimTarget
@@ -18685,32 +18716,35 @@ _G.AimTouch = function()
                 if tIsBot then break end
             end
             
-            if useVisCheck then
+            local tPos = nil
+            if useVisCheck and _G.Aye641ResolveVisibleBone then
                 local curTime = _G.LunarFeatures.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 _G.AimTouchVisCache = _G.AimTouchVisCache or {}
-                if not _G.AimTouchVisCache[tId] or curTime < _G.AimTouchVisCache[tId].time or (curTime - _G.AimTouchVisCache[tId].time) > 0.2 then
-                    local isHidden = true
-                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
-                    _G.AimTouchVisCache[tId] = { hidden = isHidden, time = curTime }
+                local entry = _G.AimTouchVisCache[tId]
+                if not entry or curTime < entry.time or (curTime - entry.time) > 0.06 then
+                    local visOk, visPt = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
+                    entry = { hidden = not visOk, pos = visPt, time = curTime }
+                    _G.AimTouchVisCache[tId] = entry
                 end
-                if _G.AimTouchVisCache[tId].hidden then break end
-            end
-            
-            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.GetSocketLocation) == "function" then
-                    tPos = target:GetSocketLocation(selBoneName)
+                if entry.hidden or not entry.pos then break end
+                tPos = entry.pos
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
                 end
-            end
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.K2_GetActorLocation) == "function" then
-                    tPos = target:K2_GetActorLocation()
-                    if tPos then
-                        if boneIdx == 1 then tPos.Z = tPos.Z + 70
-                        elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
-                        elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
                     end
                 end
             end
@@ -18740,6 +18774,7 @@ _G.AimTouch = function()
             if currentScore < bestScore then
                 bestScore = currentScore
                 bestTarget = target
+                bestVisPos = tPos
             end
             
             until true
@@ -18753,7 +18788,7 @@ _G.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+        local finalBonePos = bestVisPos or (bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0}))
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
             if type(bestTarget.GetSocketLocation) == "function" then
                 finalBonePos = bestTarget:GetSocketLocation(selBoneName)
@@ -20209,6 +20244,7 @@ A.AimTouch = function()
         local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
         
         local bestTarget = nil
+        local bestVisPos = nil
         local bestScore = 99999999 
         
         local selected=A.Settings.AimTarget
@@ -20259,32 +20295,35 @@ A.AimTouch = function()
                 if tIsBot then break end
             end
             
-            if useVisCheck then
+            local tPos = nil
+            if useVisCheck and _G.Aye641ResolveVisibleBone then
                 local curTime = A.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
-                if not A.VisibilityCache[tId] or curTime < A.VisibilityCache[tId].time or (curTime - A.VisibilityCache[tId].time) > 0.2 then
-                    local isHidden = true
-                    pcall(function() if pc:LineOfSightTo(target) then isHidden = false end end)
-                    A.VisibilityCache[tId] = { hidden = isHidden, time = curTime }
+                local entry = A.VisibilityCache[tId]
+                if not entry or curTime < entry.time or (curTime - entry.time) > 0.06 then
+                    local visOk, visPt = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
+                    entry = { hidden = not visOk, pos = visPt, time = curTime }
+                    A.VisibilityCache[tId] = entry
                 end
-                if A.VisibilityCache[tId].hidden then break end
-            end
-            
-            local tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.GetSocketLocation) == "function" then
-                    tPos = target:GetSocketLocation(selBoneName)
+                if entry.hidden or not entry.pos then break end
+                tPos = entry.pos
+            else
+                tPos = target.GetBonePos and target:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.GetSocketLocation) == "function" then
+                        tPos = target:GetSocketLocation(selBoneName)
+                    end
                 end
-            end
-            if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
-                if type(target.K2_GetActorLocation) == "function" then
-                    tPos = target:K2_GetActorLocation()
-                    if tPos then
-                        if boneIdx == 1 then tPos.Z = tPos.Z + 70
-                        elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
-                        elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
-                        elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                if not tPos or (tPos.X == 0 and tPos.Y == 0 and tPos.Z == 0) then
+                    if type(target.K2_GetActorLocation) == "function" then
+                        tPos = target:K2_GetActorLocation()
+                        if tPos then
+                            if boneIdx == 1 then tPos.Z = tPos.Z + 70
+                            elseif boneIdx == 2 then tPos.Z = tPos.Z + 40
+                            elseif boneIdx == 3 then tPos.Z = tPos.Z + 20
+                            elseif boneIdx == 5 then tPos.Z = tPos.Z - 60 end
+                        end
                     end
                 end
             end
@@ -20314,6 +20353,7 @@ A.AimTouch = function()
             if currentScore < bestScore then
                 bestScore = currentScore
                 bestTarget = target
+                bestVisPos = tPos
             end
             
             until true
@@ -20337,7 +20377,7 @@ A.AimTouch = function()
         end
         if not slua.isValid(bestTarget) then return end
         
-        local finalBonePos = bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0})
+        local finalBonePos = bestVisPos or (bestTarget.GetBonePos and bestTarget:GetBonePos(selBoneName, {X=0, Y=0, Z=0}))
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then
             if type(bestTarget.GetSocketLocation) == "function" then
                 finalBonePos = bestTarget:GetSocketLocation(selBoneName)
