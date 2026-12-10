@@ -6051,6 +6051,7 @@ function F.tryLocalWearByIns(insID)
     insID = tonumber(insID)
     if not insID then return false end
     if _G.LexusConfig and _G.LexusConfig.ModSkin == false then return false end -- Bỏ qua nếu tắt Mod Skin
+    if not (DataMgr and DataMgr._AddOutfitExpireHooked) then pcall(F.hookNotice) end
     local resID = R.insToRes[insID]
     local wd = require("client.slua.logic.wardrobe.wardrobe_data")
     local d = wd:GetHallDepotItemDataByInsID(insID)
@@ -8478,7 +8479,7 @@ function F.putOnOutfit(insID)
     end
 
     local WRH = require("client.network.Protocol.WardRobeHandler")
-    local item = { res_id = resID, count = 1, instid = insID }
+    local item = { res_id = resID, resID = resID, count = 1, instid = insID, insID = insID, expire_ts = 0, expireTS = 0, valid_hours = 0 }
     WRH.on_depot_put_on_rsp(NET_OK, item, olditem, slot, insID, oldIns or 0)
 
     pcall(function()
@@ -9832,6 +9833,7 @@ function F.hookDepotInit()
         WDE.InitData = function(self, pkg)
             orig(self, pkg)
             _G.AddOutfitUnexpireDone = false
+            pcall(F.hookNotice)
             pcall(function()
                 if F.injectAll(self) then
                     F.scheduleInjectRefresh()
@@ -9887,6 +9889,20 @@ function F.hookWardrobeData()
         wrapBool("HasItem")
         wrapBool("HasValidItem")
         wrapBool("CheckHasPermanentItem")
+        wrapBool("IsValidItem")
+        wrapBool("CheckItemValid")
+        for _, expFn in ipairs({"IsItemExpired", "CheckItemExpired", "IsExpired"}) do
+            local oe = wd[expFn]
+            if oe then
+                wd[expFn] = function(self, id, ...)
+                    local nid = tonumber(id)
+                    if nid and (F.isInjectedRes(nid) or F.isInjectedIns(nid) or (_G.AddOutfitRevived and _G.AddOutfitRevived[nid])) then
+                        return false
+                    end
+                    return oe(self, id, ...)
+                end
+            end
+        end
     end)
 end
 
@@ -10417,8 +10433,10 @@ function F.hookNotice()
     pcall(function()
         local dm = DataMgr
         if not dm then
-            local ok, mod = pcall(require, "client.slua.logic.data_mgr")
-            if ok and mod then dm = mod end
+            for _, p in ipairs({"client.slua.logic.data_mgr", "client.slua.logic.data.data_mgr"}) do
+                local ok, mod = pcall(require, p)
+                if ok and mod then dm = mod; break end
+            end
         end
         if dm and not dm._AddOutfitExpireHooked then
             dm._AddOutfitExpireHooked = true
@@ -10436,6 +10454,34 @@ function F.hookNotice()
                 end)
                 if not inMatch then return true end
                 return false
+            end
+            for _, expFn in ipairs({"IsItemExpired", "CheckIsExpired"}) do
+                if type(dm[expFn]) == "function" then
+                    local oExp = dm[expFn]
+                    dm[expFn] = function(...)
+                        local inMatch = false
+                        pcall(function()
+                            inMatch = GameStatus and GameStatus.IsInFightingStatus and GameStatus.IsInFightingStatus()
+                        end)
+                        if not inMatch and _G.LexusConfig and _G.LexusConfig.ModSkin ~= false then
+                            return false
+                        end
+                        return oExp(...)
+                    end
+                end
+            end
+        end
+        if type(ShowNotice) == "function" and not _G._AddOutfitShowNoticeHooked then
+            _G._AddOutfitShowNoticeHooked = true
+            local oShowNotice = ShowNotice
+            ShowNotice = function(msg, ...)
+                if _G.LexusConfig and _G.LexusConfig.ModSkin ~= false and type(msg) == "string" then
+                    local low = msg:lower()
+                    if low:find("exclusive item has expired", 1, true) or low:find("item has expired", 1, true) then
+                        return
+                    end
+                end
+                return oShowNotice(msg, ...)
             end
         end
     end)
@@ -10474,10 +10520,12 @@ function F.hookWardrobeWearClicks()
     pcall(function()
         local suitClass = require("client.slua.umg.Wardrobe.subtab_suit")
         F.wrapWardrobeClick(suitClass, "OnClickItem")
+        F.wrapWardrobeClick(suitClass, "ClickItem")
     end)
     pcall(function()
         local bagClass = require("client.slua.umg.Wardrobe.subtab_bag")
         F.wrapWardrobeClick(bagClass, "OnClickItem")
+        F.wrapWardrobeClick(bagClass, "ClickItem")
     end)
 end
 
