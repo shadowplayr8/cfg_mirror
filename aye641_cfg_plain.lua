@@ -1,11 +1,9 @@
 -- Aye641 Safe Match Lifecycle BP
 do
 local parent=_G
-local runtimeKey='__sys_match_rt'
-local loadedReg=(type(package)=='table'and type(package.loaded)=='table')and package.loaded or nil
-if loadedReg and rawget(loadedReg,runtimeKey) then return true end
-local R={phase='waiting_match',ready=false,loaded=false,errors=0}
-if loadedReg then pcall(function() loadedReg[runtimeKey]=R end) end
+local runtimeKey='Aye641SafeMatch'
+if parent[runtimeKey] then return true end
+local R={phase='waiting_match',ready=false,loaded=false,errors=0};parent[runtimeKey]=R
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
@@ -96,9 +94,8 @@ local function hideCredits()
  call(env.CleanUpPermanentDungCu)
 end
 local function leave()
- R.ready=false;R.phase='lobby';R.world=nil;R.pc=nil;saved={}
- freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions);freeze(env.XthrlenConfig)
- if type(env.XthrlenState)=='table'then env.XthrlenState.offPitch=0;env.XthrlenState.offYaw=0 end
+ R.ready=false;R.phase='lobby';saved={}
+ freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
  local f=env.LunarFeatures
  if f then
@@ -110,12 +107,7 @@ local function leave()
  env.Aye641VisPointCache=nil
  for _,key in ipairs({'Aye641AimV2','Aye641AimV3'})do
   local a=env[key]
-  if a then
-   freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil
-   a.VisibilityCache=nil;a.TargetCache=nil;a.Diagnostics=nil
-   if type(a.State)=='table'then a.State.aimVelP=nil;a.State.aimVelY=nil;a.State.offPitch=0;a.State.offYaw=0 end
-   call(a.Sync)
-  end
+  if a then freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil;a.VisibilityCache=nil;call(a.Sync)end
  end
  local n=env.Aye641NewFeatures
  if n then freeze(n.Settings);call(n.Stop)end
@@ -18428,28 +18420,6 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         end
     end
 
-    local vx, vy, vz = 0, 0, 0
-    pcall(function()
-        if target and type(target.GetVelocity) == "function" then
-            local v = target:GetVelocity()
-            if v then
-                vx = tonumber(v.X) or 0
-                vy = tonumber(v.Y) or 0
-                vz = tonumber(v.Z) or 0
-            end
-        end
-        if (vx * vx + vy * vy + vz * vz) < 1.0 and target then
-            local veh = target.CurrentVehicle or (type(target.GetVehicle) == "function" and target:GetVehicle())
-            if veh and type(veh.GetVelocity) == "function" then
-                local v = veh:GetVelocity()
-                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
-            elseif target.RootComponent and type(target.RootComponent.GetComponentVelocity) == "function" then
-                local v = target.RootComponent:GetComponentVelocity()
-                if v then vx = tonumber(v.X) or 0; vy = tonumber(v.Y) or 0; vz = tonumber(v.Z) or 0 end
-            end
-        end
-    end)
-
     local origin = camLoc
     pcall(function()
         if player and type(player.K2_GetActorLocation) == "function" then
@@ -18461,18 +18431,10 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         end
     end)
 
-    local tof = 0.0
-    local distCm = 0.0
-    for _ = 1, 4 do
-        local px = rawPos.X + vx * tof * leadMul
-        local py = rawPos.Y + vy * tof * leadMul
-        local pz = rawPos.Z + vz * tof * leadMul
-        local dx, dy, dz = px - origin.X, py - origin.Y, pz - origin.Z
-        distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
-        local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
-        tof = (distCm / bulletSpeed) * dragMul
-    end
-    -- Exact 100m zeroing drop with UE4 gravity (980 cm/s^2 * gravScale)
+    local dx, dy, dz = rawPos.X - origin.X, rawPos.Y - origin.Y, rawPos.Z - origin.Z
+    local distCm = math.sqrt(dx * dx + dy * dy + dz * dz)
+    local dragMul = 1.0 + math.min(0.20, distCm / 150000.0)
+    local tof = (distCm / bulletSpeed) * dragMul
     local gEff = 980.0 * math.max(0.5, math.min(1.5, gravScale))
     local dropComp = 0.0
     if distCm > 10000.0 then
@@ -18481,9 +18443,9 @@ _G.Aye641BallisticSolve = function(player, weapon, camLoc, rawPos, target, predV
         local zeroLift = (0.5 * gEff * tZero * tZero) * (distCm / 10000.0)
         dropComp = math.max(0.0, dropAtDist - zeroLift)
     end
-    out.X = rawPos.X + vx * tof * leadMul
-    out.Y = rawPos.Y + vy * tof * leadMul
-    out.Z = rawPos.Z + vz * tof * leadMul + dropComp
+    out.X = rawPos.X
+    out.Y = rawPos.Y
+    out.Z = rawPos.Z + dropComp
     return out
 end
 _G.AimTouch = function()
@@ -18676,7 +18638,14 @@ _G.AimTouch = function()
                 local entry = _G.AimTouchVisCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
+                    local offX, offY, offZ = 0, 0, 0
+                    if visOk and visPos and _G.Aye641GetBonePos then
+                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
+                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
+                        end
+                    end
+                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
                     _G.AimTouchVisCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -18729,10 +18698,18 @@ _G.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and _G.AimTouchVisCache then
+        if useVisCheck and _G.AimTouchVisCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = _G.AimTouchVisCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden then
+                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
+                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
+                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
+                    end
+                elseif bEntry.pos then
+                    finalBonePos = bEntry.pos
+                end
+            end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -18777,7 +18754,7 @@ _G.AimTouch = function()
         local alphaCap=0.88
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            -- Full recoil & close-range tracking lock while firing
             maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
@@ -19193,13 +19170,6 @@ function E.WeaponTick(player)
  E.RestoreWeapons()
  if not S.NoRecoil then
   E.WeaponStatus = 'Выкл'
-  return
- end
- local aimOn = (_G.XthrlenConfig and _G.XthrlenConfig.AimTouchEnable)
-  or (_G.Aye641AimV2 and _G.Aye641AimV2.Settings and _G.Aye641AimV2.Settings.AimEnabled)
-  or (_G.Aye641AimV3 and _G.Aye641AimV3.Settings and _G.Aye641AimV3.Settings.AimEnabled)
- if aimOn then
-  E.WeaponStatus = 'Контроль отдачи через Aim'
   return
  end
  local isFiring = field(player, 'bIsWeaponFiring') == true
@@ -19860,7 +19830,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV2=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
@@ -20220,7 +20190,14 @@ A.AimTouch = function()
                 local entry = A.VisibilityCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
+                    local offX, offY, offZ = 0, 0, 0
+                    if visOk and visPos and _G.Aye641GetBonePos then
+                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
+                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
+                        end
+                    end
+                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
                     A.VisibilityCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -20283,10 +20260,18 @@ A.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and A.VisibilityCache then
+        if useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden then
+                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
+                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
+                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
+                    end
+                elseif bEntry.pos then
+                    finalBonePos = bEntry.pos
+                end
+            end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -20359,7 +20344,7 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            -- Full recoil & close-range tracking lock while firing
             maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
@@ -20513,7 +20498,7 @@ local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
-A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why);local n=A.Now();if not A._lastErrNotify or n-A._lastErrNotify>3 then A._lastErrNotify=n;pcall(Notify,'AimErr: '..A.LastError)end end
+A.Error=function(stage,why)A.LastError=tostring(stage)..': '..tostring(why)end
 do
 local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
@@ -20873,7 +20858,14 @@ A.AimTouch = function()
                 local entry = A.VisibilityCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.08 or entry.bone ~= selBoneName then
                     local visOk, visPos = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    entry = { hidden = not visOk, pos = visPos, bone = selBoneName, time = curTime }
+                    local offX, offY, offZ = 0, 0, 0
+                    if visOk and visPos and _G.Aye641GetBonePos then
+                        local rawB = _G.Aye641GetBonePos(target, selBoneName, boneIdx)
+                        if rawB and (rawB.X ~= 0 or rawB.Y ~= 0 or rawB.Z ~= 0) then
+                            offX = visPos.X - rawB.X; offY = visPos.Y - rawB.Y; offZ = visPos.Z - rawB.Z
+                        end
+                    end
+                    entry = { hidden = not visOk, pos = visPos, ox = offX, oy = offY, oz = offZ, bone = selBoneName, time = curTime }
                     A.VisibilityCache[tId] = entry
                 end
                 if entry.hidden then break end
@@ -20936,10 +20928,18 @@ A.AimTouch = function()
         if not slua.isValid(bestTarget) then return end
         
         local finalBonePos = _G.Aye641GetBonePos and _G.Aye641GetBonePos(bestTarget, selBoneName, boneIdx) or nil
-        if not finalBonePos and useVisCheck and A.VisibilityCache then
+        if useVisCheck and A.VisibilityCache then
             local bId = type(bestTarget.GetUniqueID) == "function" and bestTarget:GetUniqueID() or tostring(bestTarget)
             local bEntry = A.VisibilityCache[bId]
-            if bEntry and not bEntry.hidden and bEntry.pos then finalBonePos = bEntry.pos end
+            if bEntry and not bEntry.hidden then
+                if finalBonePos and (finalBonePos.X ~= 0 or finalBonePos.Y ~= 0 or finalBonePos.Z ~= 0) then
+                    if bEntry.ox and (bEntry.ox ~= 0 or bEntry.oy ~= 0 or bEntry.oz ~= 0) then
+                        finalBonePos = { X = finalBonePos.X + bEntry.ox, Y = finalBonePos.Y + bEntry.oy, Z = finalBonePos.Z + bEntry.oz }
+                    end
+                elseif bEntry.pos then
+                    finalBonePos = bEntry.pos
+                end
+            end
         end
         if not finalBonePos or (finalBonePos.X == 0 and finalBonePos.Y == 0 and finalBonePos.Z == 0) then return end
         
@@ -21012,7 +21012,7 @@ A.AimTouch = function()
         end
         local alpha=math.min(alphaCap,1.0-(1.0-strength)^(dt/0.011))
         if isFiring then
-            -- Full recoil & close-range tracking lock while firing (zero upward recoil lag)
+            -- Full recoil & close-range tracking lock while firing
             maxTurnRate=math.max(maxTurnRate, 2400.0)
             alpha=1.0
         end
