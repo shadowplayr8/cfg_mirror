@@ -2595,10 +2595,13 @@ local function InstallNotice9920302Filter()
         end
         return done
     end
-    _G.__block9920302_installed = true
-    if tryInstall() then return end
+    if tryInstall() then
+        _G.__block9920302_installed = true
+        return
+    end
     local t = safe_require("common.time_ticker")
     if t and type(t.AddTimerOnce) == "function" then
+        _G.__block9920302_installed = true
         local tries = 0
         local function retry()
             tries = tries + 1
@@ -19695,7 +19698,7 @@ local function CreateCreditText()
       end
 
       -- Isme [ ] pehle se theek dikh rahe the, isliye wahi rakha hai
-      txt2:SetText("LikotarfCfg V3")
+      txt2:SetText("LikotarfCfg V4")
       txt2:SetColorAndOpacity(FSlateColor(FLinearColor(0.65, 0.2, 1, 1)))  -- PURPLE
 
       if txt2.Font then
