@@ -12226,6 +12226,7 @@ end
 
 
 function F.start()
+    if not _G._AYE_ENABLE_LEGACY_ADDOUTFIT then return false end
     F.restorePufferHooks()
     F.buildSkinMappings()
     if not _G.AddOutfitPersistLoaded then
@@ -12715,6 +12716,7 @@ end
 _G.AddOutfitLobbyRestored = false
 
 local function AutoRestoreLobbySkin()
+    if not _G._AYE_ENABLE_LEGACY_ADDOUTFIT then return end
     if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
     if _G.AddOutfitLobbyRestored then return end
     
@@ -12743,12 +12745,14 @@ local function AutoRestoreLobbySkin()
 end
 
 -- Chạy ngầm 1 giây / lần lúc vừa vô game, load xong là tự động ngưng
+if _G._AYE_ENABLE_LEGACY_ADDOUTFIT then
 pcall(function()
     local ticker = require("common.time_ticker")
     if ticker and ticker.AddTimerLoop then
         ticker.AddTimerLoop(0, AutoRestoreLobbySkin, -1, 1.0)
     end
 end)
+end
 -- ==============================================================================
 -- ================= KẾT THÚC CORE ADD-OUTFIT V7.5 (HỆ THỐNG SKIN) ==============
 -- ==============================================================================
@@ -18496,29 +18500,62 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- When leaning/peeking behind cover, check from camLoc, TPP camera-forward peek, eye-level leaned head (+-14cm), and Scope/Muzzle sockets
+    -- When leaning/peeking behind cover, check from camLoc, camera-forward peek (PlayerCameraManager), leaned head (+-14/26/38cm +8cm Z), and Scope/Muzzle sockets
     local eyeOrigins = { camLoc }
     pcall(function()
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
+        if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
+            pHead = _G.Aye641GetBonePos(player, "Head", 1)
+        end
         local eyeHead = nil
+        local crx, cry = nil, nil
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
             eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
             eyeOrigins[#eyeOrigins + 1] = eyeHead
+            eyeOrigins[#eyeOrigins + 1] = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 14.0 }
             local cdx, cdy = pHead.X - camLoc.X, pHead.Y - camLoc.Y
             local chor = math.sqrt(cdx * cdx + cdy * cdy)
             if chor > 1e-3 then
-                local crx, cry = -cdy / chor, cdx / chor
-                eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X + crx * 14.0, Y = eyeHead.Y + cry * 14.0, Z = eyeHead.Z }
-                eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X - crx * 14.0, Y = eyeHead.Y - cry * 14.0, Z = eyeHead.Z }
+                crx, cry = -cdy / chor, cdx / chor
+                for _, lat in ipairs({14.0, 26.0, 38.0}) do
+                    eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X + crx * lat, Y = eyeHead.Y + cry * lat, Z = eyeHead.Z }
+                    eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X - crx * lat, Y = eyeHead.Y - cry * lat, Z = eyeHead.Z }
+                end
             end
         end
         if KismetMathLibrary and type(KismetMathLibrary.GetForwardVector) == "function" and pc then
-            local okR, _, camRot = pcall(pc.GetPlayerViewPoint, pc)
-            if okR and camRot then
+            local camRot = nil
+            pcall(function()
+                if UGameplayStatics and type(UGameplayStatics.GetPlayerCameraManager) == "function" then
+                    local cm = UGameplayStatics.GetPlayerCameraManager(pc, 0)
+                    if cm and type(cm.GetCameraRotation) == "function" then
+                        camRot = cm:GetCameraRotation()
+                    end
+                end
+            end)
+            if not camRot then
+                local okR, _, r2 = pcall(pc.GetPlayerViewPoint, pc)
+                if okR and r2 then camRot = r2 end
+            end
+            if camRot then
                 local okF, fwd = pcall(KismetMathLibrary.GetForwardVector, camRot)
                 if okF and fwd and tonumber(fwd.X) then
-                    local push = eyeHead and math.min(220.0, math.max(40.0, math.sqrt((eyeHead.X - camLoc.X)^2 + (eyeHead.Y - camLoc.Y)^2))) or 120.0
-                    eyeOrigins[#eyeOrigins + 1] = { X = camLoc.X + fwd.X * push, Y = camLoc.Y + fwd.Y * push, Z = camLoc.Z + fwd.Z * push }
+                    local push = eyeHead and math.min(240.0, math.max(55.0, math.sqrt((eyeHead.X - camLoc.X)^2 + (eyeHead.Y - camLoc.Y)^2))) or 130.0
+                    local camEye = { X = camLoc.X + fwd.X * push, Y = camLoc.Y + fwd.Y * push, Z = camLoc.Z + fwd.Z * push }
+                    eyeOrigins[#eyeOrigins + 1] = camEye
+                    eyeOrigins[#eyeOrigins + 1] = { X = camLoc.X + fwd.X * (push + 30.0), Y = camLoc.Y + fwd.Y * (push + 30.0), Z = camLoc.Z + fwd.Z * (push + 30.0) }
+                    local okRV, rVec = pcall(KismetMathLibrary.GetRightVector, camRot)
+                    if okRV and rVec and tonumber(rVec.X) then
+                        for _, lat in ipairs({22.0, 36.0}) do
+                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X + rVec.X * lat, Y = camEye.Y + rVec.Y * lat, Z = camEye.Z + rVec.Z * lat }
+                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X - rVec.X * lat, Y = camEye.Y - rVec.Y * lat, Z = camEye.Z - rVec.Z * lat }
+                        end
+                    elseif crx and cry then
+                        for _, lat in ipairs({22.0, 36.0}) do
+                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X + crx * lat, Y = camEye.Y + cry * lat, Z = camEye.Z }
+                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X - crx * lat, Y = camEye.Y - cry * lat, Z = camEye.Z }
+                        end
+                    end
                 end
             end
         end
@@ -18712,10 +18749,21 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         t = d / bulletSpeed
     end
 
-    -- Distance-based downward recoil compensation relative to the selected bone
-    -- Skip downward offset when targeting an exposed edge/crown (макушка) so aim stays above cover
+    -- Distance-based downward recoil compensation relative to the selected bone:
+    -- 1) Exposed edge/crown (макушка): zOffset = 0.0 so aim stays above cover
+    -- 2) Close range (<= 60m): slight upward shift (+4.0cm -> 0cm) to hit center of face / forehead instead of neck
+    -- 3) Long range (> 60m): smooth blend into the original ballistic/recoil curve (100% identical at >= 100m)
     local distM = distCm / 100.0
-    local zOffset = isEdgeProbe and 0.0 or math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
+    local zOffset = 0.0
+    if not isEdgeProbe then
+        if distM <= 60.0 then
+            zOffset = -4.0 * math.max(0.0, 1.0 - distM / 60.0)
+        else
+            local baseDrop = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
+            local blend = math.min(1.0, (distM - 60.0) / 40.0)
+            zOffset = baseDrop * blend
+        end
+    end
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
