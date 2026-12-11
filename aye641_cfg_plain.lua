@@ -441,26 +441,48 @@ function BRPlayerCharacterBase:SwitchWeaponCheck(Slot, IgnoreState)
     return self.Super:SwitchWeaponCheck(Slot, IgnoreState)
 end
 
--- Aye641 Safe Match Lifecycle BP (Multipack V6/V17 + Ascended Runtime)
+-- Aye641 Multi-Layer Safe Match Lifecycle BP (L0 Core -> L1 Gates -> L2 Per-Feature Layers -> L3 Scheduler)
 do
 local parent=_G
 local runtimeKey='Aye641SafeMatch'
 if not parent[runtimeKey] then
-local R={version=18,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},stable=0,gen=1};parent[runtimeKey]=R
+local R={
+ version=19,
+ phase='waiting_match',
+ ready=false,
+ loaded=false,
+ stopped=false,
+ errors=0,
+ hooks={},
+ showUIObservers={},
+ layers={},
+ layerOrder={},
+ gates={lobby_or_match=false,in_match=false,pawn_ready=false,combat_ready=false},
+ stable=0,
+ gen=1,
+}
+parent[runtimeKey]=R
+
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
 local env=setmetatable({},{__index=parent});env._G=env
 local ticker=nil
 local widgets=setmetatable({},{__mode='k'})
+
+-- ============================================================================
+-- LAYER 0: CORE HELPERS, UE RESOLUTION, WIDGET TRACKING & HOOK INFRASTRUCTURE
+-- ============================================================================
 local function field(obj,key)
  if obj==nil then return nil end
  local ok,v=pcall(function()return obj[key]end);if ok then return v end
 end
+
 local function report(stage,err)
- R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
+ R.errors=R.errors+1;R.lastError=tostring(stage)..': '..tostring(err)
  pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
 end
+
 local function valid(object)
  if object==nil then return false end
  if parent.slua and type(parent.slua.isValid)=='function'then
@@ -468,8 +490,45 @@ local function valid(object)
  end
  return false
 end
+
+local function call(fn,...)
+ if type(fn)=='function'then local ok,why=pcall(fn,...);if not ok then report('call',why)end end
+end
+
+local function freezeKeys(config,keys,store)
+ if type(config)~='table'then return end
+ local snap={}
+ if type(keys)=='table'then
+  for _,k in ipairs(keys)do
+   if type(config[k])=='boolean'then snap[k]=config[k];config[k]=false end
+  end
+ else
+  for k,v in pairs(config)do
+   if type(v)=='boolean'then snap[k]=v;config[k]=false end
+  end
+ end
+ store[#store+1]={config=config,snapshot=snap}
+end
+
+local function restoreKeys(store)
+ if type(store)~='table'then return end
+ for _,rec in ipairs(store)do
+  if type(rec.config)=='table'and type(rec.snapshot)=='table'then
+   for k,v in pairs(rec.snapshot)do rec.config[k]=v end
+  end
+ end
+end
+
+-- ============================================================================
+-- LAYER 1: MULTI-TIER READINESS GATES (lobby_or_match -> in_match -> pawn_ready -> combat_ready)
+-- ============================================================================
 local cachedGameplayData=nil
 local function context()
+ R.gates.lobby_or_match=false
+ R.gates.in_match=false
+ R.gates.pawn_ready=false
+ R.gates.combat_ready=false
+
  local status=parent.GameStatus
  if not status and package and package.loaded then
   for name,mod in pairs(package.loaded) do
@@ -480,15 +539,19 @@ local function context()
  if type(fn)~='function' then R.waitReason='game_status_unavailable';return nil end
  R.gameStatus=status
  env.GameStatus=parent.GameStatus or status
+ R.gates.lobby_or_match=true
+
  local ok,fighting=pcall(fn)
  if not ok then ok,fighting=pcall(fn,status) end
  if not ok or fighting~=true then R.waitReason='not_in_match';return nil end
+
  if not cachedGameplayData then
   local yes,gd=pcall(realRequire,'GameLua.GameCore.Data.GameplayData')
   if yes and gd then cachedGameplayData=gd end
  end
  local gd=cachedGameplayData
  if not gd then R.waitReason='gameplay_data_unavailable';return nil end
+
  local pawn,pc,world
  pcall(function()
   pc=gd.GetPlayerController()
@@ -497,15 +560,48 @@ local function context()
   world=parent.slua.getWorld()
  end)
  if not valid(pawn)or not valid(pc)or not valid(world)then R.waitReason='waiting_match_objects';return nil end
- R.waitReason=nil;return world,pc
+
+ R.waitReason=nil
+ R.gates.in_match=true
+
+ local pawnAlive=true
+ pcall(function()
+  if type(pawn.IsNearDeath)=='function' and pawn:IsNearDeath()==true then pawnAlive=false end
+  local hp=field(pawn,'Health')
+  if type(hp)=='number' and hp<=0 then pawnAlive=false end
+ end)
+ if pawnAlive then
+  R.gates.pawn_ready=true
+  local cam=field(pc,'PlayerCameraManager')
+  local wpnMgr=field(pawn,'WeaponManagerComponent') or (type(field(pawn,'GetWeaponManager'))=='function' and pawn:GetWeaponManager())
+  if valid(cam) or valid(wpnMgr) then
+   R.gates.combat_ready=true
+  end
+ end
+
+ return world,pc,pawn
 end
+
 local function active()
  if not R.ready or R.stopped then return false end
  local world,pc=context();return world~=nil and world==R.world and pc==R.pc
 end
+
+local function isGateOpen(gateName)
+ if R.stopped then return false end
+ if gateName=='lobby_or_match' then return R.gates.lobby_or_match==true end
+ if not R.ready then return false end
+ if gateName=='in_match' then return R.gates.in_match==true end
+ if gateName=='pawn_ready' then return R.gates.pawn_ready==true end
+ if gateName=='combat_ready' then return R.gates.combat_ready==true end
+ return false
+end
+
 R.IsInMatch=active
+R.IsGateOpen=isGateOpen
 env.__Aye641MatchActive=active
 parent.__Aye641MatchActive=active
+env.__Aye641Gate=isGateOpen
 
 local function refreshFactory(world,pc)
  R.liveNativeFactory=false
@@ -701,21 +797,292 @@ env.__Aye641InstallLocUtil=installLocUtil
 env.__Aye641BindPage=bindPage
 env.__Aye641NewObject=newObject
 
+-- ============================================================================
+-- LAYER 2: PER-FEATURE LIFECYCLE REGISTRY & CIRCUIT BREAKER
+-- ============================================================================
+local function sortLayers()
+ table.sort(R.layerOrder,function(a,b)
+  local la,lb=R.layers[a],R.layers[b]
+  return (la and la.priority or 100) < (lb and lb.priority or 100)
+ end)
+end
+
+local function runLayerHook(layer,hookName,...)
+ local fn=layer[hookName]
+ if type(fn)~='function' then return true end
+ local ok,err=pcall(fn,layer,...)
+ if not ok then
+  layer.errors=(layer.errors or 0)+1
+  layer.lastError=hookName..': '..tostring(err)
+  report('layer_'..layer.name..'_'..hookName,err)
+  if layer.errors>=(layer.maxErrors or 5) then
+   layer.tripped=true
+   report('layer_'..layer.name,'tripped circuit breaker after '..tostring(layer.errors)..' errors')
+   if hookName~='onLeave' and hookName~='onStop' and type(layer.onLeave)=='function' then
+    pcall(layer.onLeave,layer)
+   end
+   layer.active=false
+  end
+  return false
+ end
+ return true
+end
+
+function R.RegisterLayer(spec)
+ if type(spec)~='table' or type(spec.name)~='string' then return nil end
+ local existing=R.layers[spec.name]
+ if not existing then
+  R.layerOrder[#R.layerOrder+1]=spec.name
+ end
+ local layer={
+  name=spec.name,
+  gate=spec.gate or 'in_match',
+  priority=spec.priority or 100,
+  cooldown=spec.cooldown or 1.0,
+  maxErrors=spec.maxErrors or 5,
+  enabled=spec.enabled~=false,
+  active=false,
+  initialized=false,
+  tripped=false,
+  errors=0,
+  lastTick=0,
+  snapshots={},
+  onEnter=spec.onEnter,
+  onResume=spec.onResume,
+  onTick=spec.onTick,
+  onLeave=spec.onLeave,
+  onStop=spec.onStop,
+ }
+ R.layers[spec.name]=layer
+ sortLayers()
+ return layer
+end
+
+function R.IsLayerActive(name)
+ local layer=R.layers[name]
+ return layer~=nil and layer.enabled and not layer.tripped and layer.active and isGateOpen(layer.gate)
+end
+
+function R.SetLayerEnabled(name,enabled)
+ local layer=R.layers[name]
+ if not layer then return false end
+ layer.enabled=(enabled==true)
+ if not layer.enabled and layer.active then
+  runLayerHook(layer,'onLeave')
+  layer.active=false
+ end
+ return true
+end
+
+function R.ResetLayer(name)
+ local layer=R.layers[name]
+ if not layer then return false end
+ layer.tripped=false
+ layer.errors=0
+ layer.lastError=nil
+ return true
+end
+
+function R.GetLayerStatus()
+ local out={}
+ for _,name in ipairs(R.layerOrder) do
+  local l=R.layers[name]
+  out[name]={gate=l.gate,enabled=l.enabled,active=l.active,tripped=l.tripped,errors=l.errors,lastError=l.lastError}
+ end
+ return out
+end
+env.__Aye641Layers=R.GetLayerStatus
+
+local function clearMenu()
+ local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
+ if ok and defs then R.menuPage=defs.ModMenu;defs.ModMenu=nil end
+ local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
+ if yes and type(catalog)=='table'then for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end end
+end
+
+local function restoreMenu()
+ local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
+ if ok and defs and R.menuPage then defs.ModMenu=R.menuPage end
+ local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
+ if yes and type(catalog)=='table'and R.menuPage then
+  for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
+  catalog[#catalog+1]=R.menuPage
+ end
+end
+
+local function hideCredits()
+ call(env.__Aye641HideCredits)
+ call(env.CleanUpPermanentDungCu)
+end
+
+-- Register 8 isolated feature layers covering every subsystem of the script
+R.RegisterLayer({
+ name='bypass',
+ gate='in_match',
+ priority=10,
+ cooldown=10.0,
+ onEnter=function(self)
+  self.snapshots={}
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+ end,
+})
+
+R.RegisterLayer({
+ name='menu_ui',
+ gate='in_match',
+ priority=20,
+ cooldown=2.0,
+ onResume=function()
+  restoreMenu()
+  call(env.__Aye641ShowCredits)
+ end,
+ onLeave=function()
+  hideCredits()
+  clearMenu()
+ end,
+})
+
+R.RegisterLayer({
+ name='esp',
+ gate='in_match',
+ priority=30,
+ cooldown=1.0,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  freezeKeys(env.g_vipserver_ESPOptions,nil,self.snapshots)
+  freezeKeys(env.LexusConfig,{'ESP','ESPEnabled','BoxESP','SkeletonESP','LineESP','DistanceESP','HealthESP','NameESP','GrenadeESP','LootBoxESP','VehicleESP','ItemESP'},self.snapshots)
+  call(env.__VIPShotESPCleanup)
+ end,
+})
+
+R.RegisterLayer({
+ name='skins_gear',
+ gate='in_match',
+ priority=40,
+ cooldown=0.5,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+  call(env.Aye641GearHideTick or parent.Aye641GearHideTick)
+ end,
+ onTick=function()
+  call(env.Aye641GearHideTick or parent.Aye641GearHideTick)
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  freezeKeys(env.LexusConfig,{'HideHelmet','HideBackpack','HideArmor','SkinMod','WeaponGlow','KillCounter'},self.snapshots)
+  call(env.Aye641GearHideTick or parent.Aye641GearHideTick)
+ end,
+})
+
+R.RegisterLayer({
+ name='camera',
+ gate='pawn_ready',
+ priority=50,
+ cooldown=1.0,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+  call(env.ApplyProIpadView)
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  freezeKeys(env.LexusConfig,{'IPadView','ProIpadView','FovOverride'},self.snapshots)
+  call(env.ApplyProIpadView)
+ end,
+})
+
+R.RegisterLayer({
+ name='movement',
+ gate='pawn_ready',
+ priority=60,
+ cooldown=0.5,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  freezeKeys(env.MemoryConfig,nil,self.snapshots)
+  call(env.SetMemorySpeedHack,false)
+ end,
+})
+
+R.RegisterLayer({
+ name='aim',
+ gate='combat_ready',
+ priority=70,
+ cooldown=0.25,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+  local a=env.Aye641AimV3
+  if a then call(a.Sync) end
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  env.AimTouchVisCache=nil
+  env.Aye641VisPointCache=nil
+  local a=env.Aye641AimV3
+  if a then
+   freezeKeys(a.Settings,nil,self.snapshots)
+   a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil;a.VisibilityCache=nil
+   call(a.Sync)
+  end
+ end,
+})
+
+R.RegisterLayer({
+ name='combat_mods',
+ gate='combat_ready',
+ priority=80,
+ cooldown=0.5,
+ onResume=function(self)
+  restoreKeys(self.snapshots)
+  self.snapshots={}
+ end,
+ onLeave=function(self)
+  self.snapshots={}
+  local f=env.LunarFeatures
+  if f then
+   freezeKeys(f.Settings,nil,self.snapshots)
+   f.AimLastClock=nil
+   for _,key in ipairs({'Magic','Wall','CircleHUD'})do if f[key]then call(f[key].Stop)end end
+  end
+  local n=env.Aye641NewFeatures
+  if n then
+   freezeKeys(n.Settings,nil,self.snapshots)
+   call(n.Stop)
+   if n.Donor and n.Donor.RestoreWeapons then call(n.Donor.RestoreWeapons) end
+  end
+ end,
+})
+
+-- ============================================================================
+-- LAYER 3: GENERATION & LAYER-GUARDED SCHEDULER
+-- ============================================================================
 local tickerProxy=nil
-local function guarded(callback,once)
+local function guarded(callback,once,layerName)
  local myGen=R.gen
  return function(...)
   if R.stopped or myGen~=R.gen then return end
-  if active()then return callback(...)end
+  if active() and (not layerName or R.IsLayerActive(layerName)) then return callback(...) end
   if once and ticker and ticker.AddTimerOnce and myGen==R.gen and not R.stopped then
    local args=pack(...)
    ticker.AddTimerOnce(.5,function()
     if R.stopped or myGen~=R.gen then return end
-    return guarded(callback,true)(unpack(args,1,args.n))
+    return guarded(callback,true,layerName)(unpack(args,1,args.n))
    end)
   end
  end
 end
+
 env.require=function(name)
  local req=type(parent.require)=='function' and parent.require or realRequire
  local result=req(name)
@@ -736,6 +1103,7 @@ env.require=function(name)
  end
  return tickerProxy
 end
+
 env.__MatchAddGameTimer=function(owner,delay,repeating,callback,...)
  if not valid(owner)or type(callback)~='function'then return nil end
  local myGen=R.gen
@@ -744,68 +1112,67 @@ env.__MatchAddGameTimer=function(owner,delay,repeating,callback,...)
  end
  return owner:AddGameTimer(delay,repeating,safeCallback,...)
 end
-local function call(fn,...)
- if type(fn)=='function'then local ok,why=pcall(fn,...);if not ok then report('cleanup',why)end end
+
+local function stepLayers(now)
+ -- Enter / Resume in priority order
+ for i=1,#R.layerOrder do
+  local layer=R.layers[R.layerOrder[i]]
+  if layer and layer.enabled and not layer.tripped then
+   local open=isGateOpen(layer.gate)
+   if open and not layer.active then
+    layer.active=true
+    layer.lastTick=now
+    if not layer.initialized then
+     layer.initialized=true
+     runLayerHook(layer,'onEnter')
+    else
+     runLayerHook(layer,'onResume')
+    end
+   elseif open and layer.active and type(layer.onTick)=='function' then
+    if (now-(layer.lastTick or 0))>=(layer.cooldown or 1.0) then
+     layer.lastTick=now
+     runLayerHook(layer,'onTick',now)
+    end
+   end
+  end
+ end
+ -- Leave in reverse priority order when gate closes
+ for i=#R.layerOrder,1,-1 do
+  local layer=R.layers[R.layerOrder[i]]
+  if layer and layer.active and (not layer.enabled or layer.tripped or not isGateOpen(layer.gate)) then
+   runLayerHook(layer,'onLeave')
+   layer.active=false
+  end
+ end
 end
-local saved={}
-local function freeze(config)
- if type(config)~='table'then return end
- local snapshot={};for key,value in pairs(config)do if type(value)=='boolean'then snapshot[key]=value;config[key]=false end end
- saved[#saved+1]={config=config,snapshot=snapshot}
-end
-local function clearMenu()
- local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
- if ok and defs then R.menuPage=defs.ModMenu;defs.ModMenu=nil end
- local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
- if yes and type(catalog)=='table'then for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end end
-end
-local function hideCredits()
- call(env.__Aye641HideCredits)
- call(env.CleanUpPermanentDungCu)
-end
+
 local function leave()
- R.ready=false;R.phase='lobby';R.gen=R.gen+1;saved={}
- freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
- call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
- local f=env.LunarFeatures
- if f then
-  freeze(f.Settings)
-  f.AimLastClock=nil
-  for _,key in ipairs({'Magic','Wall','CircleHUD'})do if f[key]then call(f[key].Stop)end end
+ R.ready=false;R.phase='lobby';R.gen=R.gen+1
+ R.gates.in_match=false;R.gates.pawn_ready=false;R.gates.combat_ready=false
+ for i=#R.layerOrder,1,-1 do
+  local layer=R.layers[R.layerOrder[i]]
+  if layer and layer.active then
+   runLayerHook(layer,'onLeave')
+   layer.active=false
+  end
  end
- env.AimTouchVisCache=nil
- env.Aye641VisPointCache=nil
- for _,key in ipairs({'Aye641AimV3'})do
-  local a=env[key]
-  if a then freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil;a.VisibilityCache=nil;call(a.Sync)end
- end
- local n=env.Aye641NewFeatures
- if n then
-  freeze(n.Settings);call(n.Stop)
-  if n.Donor and n.Donor.RestoreWeapons then call(n.Donor.RestoreWeapons) end
- end
- call(env.Aye641GearHideTick)
- call(env.__VIPShotESPCleanup)
- hideCredits();clearMenu();cleanupWidgets()
+ cleanupWidgets()
 end
+
 local function resume()
  R.gen=R.gen+1
  resolveUE()
  refreshFactory(R.world,R.pc)
- for _,record in ipairs(saved)do for key,value in pairs(record.snapshot)do record.config[key]=value end end;saved={}
- local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
- if ok and defs and R.menuPage then defs.ModMenu=R.menuPage end
- local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
- if yes and type(catalog)=='table'and R.menuPage then
-  for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
-  catalog[#catalog+1]=R.menuPage
- end
- for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
- call(env.__Aye641ShowCredits)
+ stepLayers(os.clock and os.clock() or 0)
 end
+
 function R.Stop()
  if R.stopped then return end
  if R.ready then pcall(leave) else cleanupWidgets() end
+ for i=#R.layerOrder,1,-1 do
+  local layer=R.layers[R.layerOrder[i]]
+  if layer then runLayerHook(layer,'onStop') end
+ end
  R.stopped=true;R.ready=false;R.gen=R.gen+1
  for _,h in ipairs(R.hooks) do
   if h.target and h.target[h.key]==h.wrapper then h.target[h.key]=h.original end
@@ -1403,6 +1770,46 @@ local function InstallAdvancedDetectionBypass()
         _G.__Aye641PatchGameReportUtils = patchGameReportUtils
         patchGameReportUtils(package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils"])
 
+        -- 4.7.0.21817: GameReportConfig (BugglyConfigs & ReplayConfigs) sanitizer
+        local function patchGameReportConfig(cfg)
+            if type(cfg) ~= "table" or _patchedTables[cfg] then return end
+            _patchedTables[cfg] = true
+            if type(cfg.BugglyConfigs) == "table" then
+                for _, entry in pairs(cfg.BugglyConfigs) do
+                    if type(entry) == "table" and type(entry.Conditions) == "table" then
+                        entry.Conditions.Probability = 0
+                        entry.Conditions.HitCount = 999999
+                    end
+                end
+            end
+            if type(cfg.ReplayConfigs) == "table" then
+                for _, entry in pairs(cfg.ReplayConfigs) do
+                    if type(entry) == "table" then
+                        entry.ReportInterval = 999999
+                        entry.MaxCountPerGame = 0
+                    end
+                end
+            end
+            if type(cfg.GetBugglyConfig) == "function" then
+                hookMethod(cfg, "GetBugglyConfig", function(orig)
+                    return function(...)
+                        if isBypassActive() then return nil end
+                        return orig(...)
+                    end
+                end)
+            end
+            if type(cfg.GetReplayConfig) == "function" then
+                hookMethod(cfg, "GetReplayConfig", function(orig)
+                    return function(...)
+                        if isBypassActive() then return nil end
+                        return orig(...)
+                    end
+                end)
+            end
+        end
+        _G.__Aye641PatchGameReportConfig = patchGameReportConfig
+        patchGameReportConfig(package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.Config.GameReportConfig"])
+
         local function patchShowResult(ShowResult)
             if type(ShowResult) ~= "table" or _patchedTables[ShowResult] then return end
             _patchedTables[ShowResult] = true
@@ -1686,6 +2093,9 @@ local function InstallUnifiedSecurityBypass()
         end
         if ln:find("gamereportutils", 1, true) and type(_G.__Aye641PatchGameReportUtils) == "function" then
             pcall(_G.__Aye641PatchGameReportUtils, mod)
+        end
+        if ln:find("gamereportconfig", 1, true) and type(_G.__Aye641PatchGameReportConfig) == "function" then
+            pcall(_G.__Aye641PatchGameReportConfig, mod)
         end
         if ln:find("battleresultshowresultlogic", 1, true) and type(_G.__Aye641PatchShowResult) == "function" then
             pcall(_G.__Aye641PatchShowResult, mod)
@@ -22101,7 +22511,9 @@ local function start()
  local ok,err=pcall(fn)
  if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
  R.loaded=true;R.phase='match';R.env=env;source=nil
+ stepLayers(os.clock and os.clock() or 0)
 end
+
 local function check()
  if R.stopped or parent[runtimeKey]~=R then return end
  local world,pc=context()
@@ -22115,6 +22527,8 @@ local function check()
   R.ready=true
   refreshFactory(world,pc)
   if not R.loaded then start() else R.phase='match';resume() end
+ elseif R.ready and R.loaded then
+  stepLayers(os.clock and os.clock() or 0)
  end
  local ok,t=pcall(realRequire,'common.time_ticker')
  if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
