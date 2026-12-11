@@ -441,17 +441,22 @@ function BRPlayerCharacterBase:SwitchWeaponCheck(Slot, IgnoreState)
     return self.Super:SwitchWeaponCheck(Slot, IgnoreState)
 end
 
--- Aye641 Safe Match Lifecycle BP
+-- Aye641 Safe Match Lifecycle BP (Multipack V6/V17 + Ascended Runtime)
 do
 local parent=_G
 local runtimeKey='Aye641SafeMatch'
 if not parent[runtimeKey] then
-local R={phase='waiting_match',ready=false,loaded=false,errors=0};parent[runtimeKey]=R
+local R={version=18,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},stable=0,gen=1};parent[runtimeKey]=R
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
 local env=setmetatable({},{__index=parent});env._G=env
 local ticker=nil
+local widgets=setmetatable({},{__mode='k'})
+local function field(obj,key)
+ if obj==nil then return nil end
+ local ok,v=pcall(function()return obj[key]end);if ok then return v end
+end
 local function report(stage,err)
  R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
  pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
@@ -466,8 +471,17 @@ end
 local cachedGameplayData=nil
 local function context()
  local status=parent.GameStatus
- if not status or type(status.IsInFightingStatus)~='function'then R.waitReason='game_status_unavailable';return nil end
- local ok,fighting=pcall(status.IsInFightingStatus)
+ if not status and package and package.loaded then
+  for name,mod in pairs(package.loaded) do
+   if type(name)=='string' and name:match('GameStatus$') and type(field(mod,'IsInFightingStatus'))=='function' then status=mod;break end
+  end
+ end
+ local fn=field(status,'IsInFightingStatus')
+ if type(fn)~='function' then R.waitReason='game_status_unavailable';return nil end
+ R.gameStatus=status
+ env.GameStatus=parent.GameStatus or status
+ local ok,fighting=pcall(fn)
+ if not ok then ok,fighting=pcall(fn,status) end
  if not ok or fighting~=true then R.waitReason='not_in_match';return nil end
  if not cachedGameplayData then
   local yes,gd=pcall(realRequire,'GameLua.GameCore.Data.GameplayData')
@@ -476,24 +490,227 @@ local function context()
  local gd=cachedGameplayData
  if not gd then R.waitReason='gameplay_data_unavailable';return nil end
  local pawn,pc,world
- pcall(function()pawn=gd.GetPlayerCharacter()end)
- pcall(function()pc=gd.GetPlayerController()end)
- pcall(function()world=parent.slua.getWorld()end)
+ pcall(function()
+  pc=gd.GetPlayerController()
+  if type(gd.GetPlayerCharacter)=='function' then pawn=gd.GetPlayerCharacter() end
+  if not valid(pawn) and valid(pc) and type(field(pc,'GetPlayerCharacterSafety'))=='function' then pawn=pc:GetPlayerCharacterSafety() end
+  world=parent.slua.getWorld()
+ end)
  if not valid(pawn)or not valid(pc)or not valid(world)then R.waitReason='waiting_match_objects';return nil end
  R.waitReason=nil;return world,pc
 end
 local function active()
- if not R.ready then return false end
+ if not R.ready or R.stopped then return false end
  local world,pc=context();return world~=nil and world==R.world and pc==R.pc
 end
+R.IsInMatch=active
 env.__Aye641MatchActive=active
+parent.__Aye641MatchActive=active
+
+local function refreshFactory(world,pc)
+ R.liveNativeFactory=false
+ local function accept(object,sourceName,liveNative)
+  if object==nil or field(object,'NewObjectFromPath')==nil then return false end
+  R.factory=object;R.factorySource=sourceName;R.liveNativeFactory=liveNative==true
+  return true
+ end
+ local ui=R.uiUtil
+ if not ui then local ok,v=pcall(realRequire,'client.common.ui_util');if ok then ui=v;R.uiUtil=v end end
+ local fn=field(ui,'GetGameInstance')
+ if type(fn)=='function' then local ok,v=pcall(fn);if ok and accept(v,'ui_util',true) then return true end end
+ fn=field(pc,'GetGameInstance')
+ if type(fn)=='function' then local ok,v=pcall(fn,pc);if ok and accept(v,'player_controller',true) then return true end end
+ local lib=R.gameplayStatics
+ if not lib then local ok,v=pcall(import,'GameplayStatics');if ok then lib=v;R.gameplayStatics=v end end
+ fn=field(lib,'GetGameInstance')
+ if world and type(fn)=='function' then local ok,v=pcall(fn,world);if ok and accept(v,'gameplay_statics',true) then return true end end
+ if accept(R.factory,'cached_valid_instance',false) or accept(parent.CGame,'valid_snapshot',false) then return true end
+ return false
+end
+
+local function trackWidget(obj)
+ if valid(obj) then widgets[obj]=true end
+ return obj
+end
+
+local function cleanupWidgets()
+ for w in pairs(widgets) do
+  if valid(w) and type(field(w,'RemoveFromParent'))=='function' then
+   pcall(function() w:RemoveFromParent() end)
+  end
+  widgets[w]=nil
+ end
+end
+
+local function newObject(path,outer)
+ local name=type(path)=='string' and path:match('^/Script/UMG%.([%w_]+)$')
+ if name then
+  if outer~=nil and not valid(outer) then outer=nil end
+  local ok,cls=pcall(import,name)
+  if ok and cls~=nil then
+   local created,obj=pcall(function()
+    if outer~=nil then return cls(outer) end
+    local owner=R.pc
+    if valid(owner) then return cls(owner) end
+    return cls()
+   end)
+   if created and valid(obj) then return trackWidget(obj) end
+  end
+ end
+ local fac=R.factory or parent.CGame
+ if fac and field(fac,'NewObjectFromPath')~=nil then
+  local ok,obj=pcall(function() return fac:NewObjectFromPath(path,outer) end)
+  if ok and valid(obj) then return trackWidget(obj) end
+ end
+ return nil
+end
+R.NewObject=newObject
+
+local function resolveUE()
+ local previous=env.UEnums or parent.UEnums
+ local enums={}
+ if type(previous)=='table' then for k,v in pairs(previous) do enums[k]=v end end
+ local visibility={Visible=0,Collapsed=1,Hidden=2,HitTestInvisible=3,SelfHitTestInvisible=4}
+ for _,name in ipairs({'ESlateVisibility','EPropertyClass','DamageType'}) do
+  local value=field(previous,name)
+  if value==nil then local ok,res=pcall(import,name);if ok then value=res end end
+  if name=='ESlateVisibility' then
+   local resolved={}
+   for key,default in pairs(visibility) do local item=field(value,key);resolved[key]=item~=nil and item or default end
+   value=resolved
+  end
+  if value~=nil then enums[name]=value end
+ end
+ env.UEnums=enums
+ for name,kind in pairs({FSlateColor='SlateColor',FLinearColor='LinearColor',FVector2D='Vector2D',FVector='Vector',FAnchors='Anchors'}) do
+  if env[name]==nil then local ok,val=pcall(import,kind);if ok and val~=nil then env[name]=val end end
+ end
+end
+
+local function proxy(native,overrides)
+ return setmetatable(overrides or {},{__index=function(_,k)
+  local value=field(native,k)
+  if type(value)=='function' then return function(_,...) return value(native,...) end end
+  return value
+ end})
+end
+
+env.slua_GameFrontendHUD=proxy(parent.slua_GameFrontendHUD,{GetPlayerController=function() return R.pc or (parent.slua_GameFrontendHUD and parent.slua_GameFrontendHUD:GetPlayerController()) end})
+env.CGame=proxy(parent.CGame,{NewObjectFromPath=function(_,path,outer) return newObject(path,outer) end})
+env.Game=proxy(parent.Game,{IsValid=function(a,b) local o=b or a; return valid(o) end})
+
+local function filterCatalog(catalog,page)
+ if type(catalog)~='table' then return catalog end
+ local copy={};for k,v in pairs(catalog) do copy[k]=v end
+ for i=#copy,1,-1 do if type(copy[i])=='table' and copy[i].Key=='ModMenu' then table.remove(copy,i) end end
+ if active() and type(page)=='table' then copy[#copy+1]=page end
+ return copy
+end
+
+local function registerShowUIObserver(fn)
+ if type(fn)~='function' then return false end
+ for _,existing in ipairs(R.showUIObservers) do if existing==fn then return true end end
+ R.showUIObservers[#R.showUIObservers+1]=fn
+ return true
+end
+
+local function installSettings(manager,getPage)
+ if not manager or type(field(manager,'ShowUI'))~='function' then return false end
+ if field(manager,'_Aye641UIFixHook')==R then return true end
+ local original=manager.ShowUI
+ local function wrapper(...)
+  local args={n=select('#',...),...}
+  local shift=args[1]==manager and 1 or 0
+  local ok,why=pcall(function()
+   local config=args[1+shift]
+   local name=type(config)=='string' and config or field(config,'keyName') or field(config,'KeyName')
+   if type(name)~='string' then return end
+   name=name:lower()
+   if not name:find('setting_main',1,true) or name:find('custom',1,true) then return end
+   local index=2+shift
+   local catalog=args[index]
+   if type(catalog)~='table' or type(catalog[1])~='table' or not catalog[1].Key then return end
+   args[index]=filterCatalog(catalog,getPage())
+  end)
+  if not ok then report('settings_hook',why) end
+  local result=pack(original(unpack(args,1,args.n)))
+  for _,obs in ipairs(R.showUIObservers) do pcall(obs,args[1+shift],args[2+shift]) end
+  return unpack(result,1,result.n)
+ end
+ manager.ShowUI=wrapper;manager._Aye641UIFixHook=R;manager._IsModMenuHooked=true
+ R.hooks[#R.hooks+1]={target=manager,key='ShowUI',original=original,wrapper=wrapper,flag='_Aye641UIFixHook',flag2='_IsModMenuHooked'}
+ return true
+end
+
+local function installLocUtil(locUtil,textMap)
+ if not locUtil or type(textMap)~='table' then return false end
+ if field(locUtil,'_IsModMenuHooked_V2') then return true end
+ local hookFuncs={'GetLocalizeResStr','GetText','GetTextByID','GetLocalText','GetLocalizeStr'}
+ for _,funcName in ipairs(hookFuncs) do
+  local old_func=field(locUtil,funcName)
+  if type(old_func)=='function' then
+   local wrapper=function(id)
+    if active() then
+     if textMap[id] then return textMap[id] end
+     if type(id)=='string' and not tonumber(id) then return id end
+    end
+    return old_func(id)
+   end
+   locUtil[funcName]=wrapper
+   R.hooks[#R.hooks+1]={target=locUtil,key=funcName,original=old_func,wrapper=wrapper,flag='_IsModMenuHooked_V2'}
+  end
+ end
+ locUtil._IsModMenuHooked_V2=true
+ return true
+end
+
+local function bindPage(page,alias)
+ if type(page)~='table' then return end
+ for _,category in ipairs(page.Category or {}) do
+  for _,row in ipairs(category.Stack or {}) do
+   if type(row.SetFunc)=='function' and not row._Aye641InputBound then
+    local original=row.SetFunc
+    row.SetFunc=function(c,v)
+     if not active() then return false end
+     if v==nil then v=c;c=nil end
+     if alias and row.UI==alias.Slider then
+      v=tonumber(v)
+      if not v or v~=v or v==math.huge or v==-math.huge then return false end
+      local minV=row.MinValue or row.Min or row.min
+      local maxV=row.MaxValue or row.Max or row.max
+      if minV then v=math.max(minV,v) end
+      if maxV then v=math.min(maxV,v) end
+     elseif row.SwitcherValue==nil then
+      if v==1 then v=true elseif v==0 then v=false end
+     end
+     local ok,result=pcall(original,c,v)
+     if not ok then report('button_'..tostring(row.Key),result);return false end
+     return result
+    end
+    row._Aye641InputBound=true
+   end
+  end
+ end
+end
+
+env.__Aye641InstallSettings=installSettings
+env.__Aye641RegisterShowUIObserver=registerShowUIObserver
+env.__Aye641InstallLocUtil=installLocUtil
+env.__Aye641BindPage=bindPage
+env.__Aye641NewObject=newObject
+
 local tickerProxy=nil
 local function guarded(callback,once)
+ local myGen=R.gen
  return function(...)
+  if R.stopped or myGen~=R.gen then return end
   if active()then return callback(...)end
-  if once and ticker and ticker.AddTimerOnce then
+  if once and ticker and ticker.AddTimerOnce and myGen==R.gen and not R.stopped then
    local args=pack(...)
-   ticker.AddTimerOnce(.5,function()return guarded(callback,true)(unpack(args,1,args.n))end)
+   ticker.AddTimerOnce(.5,function()
+    if R.stopped or myGen~=R.gen then return end
+    return guarded(callback,true)(unpack(args,1,args.n))
+   end)
   end
  end
 end
@@ -517,8 +734,9 @@ env.require=function(name)
 end
 env.__MatchAddGameTimer=function(owner,delay,repeating,callback,...)
  if not valid(owner)or type(callback)~='function'then return nil end
+ local myGen=R.gen
  local function safeCallback(...)
-  if active()and valid(owner)then return callback(...)end
+  if not R.stopped and myGen==R.gen and active()and valid(owner)then return callback(...)end
  end
  return owner:AddGameTimer(delay,repeating,safeCallback,...)
 end
@@ -542,7 +760,7 @@ local function hideCredits()
  call(env.CleanUpPermanentDungCu)
 end
 local function leave()
- R.ready=false;R.phase='lobby';saved={}
+ R.ready=false;R.phase='lobby';R.gen=R.gen+1;saved={}
  freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
  local f=env.LunarFeatures
@@ -564,9 +782,12 @@ local function leave()
  end
  call(env.Aye641GearHideTick)
  call(env.__VIPShotESPCleanup)
- hideCredits();clearMenu()
+ hideCredits();clearMenu();cleanupWidgets()
 end
 local function resume()
+ R.gen=R.gen+1
+ resolveUE()
+ refreshFactory(R.world,R.pc)
  for _,record in ipairs(saved)do for key,value in pairs(record.snapshot)do record.config[key]=value end end;saved={}
  local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
  if ok and defs and R.menuPage then defs.ModMenu=R.menuPage end
@@ -577,6 +798,17 @@ local function resume()
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
  call(env.__Aye641ShowCredits)
+end
+function R.Stop()
+ if R.stopped then return end
+ if R.ready then pcall(leave) else cleanupWidgets() end
+ R.stopped=true;R.ready=false;R.gen=R.gen+1
+ for _,h in ipairs(R.hooks) do
+  if h.target and h.target[h.key]==h.wrapper then h.target[h.key]=h.original end
+  if h.target and h.flag then h.target[h.flag]=nil end
+  if h.target and h.flag2 then h.target[h.flag2]=nil end
+ end
+ R.hooks={};R.showUIObservers={}
 end
 local source=[==========[
 --[[
@@ -3069,7 +3301,9 @@ function _G.InitModMenuTab()
     }
 
     -- 2. HOOK TOÀN BỘ HÀM ĐỌC TEXT CỦA GAME (FIX LỖI TRỐNG THANH TAB)
-    if LocUtil and not LocUtil._IsModMenuHooked_V2 then
+    if LocUtil and type(__Aye641InstallLocUtil) == "function" then
+        __Aye641InstallLocUtil(LocUtil, FakeTextMap)
+    elseif LocUtil and not LocUtil._IsModMenuHooked_V2 then
         local hookFuncs = {"GetLocalizeResStr", "GetText", "GetTextByID", "GetLocalText", "GetLocalizeStr"}
         for _, funcName in ipairs(hookFuncs) do
             if LocUtil[funcName] then
@@ -3550,8 +3784,14 @@ function _G.InitModMenuTab()
         table.insert(SettingCatalog, SettingPageDefine.ModMenu)
     end
 
+    if type(__Aye641BindPage) == "function" and SettingPageDefine.ModMenu then
+        pcall(__Aye641BindPage, SettingPageDefine.ModMenu, AliasMap)
+    end
+
     local UIManager = _G.UIManager
-    if UIManager and not UIManager._IsModMenuHooked then
+    if UIManager and type(__Aye641InstallSettings) == "function" then
+        __Aye641InstallSettings(UIManager, function() return SettingPageDefine.ModMenu end)
+    elseif UIManager and not UIManager._IsModMenuHooked then
         local old_ShowUI = UIManager.ShowUI
         UIManager.ShowUI = function(config, ...)
             local args = {...}
@@ -3562,33 +3802,20 @@ function _G.InitModMenuTab()
                 end
                 return old_ShowUI(config, (table.unpack or unpack)(args, 1, select('#', ...)))
             end
-            local n = select('#', ...) 
-            
+            local n = select('#', ...)
             if config and config.keyName then
                 local lowerKeyName = string.lower(config.keyName)
                 if string.find(lowerKeyName, "setting_main") and not string.find(lowerKeyName, "custom") then
                     local catalog = args[1]
                     if type(catalog) == "table" and catalog[1] and type(catalog[1]) == "table" and catalog[1].Key then
-                        local count = 0
-                        for _, page in ipairs(catalog) do
-                            if type(page) == "table" and page.Key == "ModMenu" then
-                                count = count + 1
-                            end
+                        for i = #catalog, 1, -1 do
+                            if type(catalog[i]) == "table" and catalog[i].Key == "ModMenu" then table.remove(catalog, i) end
                         end
-                        -- Stable on fresh loads and when the game reuses an old catalog.
-                        if count ~= 1 or catalog[#catalog] ~= SettingPageDefine.ModMenu then
-                            for i = #catalog, 1, -1 do
-                                if type(catalog[i]) == "table" and catalog[i].Key == "ModMenu" then
-                                    table.remove(catalog, i)
-                                end
-                            end
-                            catalog[#catalog + 1] = SettingPageDefine.ModMenu
-                        end
+                        catalog[#catalog + 1] = SettingPageDefine.ModMenu
                     end
                 end
             end
-            local table_unpack = table.unpack or unpack
-            return old_ShowUI(config, table_unpack(args, 1, n))
+            return old_ShowUI(config, (table.unpack or unpack)(args, 1, n))
         end
         UIManager._IsModMenuHooked = true
     end
@@ -20236,6 +20463,14 @@ local unpack=table.unpack or unpack
 local function install()
  local manager=_G.UIManager
  if not manager or type(manager.ShowUI)~="function"or manager.__Aye641FeedbackV4Hook then return end
+ if type(__Aye641RegisterShowUIObserver)=="function" and manager._Aye641UIFixHook then
+  __Aye641RegisterShowUIObserver(function(cfg,param)
+   local active=_G.Aye641FeedbackV4
+   if active then pcall(active.Observe,cfg,param) end
+  end)
+  manager.__Aye641FeedbackV4Hook=true
+  return
+ end
  local original=manager.ShowUI
  manager.ShowUI=function(...)
   local args=pack(...);local result=pack(original(...));local shift=args[1]==manager and 1 or 0
@@ -21761,26 +21996,31 @@ ensureSafeMenu()
 return true
 ]==========]
 local function start()
+ resolveUE()
+ refreshFactory(R.world,R.pc)
  local fn,why=load(source,'@aye641/match','t',env)
- if not fn then report('compile',why);R.phase='error';return end
+ if not fn then report('compile',why);R.phase='error';R.ready=false;return end
  local ok,err=pcall(fn)
  if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
  R.loaded=true;R.phase='match';R.env=env;source=nil
 end
-local stableWorld,stablePC,stableTicks=nil,nil,0
 local function check()
+ if R.stopped or parent[runtimeKey]~=R then return end
  local world,pc=context()
- if not world or world~=stableWorld or pc~=stablePC then
-  if R.ready then leave()end
-  stableWorld,stablePC,stableTicks=world,pc,0
- elseif world then stableTicks=stableTicks+1 end
- if world and stableTicks>=4 and not R.ready and R.phase~='error'then
-  R.world,R.pc,R.ready=world,pc,true
-  if not R.loaded then start()else R.phase='match';resume()end
+ if not world or world~=R.world or pc~=R.pc then
+  if R.ready then leave() end
+  R.world,R.pc,R.stable=world,pc,0
+ else
+  R.stable=(R.stable or 0)+1
+ end
+ if world and R.stable>=3 and not R.ready and R.phase~='error' then
+  R.ready=true
+  refreshFactory(world,pc)
+  if not R.loaded then start() else R.phase='match';resume() end
  end
  local ok,t=pcall(realRequire,'common.time_ticker')
- if ok and t and type(t.AddTimerOnce)=='function'then ticker=t;t.AddTimerOnce(.5,check)
- else report('scheduler','common.time_ticker unavailable')end
+ if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
+ else report('scheduler','common.time_ticker unavailable') end
 end
 check()
 end
