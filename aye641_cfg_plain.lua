@@ -3108,9 +3108,10 @@ function _G.InitModMenuTab()
         local function ESPSelectedValue(c,v) if v==nil then return c end return v end
         local StackESP = {
             {Key="VIPServerESP_All",UI=AliasMap.Switcher,Text="ВЕСЬ ESP (ВКЛ. / ВЫКЛ.)",SwitcherText={"Всё включить","Всё выключить"},
-                LunarBulk=true,EventType=ESPSettingsEventType,EventID=ESPSettingsEventID,
+                LunarBulk=true,
                 GetFunc=function() return _G.LunarFeatures and _G.LunarFeatures.GetESPAll(2) or false end,
                 SetFunc=function(c,v)
+                    if _G.LunarFeatures and _G.LunarFeatures._syncingESPUI then return true end
                     local ok = _G.LunarFeatures and _G.LunarFeatures.SetESPAll(2,ESPSelectedValue(c,v))
                     if ok then RefreshESPMenuUI(c) end
                     return ok == true
@@ -17561,8 +17562,9 @@ F.ESPSettingsEventType=-14050701
 F.ESPSettingsEventID=2
 F.NotifyESPSettings=function()
     if EventSystem and type(EventSystem.postEvent)=="function" then
-        -- The native settings rows subscribed to this event re-read GetFunc now.
+        F._syncingESPUI=true
         pcall(EventSystem.postEvent,EventSystem,F.ESPSettingsEventType,F.ESPSettingsEventID)
+        F._syncingESPUI=false
     end
 end
 F.InstallNativeBulkSwitch=function(class)
@@ -18605,9 +18607,7 @@ do
         local owned=W.Pawns[pawn]
         if not owned then owned={};W.Pawns[pawn]=owned end
         owned[mesh]=true
-        local isDyed = false
-        pcall(function() isDyed = mesh.bDrawDyeing == true end)
-        if isDyed and original.ColorGen == W.ColorGen and original.LastApply and (os.clock() - original.LastApply) < 2.0 then
+        if original.ColorGen == W.ColorGen and original.LastApply and (os.clock() - original.LastApply) < 2.2 then
             return
         end
         for _,call in ipairs(colorCalls) do
@@ -18634,17 +18634,16 @@ do
         if now<W.LastCleanup or now-W.LastCleanup>=W.CleanupInterval-0.000001 then
             W.Cleanup(myLocation,maxRange,pc);W.LastCleanup=now
         end
-        if now>=W.LastTick and now-W.LastTick<0.30-0.000001 then return end
+        if now>=W.LastTick and now-W.LastTick<0.45-0.000001 then return end
         W.LastTick=now
         local world=g_vipserver_ESPWorld()
-        local fighting = false
-        pcall(function() fighting = GameStatus and GameStatus.IsInFightingStatus and GameStatus.IsInFightingStatus() == true end)
+        local fighting = GameStatus and GameStatus.IsInFightingStatus and GameStatus.IsInFightingStatus() == true or false
         if fighting and not W.WasFighting then
             W.ColorGen = (W.ColorGen or 0) + 1
             W.CompAt = setmetatable({}, {__mode = "k"})
             W.ConsoleWorld = nil
         end
-        if world~=W.ConsoleWorld or (fighting and not W.WasFighting) or (not W.LastCvarTime or (now - W.LastCvarTime) >= 3.0) then
+        if world~=W.ConsoleWorld or (fighting and not W.WasFighting) then
             local ok=pcall(function()
                 if not world or not UKismetSystemLibrary.ExecuteConsoleCommand then return end
                 for _,command in ipairs({"r.EnableDrawDyeingColor 1","r.CustomDepth 3","r.IdeaOutline.Enable 1","r.Highlight.Enable 1"}) do
@@ -18662,19 +18661,19 @@ do
             local pTeam=tonumber(pawn and pawn.TeamID) or 0
             local sameTeam=(myTeam>0 and pTeam>0 and myTeam==pTeam)
             if valid(pawn) and pawn~=me and not sameTeam and relevant(pawn,myLocation,maxRange,pc) then
-                local okM, pMesh = pcall(function() return pawn.Mesh end)
-                if okM and pMesh then apply(pMesh, pawn, seen) end
-                local okAv, avatar = pcall(function() return pawn.CharacterAvatarComp2_BP or (pawn.getAvatarComponent2 and pawn:getAvatarComponent2()) end)
-                if okAv and avatar and avatar.GetMeshCompBySlot then
-                    for slot=0,7 do
-                        local okS, sm = pcall(avatar.GetMeshCompBySlot, avatar, slot)
-                        if okS and sm then apply(sm, pawn, seen) end
-                    end
-                end
                 W.CompAt = W.CompAt or setmetatable({},{__mode="k"})
                 local pcache = W.Pawns[pawn]
                 local lastComp = W.CompAt[pawn]
-                if not pcache or not lastComp or (now - lastComp) >= 2.0 then
+                if not pcache or not lastComp or (now - lastComp) >= 2.5 then
+                    local pMesh = pawn.Mesh
+                    if pMesh then apply(pMesh, pawn, seen) end
+                    local avatar = pawn.CharacterAvatarComp2_BP or (pawn.getAvatarComponent2 and pawn:getAvatarComponent2())
+                    if avatar and avatar.GetMeshCompBySlot then
+                        for slot=0,7 do
+                            local okS, sm = pcall(avatar.GetMeshCompBySlot, avatar, slot)
+                            if okS and sm then apply(sm, pawn, seen) end
+                        end
+                    end
                     if pawn.GetComponentsByClass then
                         for _,class in ipairs(classes) do
                             local okC, components = pcall(pawn.GetComponentsByClass, pawn, class)
@@ -18683,15 +18682,15 @@ do
                             end
                         end
                     end
+                    if pawn.GetCurrentWeapon then
+                        local okW, weapon = pcall(pawn.GetCurrentWeapon, pawn)
+                        if okW and valid(weapon) and weapon.Mesh then apply(weapon.Mesh, pawn, seen) end
+                    end
                     W.CompAt[pawn] = now
                 else
                     for m in pairs(pcache) do
                         apply(m, pawn, seen)
                     end
-                end
-                if pawn.GetCurrentWeapon then
-                    local okW, weapon = pcall(pawn.GetCurrentWeapon, pawn)
-                    if okW and valid(weapon) and weapon.Mesh then apply(weapon.Mesh, pawn, seen) end
                 end
             end
         end
