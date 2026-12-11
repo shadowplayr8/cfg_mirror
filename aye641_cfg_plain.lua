@@ -110,7 +110,11 @@ local function leave()
   if a then freeze(a.Settings);a.AimLastClock=nil;a.StickyTarget=nil;a.Filter=nil;a.VisibilityCache=nil;call(a.Sync)end
  end
  local n=env.Aye641NewFeatures
- if n then freeze(n.Settings);call(n.Stop)end
+ if n then
+  freeze(n.Settings);call(n.Stop)
+  if n.Donor and n.Donor.RestoreWeapons then call(n.Donor.RestoreWeapons) end
+ end
+ call(env.Aye641GearHideTick)
  call(env.__VIPShotESPCleanup)
  hideCredits();clearMenu()
 end
@@ -3093,6 +3097,7 @@ local function CleanUpPermanentDungCu()
     DungCuOverlay.Widget = nil
     DungCuOverlay.Slot = nil
 end
+_G.CleanUpPermanentDungCu = CleanUpPermanentDungCu
 
 local DungCuLastPositionTime = -1000
 local DungCuLastParent = nil
@@ -15512,7 +15517,7 @@ local function g_vipserver_ESPUpdateHeaderFrame(key,head,feet,enabled,isBot)
     -- Move 57 header pieces with one parent slot. Width/height changes still
     -- rebuild the exact original geometry with constant stroke thickness.
     local rootY = b
-    local moved = not root.X or math.abs(root.X-cx) >= 0.25 or math.abs(root.Y-rootY) >= 0.25
+    local moved = not root.X or math.abs(root.X-cx) >= 0.60 or math.abs(root.Y-rootY) >= 0.60
     if moved then
         local ok = pcall(function() root.Slot:SetPosition(g_vipserver_ESPV2(cx,rootY)) end)
         if ok then root.X,root.Y = cx,rootY end
@@ -15520,7 +15525,7 @@ local function g_vipserver_ESPUpdateHeaderFrame(key,head,feet,enabled,isBot)
     local theme=g_vipserver_ESPTheme(isBot)
     local ready = group and #group == 57
     if ready then g_vipserver_ESPApplyGroupTheme(group,theme,"Header") end
-    if ready and group.Width and math.abs(group.Width-w) < 4.0 and math.abs(group.Height-hh) < 3.0 then
+    if ready and group.Width and math.abs(group.Width-w) < 7.0 and math.abs(group.Height-hh) < 5.0 then
         local healthy = g_vipserver_ESPGroupHealthy(group)
         if healthy then
             for _, piece in ipairs(group) do
@@ -15597,14 +15602,16 @@ end
 
 
 
+local function _aye_read_health_fields(character)
+    local hp = character.Health or character.HP or character.CurrentHealth
+    local maxHp = character.HealthMax or character.MaxHealth or character.MaxHP
+    if not tonumber(hp) and character.GetHealth then hp = character:GetHealth() end
+    if not tonumber(maxHp) and character.GetMaxHealth then maxHp = character:GetMaxHealth() end
+    return hp, maxHp
+end
 g_vipserver_ESPHealthRatio = function(character)
-    local hp, maxHp = nil, nil
-    pcall(function()
-        hp = character.Health or character.HP or character.CurrentHealth
-        maxHp = character.HealthMax or character.MaxHealth or character.MaxHP
-        if not tonumber(hp) and character.GetHealth then hp=character:GetHealth() end
-        if not tonumber(maxHp) and character.GetMaxHealth then maxHp=character:GetMaxHealth() end
-    end)
+    local ok, hp, maxHp = pcall(_aye_read_health_fields, character)
+    if not ok then return 1.0 end
     hp, maxHp = tonumber(hp), tonumber(maxHp)
     if not hp or not maxHp or maxHp <= 0 then return 1.0 end
     return math.max(0.0,math.min(1.0,hp/maxHp))
@@ -16273,8 +16280,9 @@ local function GrenadeScanWorldActors(now)
 end
 
 local function GrenadeResetWidgets()
+    GrenadeESP.BannerVisible = false
     if GrenadeESP.Banner and g_vipserver_ESPValid(GrenadeESP.Banner) then
-        pcall(function() GrenadeESP.Banner:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+        pcall(_aye_set_vis, GrenadeESP.Banner, UEnums.ESlateVisibility.Collapsed)
     end
     for _, item in ipairs(GrenadeESP.Items) do
         if item.Circle then g_vipserver_ESPHideGroup(item.Circle) end
@@ -16309,40 +16317,24 @@ end
 
 local function GrenadeEnsureItem(idx, canvas)
     local item = GrenadeESP.Items[idx]
-    if item and item.Circle and #item.Circle == 24 and item.InnerCircle and #item.InnerCircle == 16
-        and item.Radius and #item.Radius == 24 and item.UpperRadius and #item.UpperRadius == 24
-        and item.Ribs and #item.Ribs == 6 and g_vipserver_ESPValid(item.Text) then
+    if item and item.Circle and #item.Circle == 12
+        and item.Radius and #item.Radius == 12 and g_vipserver_ESPValid(item.Text) then
         return item
     end
     item = item or {}
     item.Circle = item.Circle or {}
-    item.InnerCircle = item.InnerCircle or {}
     item.Radius = item.Radius or {}
+    item.InnerCircle = item.InnerCircle or {}
     item.UpperRadius = item.UpperRadius or {}
     item.Ribs = item.Ribs or {}
     local red = g_vipserver_ESPColor(1.0, 0.10, 0.10, 0.95)
-    local coreCol = g_vipserver_ESPColor(1.0, 0.45, 0.15, 0.85)
     local orange = g_vipserver_ESPColor(1.0, 0.28, 0.08, 0.70)
-    local domeCol = g_vipserver_ESPColor(1.0, 0.16, 0.06, 0.42)
-    for i = 1, 24 do
+    for i = 1, 12 do
         if not item.Circle[i] or not g_vipserver_ESPValid(item.Circle[i].Widget) then
             item.Circle[i] = g_vipserver_ESPCreateLine(red, canvas)
         end
         if not item.Radius[i] or not g_vipserver_ESPValid(item.Radius[i].Widget) then
             item.Radius[i] = g_vipserver_ESPCreateLine(orange, canvas)
-        end
-        if not item.UpperRadius[i] or not g_vipserver_ESPValid(item.UpperRadius[i].Widget) then
-            item.UpperRadius[i] = g_vipserver_ESPCreateLine(domeCol, canvas)
-        end
-    end
-    for i = 1, 16 do
-        if not item.InnerCircle[i] or not g_vipserver_ESPValid(item.InnerCircle[i].Widget) then
-            item.InnerCircle[i] = g_vipserver_ESPCreateLine(coreCol, canvas)
-        end
-    end
-    for i = 1, 6 do
-        if not item.Ribs[i] or not g_vipserver_ESPValid(item.Ribs[i].Widget) then
-            item.Ribs[i] = g_vipserver_ESPCreateLine(domeCol, canvas)
         end
     end
     if not g_vipserver_ESPValid(item.Text) then
@@ -16437,72 +16429,92 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         end
     end
 
-    -- 3. Collect pawns (enemies + self) holding/cooking a grenade
-    local pawns = ESPShared.GetFramePawns()
-    local myTeam = tonumber(me.TeamID) or 0
-    local checkedMe = false
-    local function checkPawn(pawn)
-        if not g_vipserver_ESPValid(pawn) or hookedPawns[pawn] then return end
-        local isMe = (pawn == me)
-        if isMe then checkedMe = true end
-        local pTeam = tonumber(pawn.TeamID) or 0
-        local sameTeam = (not isMe) and (myTeam > 0 and pTeam > 0 and myTeam == pTeam)
-        if sameTeam then return end
-        local rec = ESPShared.GetFrameRecord(pawn)
-        if not rec or not rec.Alive or not rec.LocationX then return end
-        if not isMe and hideBots then
-            local key = g_vipserver_ESPGetPlayerKey(pawn)
-            if g_vipserver_ESPIsBot(pawn, key) then return end
+    -- 3. Collect pawns (enemies + self) holding/cooking a grenade (throttled 0.15s)
+    local function readPawnWeapon(pawn)
+        if pawn.GetCurrentWeapon then
+            local w = pawn:GetCurrentWeapon()
+            if w then return w end
         end
-        local wpn = nil
-        pcall(function()
-            if pawn.GetCurrentWeapon then wpn = pawn:GetCurrentWeapon() end
-            if not wpn and pawn.WeaponManagerComponent then wpn = pawn.WeaponManagerComponent.CurrentWeaponReplicated end
-        end)
-        if g_vipserver_ESPValid(wpn) then
-            local wName = GrenadeExtractName(wpn)
-            local itemId = GrenadeExtractID(wpn)
-            local info = GrenadeClassify(wName, true, itemId)
-            if info then
-                local cooking = GrenadeIsCooking(pawn, wpn)
-                local ck = GrenadeESP.CookedPawns[pawn]
-                if cooking then
-                    if not ck or ck.weapon ~= wpn then
-                        ck = { weapon = wpn, startAt = now, info = info }
-                        GrenadeESP.CookedPawns[pawn] = ck
+        if pawn.WeaponManagerComponent then
+            return pawn.WeaponManagerComponent.CurrentWeaponReplicated
+        end
+        return nil
+    end
+
+    local heldCache = GrenadeESP.HeldScanCache
+    if not heldCache or now < (GrenadeESP.NextHeldScanAt or 0) - 5.0 or now >= (GrenadeESP.NextHeldScanAt or 0) then
+        heldCache = {}
+        GrenadeESP.HeldScanCache = heldCache
+        GrenadeESP.NextHeldScanAt = now + 0.15
+        local pawns = ESPShared.GetFramePawns()
+        local myTeam = tonumber(me.TeamID) or 0
+        local checkedMe = false
+        local function checkPawn(pawn)
+            if not g_vipserver_ESPValid(pawn) or hookedPawns[pawn] then return end
+            local isMe = (pawn == me)
+            if isMe then checkedMe = true end
+            local pTeam = tonumber(pawn.TeamID) or 0
+            if (not isMe) and myTeam > 0 and pTeam > 0 and myTeam == pTeam then return end
+            local rec = ESPShared.GetFrameRecord(pawn)
+            if not rec or not rec.Alive or not rec.LocationX then return end
+            if not isMe and hideBots then
+                local key = g_vipserver_ESPGetPlayerKey(pawn)
+                if g_vipserver_ESPIsBot(pawn, key) then return end
+            end
+            local okW, wpn = pcall(readPawnWeapon, pawn)
+            if okW and g_vipserver_ESPValid(wpn) then
+                local wName = GrenadeExtractName(wpn)
+                local itemId = GrenadeExtractID(wpn)
+                local info = GrenadeClassify(wName, true, itemId)
+                if info then
+                    local cooking = GrenadeIsCooking(pawn, wpn)
+                    local ck = GrenadeESP.CookedPawns[pawn]
+                    if cooking then
+                        if not ck or ck.weapon ~= wpn then
+                            ck = { weapon = wpn, startAt = now, info = info }
+                            GrenadeESP.CookedPawns[pawn] = ck
+                        end
+                    else
+                        GrenadeESP.CookedPawns[pawn] = nil
+                        ck = nil
                     end
+                    heldCache[#heldCache + 1] = { pawn = pawn, info = info, cooking = cooking, ck = ck }
                 else
                     GrenadeESP.CookedPawns[pawn] = nil
-                    ck = nil
                 end
+            end
+        end
+        if pawns then
+            for _, pawn in pairs(pawns) do checkPawn(pawn) end
+        end
+        if not checkedMe then checkPawn(me) end
+    end
+
+    for i = 1, #heldCache do
+        local hc = heldCache[i]
+        if g_vipserver_ESPValid(hc.pawn) and not hookedPawns[hc.pawn] then
+            local rec = ESPShared.GetFrameRecord(hc.pawn)
+            if rec and rec.Alive and rec.LocationX then
                 local dx, dy, dz = rec.LocationX - myX, rec.LocationY - myY, rec.LocationZ - myZ
                 local distM = math.sqrt(dx*dx + dy*dy + dz*dz) / 100.0
                 if distM <= 120.0 then
-                    local rem = (cooking and not info.isMolotov and ck) and math.max(0.0, info.fuse - (now - ck.startAt)) or nil
-                    local handLoc = g_vipserver_ESPV3(rec.LocationX, rec.LocationY, rec.LocationZ + 55.0)
+                    local rem = (hc.cooking and not hc.info.isMolotov and hc.ck) and math.max(0.0, hc.info.fuse - (now - hc.ck.startAt)) or nil
+                    GrenadeESP._handPool = GrenadeESP._handPool or {}
+                    local handLoc = GrenadeESP._handPool[i] or g_vipserver_ESPV3(0, 0, 0)
+                    GrenadeESP._handPool[i] = handLoc
+                    handLoc.X, handLoc.Y, handLoc.Z = rec.LocationX, rec.LocationY, rec.LocationZ + 55.0
                     list[#list + 1] = {
                         x = rec.LocationX, y = rec.LocationY, z = rec.LocationZ,
                         loc = handLoc,
                         distM = distM,
-                        info = info,
+                        info = hc.info,
                         rem = rem,
-                        cooked = cooking,
-                        holding = not cooking
+                        cooked = hc.cooking,
+                        holding = not hc.cooking
                     }
                 end
-            else
-                GrenadeESP.CookedPawns[pawn] = nil
             end
         end
-    end
-
-    if pawns then
-        for _, pawn in pairs(pawns) do
-            checkPawn(pawn)
-        end
-    end
-    if not checkedMe then
-        checkPawn(me)
     end
 
     if #list == 0 then
@@ -16510,16 +16522,18 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         return
     end
 
-    table.sort(list, function(a, b) return a.distM < b.distM end)
+    if #list > 1 then
+        table.sort(list, function(a, b) return a.distM < b.distM end)
+    end
 
-    -- 4. Top-screen Crisp Warning Banner (cached color/pos/vis for 0-lag)
+    -- 4. Top-screen Crisp Warning Banner (cached color/pos/vis)
     if GrenadeEnsureBanner(canvas) then
         local closest = list[1]
         local msg = #list > 1
             and string.format("ГРАНАТА! %dм (x%d)", math.floor(closest.distM + 0.5), #list)
             or string.format("ГРАНАТА! %dм", math.floor(closest.distM + 0.5))
         if GrenadeESP.LastBannerText ~= msg then
-            pcall(function() GrenadeESP.Banner:SetText(msg) end)
+            pcall(GrenadeESP.Banner.SetText, GrenadeESP.Banner, msg)
             GrenadeESP.LastBannerText = msg
         end
         if not GrenadeESP.BannerStyled then
@@ -16528,135 +16542,86 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         end
         local bx = math.floor(originX + 0.5)
         if GrenadeESP.LastBannerX ~= bx then
-            pcall(function() GrenadeESP.BannerSlot:SetPosition(g_vipserver_ESPV2(bx, 118)) end)
+            pcall(GrenadeESP.BannerSlot.SetPosition, GrenadeESP.BannerSlot, g_vipserver_ESPV2(bx, 118))
             GrenadeESP.LastBannerX = bx
         end
-        pcall(function() GrenadeESP.Banner:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end)
+        if not GrenadeESP.BannerVisible then
+            pcall(_aye_set_vis, GrenadeESP.Banner, UEnums.ESlateVisibility.HitTestInvisible)
+            GrenadeESP.BannerVisible = true
+        end
     end
 
-    -- 5. Draw up to 6 grenades: smooth 24-seg + volumetric 3D ring (zero per-frame alloc)
+    -- 5. Draw up to 4 grenades: lightweight 12-seg circle + 20Hz 12-seg ground ring
     local sx, sy, ox, oy = ESPShared.CanvasTransform(g_vipserver_ShotESP)
     local rawPix = GrenadeESP._tmpPix or g_vipserver_ESPV2(0, 0)
     GrenadeESP._tmpPix = rawPix
     local tmpW = GrenadeESP._tmpVec or g_vipserver_ESPV3(0, 0, 0)
     GrenadeESP._tmpVec = tmpW
-    local cos24, sin24 = GrenadeESP._cos24, GrenadeESP._sin24
-    if not cos24 then
-        cos24, sin24 = {}, {}
-        for s = 1, 24 do
-            local a = (s - 1) * (2.0 * math.pi / 24.0)
-            cos24[s] = math.cos(a)
-            sin24[s] = math.sin(a)
+    local cos12, sin12 = GrenadeESP._cos12, GrenadeESP._sin12
+    if not cos12 then
+        cos12, sin12 = {}, {}
+        for s = 1, 12 do
+            local a = (s - 1) * (2.0 * math.pi / 12.0)
+            cos12[s] = math.cos(a)
+            sin12[s] = math.sin(a)
         end
-        GrenadeESP._cos24, GrenadeESP._sin24 = cos24, sin24
-    end
-    local cos16, sin16 = GrenadeESP._cos16, GrenadeESP._sin16
-    if not cos16 then
-        cos16, sin16 = {}, {}
-        for s = 1, 16 do
-            local a = (s - 1) * (2.0 * math.pi / 16.0)
-            cos16[s] = math.cos(a)
-            sin16[s] = math.sin(a)
-        end
-        GrenadeESP._cos16, GrenadeESP._sin16 = cos16, sin16
+        GrenadeESP._cos12, GrenadeESP._sin12 = cos12, sin12
     end
 
-    local maxShow = math.min(#list, 6)
+    local doRing = (now >= (GrenadeESP.NextRingAt or 0)) or (now < (GrenadeESP.NextRingAt or 0) - 5.0)
+    if doRing then GrenadeESP.NextRingAt = now + 0.05 end
+
+    local maxShow = math.min(#list, 4)
     for idx = 1, maxShow do
         local g = list[idx]
         local item = GrenadeEnsureItem(idx, canvas)
         local pix = ESPShared.ProjectRaw(pc, g.loc, rawPix)
         if pix then
             local scrX, scrY = pix.X * sx + ox, pix.Y * sy + oy
-            local radPx = math.max(12.0, math.min(28.0, 180.0 / math.max(4.0, g.distM)))
-            for s = 1, 24 do
-                local nxt = (s % 24) + 1
+            local radPx = math.max(12.0, math.min(26.0, 170.0 / math.max(4.0, g.distM)))
+            for s = 1, 12 do
+                local nxt = (s % 12) + 1
                 if item.Circle[s] then
                     g_vipserver_ESPDrawLine(
                         item.Circle[s],
-                        scrX + cos24[s] * radPx, scrY + sin24[s] * radPx,
-                        scrX + cos24[nxt] * radPx, scrY + sin24[nxt] * radPx,
-                        2.1
-                    )
-                end
-            end
-            local innerR = radPx * 0.58
-            for s = 1, 16 do
-                local nxt = (s % 16) + 1
-                if item.InnerCircle[s] then
-                    g_vipserver_ESPDrawLine(
-                        item.InnerCircle[s],
-                        scrX + cos16[s] * innerR, scrY + sin16[s] * innerR,
-                        scrX + cos16[nxt] * innerR, scrY + sin16[nxt] * innerR,
-                        1.4
+                        scrX + cos12[s] * radPx, scrY + sin12[s] * radPx,
+                        scrX + cos12[nxt] * radPx, scrY + sin12[nxt] * radPx,
+                        2.0
                     )
                 end
             end
 
-            -- Project volumetric 3D blast cylinder/dome for thrown grenades within 35m
-            if (not g.holding) and g.distM <= 35.0 then
-                local rUU = (g.info.radiusM or 5.0) * 100.0
-                local rTopUU = rUU * 0.84
-                local zTop = g.z + 48.0
-                local ptsX, ptsY = GrenadeESP._ptsX or {}, GrenadeESP._ptsY or {}
-                local topX, topY = GrenadeESP._topX or {}, GrenadeESP._topY or {}
-                GrenadeESP._ptsX, GrenadeESP._ptsY = ptsX, ptsY
-                GrenadeESP._topX, GrenadeESP._topY = topX, topY
-                for s = 1, 24 do
-                    tmpW.X = g.x + cos24[s] * rUU
-                    tmpW.Y = g.y + sin24[s] * rUU
-                    tmpW.Z = g.z
-                    local p2 = ESPShared.ProjectRaw(pc, tmpW, rawPix)
-                    if p2 then
-                        ptsX[s] = p2.X * sx + ox
-                        ptsY[s] = p2.Y * sy + oy
-                    else
-                        ptsX[s] = nil
-                    end
-                    tmpW.X = g.x + cos24[s] * rTopUU
-                    tmpW.Y = g.y + sin24[s] * rTopUU
-                    tmpW.Z = zTop
-                    local p3 = ESPShared.ProjectRaw(pc, tmpW, rawPix)
-                    if p3 then
-                        topX[s] = p3.X * sx + ox
-                        topY[s] = p3.Y * sy + oy
-                    else
-                        topX[s] = nil
-                    end
-                end
-                for s = 1, 24 do
-                    local nxt = (s % 24) + 1
-                    if item.Radius[s] then
-                        if ptsX[s] and ptsX[nxt] then
-                            g_vipserver_ESPDrawLine(item.Radius[s], ptsX[s], ptsY[s], ptsX[nxt], ptsY[nxt], 1.7)
+            if (not g.holding) and g.distM <= 25.0 then
+                if doRing then
+                    local rUU = (g.info.radiusM or 5.0) * 100.0
+                    local ptsX, ptsY = item._ptsX or {}, item._ptsY or {}
+                    item._ptsX, item._ptsY = ptsX, ptsY
+                    for s = 1, 12 do
+                        tmpW.X = g.x + cos12[s] * rUU
+                        tmpW.Y = g.y + sin12[s] * rUU
+                        tmpW.Z = g.z
+                        local p2 = ESPShared.ProjectRaw(pc, tmpW, rawPix)
+                        if p2 then
+                            ptsX[s] = p2.X * sx + ox
+                            ptsY[s] = p2.Y * sy + oy
                         else
-                            g_vipserver_ESPHide(item.Radius[s])
+                            ptsX[s] = nil
                         end
                     end
-                    if item.UpperRadius[s] then
-                        if topX[s] and topX[nxt] then
-                            g_vipserver_ESPDrawLine(item.UpperRadius[s], topX[s], topY[s], topX[nxt], topY[nxt], 1.2)
-                        else
-                            g_vipserver_ESPHide(item.UpperRadius[s])
-                        end
-                    end
-                end
-                for r = 1, 6 do
-                    local seg = (r - 1) * 4 + 1
-                    if item.Ribs[r] then
-                        if ptsX[seg] and topX[seg] then
-                            g_vipserver_ESPDrawLine(item.Ribs[r], ptsX[seg], ptsY[seg], topX[seg], topY[seg], 1.1)
-                        else
-                            g_vipserver_ESPHide(item.Ribs[r])
+                    for s = 1, 12 do
+                        local nxt = (s % 12) + 1
+                        if item.Radius[s] then
+                            if ptsX[s] and ptsX[nxt] then
+                                g_vipserver_ESPDrawLine(item.Radius[s], ptsX[s], ptsY[s], ptsX[nxt], ptsY[nxt], 1.6)
+                            else
+                                g_vipserver_ESPHide(item.Radius[s])
+                            end
                         end
                     end
                 end
             else
                 g_vipserver_ESPHideGroup(item.Radius)
-                g_vipserver_ESPHideGroup(item.UpperRadius)
-                g_vipserver_ESPHideGroup(item.Ribs)
             end
-            local scr = { X = scrX, Y = scrY }
 
             if item.Text and g_vipserver_ESPValid(item.Text) then
                 local prefix = g.cooked and "ГРЕЕТ " or (g.holding and "В РУКЕ " or "")
@@ -16667,26 +16632,34 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
                     label = string.format("%s%s %dм %.1fс", prefix, g.info.kind, math.floor(g.distM + 0.5), g.rem)
                 end
                 if item.LastLabel ~= label then
-                    pcall(function() item.Text:SetText(label) end)
+                    pcall(item.Text.SetText, item.Text, label)
                     item.LastLabel = label
                 end
-                local col = (not g.info.isMolotov and g.rem and g.rem <= 1.5)
-                    and g_vipserver_ESPColor(1.0, 0.18, 0.18, 1.0)
-                    or g_vipserver_ESPColor(1.0, 0.90, 0.25, 1.0)
-                g_vipserver_ESPSetTextColor(item.Text, col)
-                pcall(function()
-                    item.TextSlot:SetPosition(g_vipserver_ESPV2(math.floor(scr.X + 0.5), math.floor(scr.Y + radPx + 4.5)))
-                    item.Text:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-                end)
+                local urgent = (not g.info.isMolotov and g.rem and g.rem <= 1.5) and true or false
+                local cKey = urgent and "U" or "N"
+                if item.LastColorKey ~= cKey then
+                    local col = urgent
+                        and g_vipserver_ESPColor(1.0, 0.18, 0.18, 1.0)
+                        or g_vipserver_ESPColor(1.0, 0.90, 0.25, 1.0)
+                    g_vipserver_ESPSetTextColor(item.Text, col)
+                    item.LastColorKey = cKey
+                end
+                local tx, ty = math.floor(scrX + 0.5), math.floor(scrY + radPx + 4.5)
+                if not item.LastTX or math.abs(item.LastTX - tx) >= 1 or math.abs(item.LastTY - ty) >= 1 then
+                    pcall(item.TextSlot.SetPosition, item.TextSlot, g_vipserver_ESPV2(tx, ty))
+                    item.LastTX, item.LastTY = tx, ty
+                end
+                if not item.TextVisible then
+                    pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.HitTestInvisible)
+                    item.TextVisible = true
+                end
             end
         else
             g_vipserver_ESPHideGroup(item.Circle)
-            g_vipserver_ESPHideGroup(item.InnerCircle)
             g_vipserver_ESPHideGroup(item.Radius)
-            g_vipserver_ESPHideGroup(item.UpperRadius)
-            g_vipserver_ESPHideGroup(item.Ribs)
-            if item.Text and g_vipserver_ESPValid(item.Text) then
-                pcall(function() item.Text:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+            if item.Text and item.TextVisible and g_vipserver_ESPValid(item.Text) then
+                pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.Collapsed)
+                item.TextVisible = false
             end
         end
     end
@@ -16694,12 +16667,10 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         local item = GrenadeESP.Items[idx]
         if item then
             g_vipserver_ESPHideGroup(item.Circle)
-            g_vipserver_ESPHideGroup(item.InnerCircle)
             g_vipserver_ESPHideGroup(item.Radius)
-            g_vipserver_ESPHideGroup(item.UpperRadius)
-            g_vipserver_ESPHideGroup(item.Ribs)
-            if item.Text and g_vipserver_ESPValid(item.Text) then
-                pcall(function() item.Text:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+            if item.Text and item.TextVisible and g_vipserver_ESPValid(item.Text) then
+                pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.Collapsed)
+                item.TextVisible = false
             end
         end
     end
@@ -16716,7 +16687,7 @@ local function g_vipserver_ESPUpdate()
     end
     g_vipserver_ShotESP.Disabled = false
     local isV2 = (opt.ESPv2 == true)
-    local buildBudget = isV2 and 96 or (tonumber(_G.g_vipserver_VIPShotESP.WidgetBuildBudget) or 24)
+    local buildBudget = isV2 and 36 or (tonumber(_G.g_vipserver_VIPShotESP.WidgetBuildBudget) or 24)
     if buildBudget ~= buildBudget or buildBudget == math.huge then buildBudget = 96 end
     g_vipserver_ShotESP.BuildRemaining = math.max(1, math.floor(buildBudget))
     _G.g_vipserver_VIPShotESP.MaxRendered = 14
@@ -16850,9 +16821,12 @@ local function g_vipserver_ESPUpdate()
                 -- Header frame: dynamic per-frame update (fills, corner fills, scale with name)
                 g_vipserver_ESPUpdateHeaderFrame(key,headScreen,footScreen,opt.Name==true,item.IsBot)
 
-                -- Throttle skeleton updates for far targets (>250m) and alternate frames to prevent lag.
-                local showSkel = (opt.Skeleton == true) and ((tonumber(item.Distance) or 0) <= 250.0)
-                if not showSkel or ((g_vipserver_ESPDiagnostics.Updates or 0) % 2 == 0) or not g_vipserver_ShotESP.Skeletons[key] then
+                -- Adaptive skeleton stagger: %3 when >6 close-fight targets, %2 otherwise
+                local showSkel = (opt.Skeleton == true) and ((tonumber(item.Distance) or 0) <= 220.0)
+                local upd = g_vipserver_ESPDiagnostics.Updates or 0
+                local skelDue = (not showSkel) or (not g_vipserver_ShotESP.Skeletons[key])
+                    or (#g_vipserver_ShotESP.Enemies > 6 and ((index + upd) % 3 == 0) or ((index + upd) % 2 == 0))
+                if skelDue then
                     g_vipserver_ESPUpdateSkeleton(key, c, pc, showSkel, item.IsBot)
                 end
                 g_vipserver_ShotESP.BuildStage[key]=math.min(5,buildStage+1)
@@ -16860,6 +16834,7 @@ local function g_vipserver_ESPUpdate()
             end
         end
     end
+    g_vipserver_ShotESP.LastRenderedCount = renderedCount
     g_vipserver_ESPPrune(active,alive)
 end
 
@@ -16933,7 +16908,8 @@ g_vipserver_ESPTick=function()
         local o=_G.g_vipserver_ESPOptions or {}
         local enabled=_G.g_vipserver_VIPShotESP.Enabled and (_G.LicenseValid == true)
         local detailed=enabled and (o.Name or o.Line or o.Box or o.Health or o.Distance or o.Skeleton or o.GrenadeWarning)
-        local interval=(o.ESPv2 == true) and (1/90) or (tonumber(_G.g_vipserver_VIPShotESP.UpdateInterval) or 0.038)
+        local closeHeavy = (g_vipserver_ShotESP.LastRenderedCount or 0) >= 7
+        local interval=(o.ESPv2 == true) and (closeHeavy and (1/45) or (1/60)) or (tonumber(_G.g_vipserver_VIPShotESP.UpdateInterval) or 0.038)
         if not detailed then interval=enabled and math.max(0.05,tonumber(_G.g_vipserver_VIPShotESP.ScanInterval) or 0.35) or 0.50 end
         if interval~=interval or math.abs(interval)==math.huge or interval<=0 then interval=1/60 end
         token.LastRenderClock=now
@@ -18253,6 +18229,9 @@ _G.XthrlenConfig.AimTouchSGVisCheck    = true
 _G.XthrlenConfig.AimTouchSGIgKnock     = true
 _G.XthrlenConfig.AimTouchSGIgBot       = false
 _G.XthrlenConfig.AimTouchScopeSniper   = false
+_G.XthrlenConfig.AimTouchSniperVisCheck = true
+_G.XthrlenConfig.AimTouchSniperIgKnock  = true
+_G.XthrlenConfig.AimTouchSniperIgBot    = false
 _G.XthrlenConfig.AimTouchMortar        = false
 _G.XthrlenConfig.EspFovCircle          = false
 
@@ -18517,7 +18496,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- When leaning/peeking behind cover, check from camLoc, eye-level leaned head, and Scope (only if Scope isn't clipped through a wall from head)
+    -- When leaning/peeking behind cover, check from camLoc, TPP camera-forward peek, eye-level leaned head (+-14cm), and Scope/Muzzle sockets
     local eyeOrigins = { camLoc }
     pcall(function()
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
@@ -18525,21 +18504,32 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
             eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
             eyeOrigins[#eyeOrigins + 1] = eyeHead
+            local cdx, cdy = pHead.X - camLoc.X, pHead.Y - camLoc.Y
+            local chor = math.sqrt(cdx * cdx + cdy * cdy)
+            if chor > 1e-3 then
+                local crx, cry = -cdy / chor, cdx / chor
+                eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X + crx * 14.0, Y = eyeHead.Y + cry * 14.0, Z = eyeHead.Z }
+                eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X - crx * 14.0, Y = eyeHead.Y - cry * 14.0, Z = eyeHead.Z }
+            end
+        end
+        if KismetMathLibrary and type(KismetMathLibrary.GetForwardVector) == "function" and pc then
+            local okR, _, camRot = pcall(pc.GetPlayerViewPoint, pc)
+            if okR and camRot then
+                local okF, fwd = pcall(KismetMathLibrary.GetForwardVector, camRot)
+                if okF and fwd and tonumber(fwd.X) then
+                    local push = eyeHead and math.min(220.0, math.max(40.0, math.sqrt((eyeHead.X - camLoc.X)^2 + (eyeHead.Y - camLoc.Y)^2))) or 120.0
+                    eyeOrigins[#eyeOrigins + 1] = { X = camLoc.X + fwd.X * push, Y = camLoc.Y + fwd.Y * push, Z = camLoc.Z + fwd.Z * push }
+                end
+            end
         end
         local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
         if not w and player and type(player.GetCurrentShootWeapon) == "function" then
             w = player:GetCurrentShootWeapon()
         end
         if w and type(w.GetSocketLocation) == "function" then
-            local okS, sp = pcall(w.GetSocketLocation, w, "Scope")
-            if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
-                local scopeClear = true
-                if canTrace and eyeHead then
-                    local hScope = HitResult()
-                    local blocked = ksl.LineTraceSingle(world, toVec(eyeHead), toVec(sp), traceCh, false, ignoreArr, 0, hScope, true)
-                    if blocked then scopeClear = false end
-                end
-                if scopeClear then
+            for _, sockName in ipairs({"Scope", "Muzzle"}) do
+                local okS, sp = pcall(w.GetSocketLocation, w, sockName)
+                if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
                     eyeOrigins[#eyeOrigins + 1] = sp
                 end
             end
@@ -18594,20 +18584,24 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             { X = headPos.X - rx * 3.5, Y = headPos.Y - ry * 3.5, Z = headPos.Z },
             { X = headPos.X + rx * 7.0, Y = headPos.Y + ry * 7.0, Z = headPos.Z },
             { X = headPos.X - rx * 7.0, Y = headPos.Y - ry * 7.0, Z = headPos.Z },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 3.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 6.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 4.0 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 8.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 12.0 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 14.5 },
             { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 3.5 },
-            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 4.5 },
-            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 4.5 },
+            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 5.5 },
+            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 5.5 },
+            { X = headPos.X + rx * 4.0, Y = headPos.Y + ry * 4.0, Z = headPos.Z + 11.5 },
+            { X = headPos.X - rx * 4.0, Y = headPos.Y - ry * 4.0, Z = headPos.Z + 11.5 },
         }
 
         if isPointVisible(probes[1]) then
-            return true, headPos, "head"
+            return true, headPos, "head", false
         end
 
         for idx = 2, #probes do
             if isPointVisible(probes[idx]) then
-                return true, probes[idx]
+                return true, probes[idx], nil, true
             end
         end
     end
@@ -18632,7 +18626,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             for _, off in ipairs(offsets) do
                 local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
                 if isPointVisible(edgePt) then
-                    return true, edgePt
+                    return true, edgePt, nil, true
                 end
             end
         end
@@ -18641,7 +18635,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     return false, nil
 end
 
-_G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
+_G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBonePos, predScale, isEdgeProbe)
     if not finalBonePos then return finalBonePos end
     local bx, by, bz = finalBonePos.X, finalBonePos.Y, finalBonePos.Z
 
@@ -18719,8 +18713,9 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     end
 
     -- Distance-based downward recoil compensation relative to the selected bone
+    -- Skip downward offset when targeting an exposed edge/crown (макушка) so aim stays above cover
     local distM = distCm / 100.0
-    local zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
+    local zOffset = isEdgeProbe and 0.0 or math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
     pz = pz - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
@@ -20439,6 +20434,7 @@ A.AimTouch = function()
         
         local bestTarget = nil
         local bestVisPos = nil
+        local bestIsEdge = false
         local bestScore = 99999999 
         
         local selected=A.Settings.AimTarget
@@ -20496,8 +20492,8 @@ A.AimTouch = function()
                 A.VisibilityCache = A.VisibilityCache or {}
                 local entry = A.VisibilityCache[tId]
                 if not entry or curTime < entry.time or (curTime - entry.time) > 0.06 then
-                    local visOk, visPt, visBone = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    entry = { hidden = not visOk, pos = visPt, bone = visBone, time = curTime }
+                    local visOk, visPt, visBone, visEdge = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
+                    entry = { hidden = not visOk, pos = visPt, bone = visBone, isEdge = (visEdge == true), time = curTime }
                     A.VisibilityCache[tId] = entry
                 end
                 if entry.hidden or not entry.pos then break end
@@ -20553,6 +20549,8 @@ A.AimTouch = function()
                 bestScore = currentScore
                 bestTarget = target
                 bestVisPos = tPos
+                local cKey = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
+                bestIsEdge = (A.VisibilityCache and A.VisibilityCache[cKey] and A.VisibilityCache[cKey].isEdge) == true
             end
             
             until true
@@ -20597,7 +20595,7 @@ A.AimTouch = function()
         
         if not isMortar and _G.Aye641BallisticSolve then
             local predScale = (predVal <= 0) and 0 or (predVal == 1 and 1.0 or (predVal == 2 and 1.25 or 1.5))
-            finalBonePos = _G.Aye641BallisticSolve(player, bestTarget, weapon, camLoc, finalBonePos, predScale)
+            finalBonePos = _G.Aye641BallisticSolve(player, bestTarget, weapon, camLoc, finalBonePos, predScale, bestIsEdge)
         end
 
         if smoothIdle and not isFiring then
@@ -20994,7 +20992,9 @@ do
 
     local function gearLoop()
         if _G.__Aye641GearLoopToken ~= gearLoop then return end
-        pcall(_G.Aye641GearHideTick)
+        if type(_G.__Aye641MatchActive) ~= "function" or _G.__Aye641MatchActive() then
+            pcall(_G.Aye641GearHideTick)
+        end
         local cfg = _G.LexusConfig
         local anyOn = cfg and (cfg.HideHelmet == true or cfg.HideBackpack == true or cfg.HideArmor == true)
         local okT, t = pcall(require, "common.time_ticker")

@@ -18366,6 +18366,42 @@ _G.Aye641GetBonePos = function(target, selBoneName, boneIdx)
     return {X = loc.X, Y = loc.Y, Z = loc.Z + zOff}
 end
 
+_G.Aye641IsWeaponAuto = function(weapon)
+    if not (slua and slua.isValid and slua.isValid(weapon)) then return false end
+    local isAuto = false
+    pcall(function()
+        local function checkMode(v)
+            if v == nil then return nil end
+            if type(v) == "boolean" then return v end
+            if type(v) == "number" then
+                if v == 2 or v == 3 then return true end
+                if v == 0 then return false end
+                return nil
+            end
+            local s = tostring(v):lower()
+            if s:find("auto", 1, true) then return true end
+            if s:find("single", 1, true) or s:find("semi", 1, true) then return false end
+            return nil
+        end
+        local function tryVal(v)
+            local r = checkMode(v)
+            if r ~= nil then isAuto = r; return true end
+            return false
+        end
+        if weapon.GetFireMode then local ok, v = pcall(function() return weapon:GetFireMode() end); if ok and tryVal(v) then return end end
+        if weapon.GetShootMode then local ok, v = pcall(function() return weapon:GetShootMode() end); if ok and tryVal(v) then return end end
+        if tryVal(weapon.FireMode) or tryVal(weapon.CurFireMode) or tryVal(weapon.CurrentFireMode) or tryVal(weapon.ShootMode) or tryVal(weapon.CurShootMode) then return end
+        local comp = weapon.ShootWeaponComponent or weapon.ShootWeaponEntityComp
+        if comp then
+            if comp.bAuto == true or comp.bIsAuto == true then isAuto = true; return end
+            if comp.GetFireMode then local ok, v = pcall(function() return comp:GetFireMode() end); if ok and tryVal(v) then return end end
+            if comp.GetShootMode then local ok, v = pcall(function() return comp:GetShootMode() end); if ok and tryVal(v) then return end end
+            if tryVal(comp.FireMode) or tryVal(comp.CurFireMode) or tryVal(comp.CurrentFireMode) or tryVal(comp.ShootMode) then return end
+        end
+    end)
+    return isAuto
+end
+
 _G.Aye641ClassifyWeapon = function(weapon)
     local isShotgun, isSniper, isMortar = false, false, false
     if not (slua and slua.isValid and slua.isValid(weapon)) then return isShotgun, isSniper, isMortar end
@@ -18394,15 +18430,27 @@ _G.Aye641ClassifyWeapon = function(weapon)
         isMortar = true
     end
 
-    -- Check Snipers & DMRs first (includes Metro Royale dual-attribute DMRs like Mk14 1030701/103007/1030007)
-    if (wID >= 1030000 and wID < 1040000)
+    local isBoltSniper = wLower:find("kar98", 1, true) or wLower:find("m24", 1, true) or wLower:find("awm", 1, true)
+        or wLower:find("mosin", 1, true) or wLower:find("win94", 1, true) or wLower:find("amr", 1, true)
+        or wLower:find("dsr", 1, true) or wLower:find("m200", 1, true)
+        or wID == 1030001 or wID == 1030002 or wID == 1030003 or wID == 1030011 or wID == 1030012 or wID == 1030015
+
+    local isDMR = (not isBoltSniper) and (
+        (wID >= 1030000 and wID < 1040000)
         or (wID >= 103000 and wID < 104000)
-        or wLower:find("kar98", 1, true) or wLower:find("m24", 1, true) or wLower:find("awm", 1, true) or wLower:find("mosin", 1, true)
-        or wLower:find("win94", 1, true) or wLower:find("amr", 1, true) or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
-        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true) or wLower:find("qbu", 1, true)
-        or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true) or wLower:find("dsr", 1, true)
-        or wLower:find("m200", 1, true) or wLower:find("dmr", 1, true) or wLower:find("sniper", 1, true) then
+        or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
+        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true)
+        or wLower:find("qbu", 1, true) or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true)
+        or wLower:find("dmr", 1, true) or wLower:find("sniper", 1, true)
+    )
+
+    if isBoltSniper then
         isSniper = true
+    elseif isDMR then
+        -- DMRs in Auto fire mode use normal aim; DMRs in Single fire mode use Sniper aim
+        if not _G.Aye641IsWeaponAuto(weapon) then
+            isSniper = true
+        end
     end
 
     -- Shotguns only (104xxxx / 104xxx), never override DMR/Sniper or Mortar
