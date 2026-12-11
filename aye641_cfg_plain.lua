@@ -2630,6 +2630,41 @@ local function DisableNativePakMountChecksEarly()
     end)
 end
 
+local function InstallSafeFeatureGuards()
+    if _G.__AYE641_SAFE_FEATURE_GUARDS then return end
+    pcall(function()
+        -- Safe report-only suppression for PhysicsAsset/BodySetup, AvatarSlot, and LootBox ESP scans.
+        -- Never touches ShootVerify, BulletHitInfoUploadData, or debug.getinfo.
+        local function silenceReports(clsName, methods)
+            local cls = tryImport(clsName)
+            if not cls then return end
+            for _, m in ipairs(methods) do
+                hookMethod(cls, m, function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return end
+                        return orig(self, ...)
+                    end
+                end)
+            end
+        end
+        silenceReports("SkeletalMeshComponent", {
+            "ReportPhysicsAssetChanged", "ReportPhysicsModified",
+            "ReportHitboxTamper", "ReportBodySetupChanged"
+        })
+        silenceReports("PhysicsAsset", {"ReportBodySetupChanged", "ReportAggGeomChanged"})
+        silenceReports("BodySetup", {"ReportBodySetupChanged", "ReportAggGeomChanged"})
+        silenceReports("SkeletalBodySetup", {"ReportBodySetupChanged", "ReportAggGeomChanged"})
+        silenceReports("STExtraBaseCharacter", {"ReportAbnormalHitBox", "ReportPhysicsTamper"})
+        silenceReports("CharacterAvatarComponent", {
+            "ReportAvatarChanged", "ReportEquipmentVisualMismatch", "ReportSlotVisibilityChanged"
+        })
+        silenceReports("ClientESPDetectionSubsystem", {
+            "ReportAbnormalActorScan", "ReportESPLootBox", "ReportESPDetected"
+        })
+    end)
+    _G.__AYE641_SAFE_FEATURE_GUARDS = true
+end
+
 _G.WHABypass = {
     Init = function()
         -- Safe non-destructive guards only by default; aggressive hooks that drop
@@ -2637,6 +2672,7 @@ _G.WHABypass = {
         InstallUltimateWallhackBypass()
         InstallAdvancedDetectionBypass()
         InstallDeviceBanBypass()
+        InstallSafeFeatureGuards()
         if _G.Aye641EnableAggressiveBypasses == true then
             InstallUnifiedSecurityBypass()
             InstallZaletikMagicBypass()
@@ -3430,6 +3466,26 @@ function _G.InitModMenuTab()
                     if type(_G.LunarFeatures.MarkDirty)=="function" then pcall(_G.LunarFeatures.MarkDirty, true) end
                     if type(_G.LunarFeatures.Wake)=="function" then pcall(_G.LunarFeatures.Wake) end
                 end
+                if type(_G.SaveModSettings)=="function" then pcall(_G.SaveModSettings) end
+                return true
+            end}
+        StackESP[#StackESP+1]={Key="ModMenu_LootBox",UI=AliasMap.Switcher,Text="ESP: Ящики (Киллбоксы)",
+            SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
+            EventType=ESPSettingsEventType,EventID=ESPSettingsEventID,
+            GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.LootBox == true end,
+            SetFunc=function(c,v)
+                local on = ESPSelectedValue(c,v)
+                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                _G.g_vipserver_ESPOptions.LootBox = (on == true or on == 1)
+                if not _G.g_vipserver_ESPOptions.LootBox and g_vipserver_ShotESP and g_vipserver_ShotESP.ResetLootBox then
+                    pcall(g_vipserver_ShotESP.ResetLootBox)
+                end
+                if _G.LunarFeatures then
+                    if type(_G.LunarFeatures.MarkDirty)=="function" then pcall(_G.LunarFeatures.MarkDirty, true) end
+                    if type(_G.LunarFeatures.Wake)=="function" then pcall(_G.LunarFeatures.Wake) end
+                    if type(_G.LunarFeatures.NotifyESPSettings)=="function" then pcall(_G.LunarFeatures.NotifyESPSettings) end
+                end
+                if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                 if type(_G.SaveModSettings)=="function" then pcall(_G.SaveModSettings) end
                 return true
             end}
@@ -11075,8 +11131,7 @@ function F.getWAC(char)
 end
 
 function F.notify(msg)
-    if not DEBUG then return end
-    pcall(function() if ShowNotice then ShowNotice("[AddOutfit] " .. tostring(msg)) end end)
+    return
 end
 
 function F.getDesiredOutfit()
@@ -13632,7 +13687,7 @@ local function InstallPremiumESP2AndAim()
     _G.LexusState.CustomTextData=_G.LexusState.CustomTextData or {}
 -- Persistent ESP feature settings.
 local g_vipserver_ESPOptionDefaults = {
-    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false, ESPv2=false
+    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false, LootBox=false, ESPv2=false
 }
 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
 for k,v in pairs(g_vipserver_ESPOptionDefaults) do
@@ -15237,6 +15292,7 @@ local function g_vipserver_ESPResetWidgets()
     g_vipserver_ShotESP.Decorations = {}
     if ChetanCounter and ChetanCounter.Purge then ChetanCounter.Purge() end
     pcall(GrenadeResetWidgets)
+    if g_vipserver_ShotESP.ResetLootBox then pcall(g_vipserver_ShotESP.ResetLootBox) end
     g_vipserver_ShotESP.Canvas = nil
     g_vipserver_ShotESP.RootUI = nil
     g_vipserver_ShotESP.Enemies = {}
@@ -16444,6 +16500,8 @@ local function g_vipserver_ESPScanEnemies()
                     if dist <= (tonumber(_G.g_vipserver_VIPShotESP.MaxRangeMeters) or 400.0) then
                         local key = g_vipserver_ESPGetPlayerKey(character)
                         local isBot = g_vipserver_ESPIsBot(character,key)
+                        ESPShared.PlayerIsBotCache = ESPShared.PlayerIsBotCache or {}
+                        if key ~= nil then ESPShared.PlayerIsBotCache[tostring(key)] = (isBot == true) end
                         if isBot then botCount = botCount + 1 else realCount = realCount + 1 end
                         list[#list+1] = {Character=character, Key=key, IsBot=isBot, Distance=dist}
                     end
@@ -17184,10 +17242,241 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
     end
 end
 
+-- LootBox / KillBox (PlayerTombBox) ESP
+local LootBoxESP = {
+    Items = {},
+    Classes = nil,
+    NextScanAt = -999.0,
+    CachedBoxes = {}
+}
+
+local function LootBoxResetWidgets()
+    for _, item in ipairs(LootBoxESP.Items) do
+        if item.Lines then g_vipserver_ESPHideGroup(item.Lines) end
+        if item.Text and item.TextVisible and g_vipserver_ESPValid(item.Text) then
+            pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.Collapsed)
+            item.TextVisible = false
+        end
+    end
+end
+g_vipserver_ShotESP.ResetLootBox = LootBoxResetWidgets
+
+local function LootBoxEnsureItem(idx, canvas)
+    local item = LootBoxESP.Items[idx]
+    if item and item.Lines and #item.Lines == 4 and g_vipserver_ESPValid(item.Text) then
+        return item
+    end
+    item = item or {}
+    item.Lines = item.Lines or {}
+    local col = g_vipserver_ESPColor(1.0, 0.78, 0.15, 0.95)
+    for i = 1, 4 do
+        if not item.Lines[i] or not g_vipserver_ESPValid(item.Lines[i].Widget) then
+            item.Lines[i] = g_vipserver_ESPCreateLine(col, canvas)
+        end
+    end
+    if not g_vipserver_ESPValid(item.Text) then
+        pcall(function()
+            local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
+            if not g_vipserver_ESPValid(txt) then return end
+            local slot = canvas:AddChildToCanvas(txt)
+            if not slot then return end
+            slot:SetAutoSize(true)
+            slot:SetAlignment(g_vipserver_ESPV2(0.5, 0.0))
+            slot:SetZOrder(1035)
+            g_vipserver_ESPSetFont(txt, 13)
+            g_vipserver_ESPSetTextColor(txt, g_vipserver_ESPColor(1.0, 0.85, 0.25, 1.0))
+            item.Text = txt
+            item.TextSlot = slot
+        end)
+    end
+    LootBoxESP.Items[idx] = item
+    return item
+end
+
+local function LootBoxScanWorld(now)
+    if now < (LootBoxESP.NextScanAt or 0) and now >= (LootBoxESP.NextScanAt or 0) - 5.0 then
+        return
+    end
+    LootBoxESP.NextScanAt = now + 0.45
+    if not LootBoxESP.Classes then
+        LootBoxESP.Classes = {}
+        for _, clsName in ipairs({"PlayerTombBox", "/Script/ShadowTrackerExtra.PlayerTombBox", "STExtraTombBox"}) do
+            local ok, cls = pcall(import, clsName)
+            if ok and cls then
+                LootBoxESP.Classes[#LootBoxESP.Classes + 1] = cls
+            end
+        end
+    end
+    local world = g_vipserver_ESPWorld()
+    if not world then return end
+    local gs = nil
+    pcall(function() gs = import("GameplayStatics") end)
+    if not gs or type(gs.GetAllActorsOfClass) ~= "function" then return end
+    local found, seen = {}, {}
+    for _, cls in ipairs(LootBoxESP.Classes) do
+        local ok, actors = pcall(gs.GetAllActorsOfClass, world, cls)
+        if not ok or not actors then
+            ok, actors = pcall(gs.GetAllActorsOfClass, gs, world, cls)
+        end
+        if ok and actors then
+            local count = 0
+            pcall(function()
+                count = type(actors.Num) == "function" and actors:Num() or #actors
+            end)
+            count = math.min(tonumber(count) or 0, 128)
+            for i = 1, count do
+                local a = nil
+                pcall(function() a = actors[i] or (type(actors.Get) == "function" and actors:Get(i - 1)) end)
+                if g_vipserver_ESPValid(a) and not seen[a] then
+                    seen[a] = true
+                    found[#found + 1] = a
+                end
+            end
+        end
+    end
+    LootBoxESP.CachedBoxes = found
+end
+
+local function LootBoxUpdate(pc, me, myLoc, canvas, now)
+    local opt = _G.g_vipserver_ESPOptions
+    if not opt or opt.LootBox ~= true then
+        LootBoxResetWidgets()
+        return
+    end
+    if not myLoc then LootBoxResetWidgets() return end
+    local myX, myY, myZ = ESPShared.VectorValues(myLoc)
+    if not myX then LootBoxResetWidgets() return end
+
+    LootBoxScanWorld(now)
+    local function isRealPlayerBox(box)
+        local isReal = true
+        pcall(function()
+            local clsName = ""
+            if type(box.GetClass) == "function" then
+                local cls = box:GetClass()
+                if cls and type(cls.GetName) == "function" then clsName = tostring(cls:GetName() or "") end
+            end
+            local objName = type(box.GetName) == "function" and tostring(box:GetName() or "") or ""
+            local combined = (clsName .. " " .. objName):lower()
+            for _, kw in ipairs({"monster", "zombie", "dog", "hound", "boss", "pve", "scavenger", "mutant", "creature", "npc", "ai_", "bot_"}) do
+                if combined:find(kw, 1, true) then isReal = false; return end
+            end
+            if box.bIsAI == true or box.bIsABot == true then isReal = false; return end
+            if type(box.IsBot) == "function" then
+                local okB, bVal = pcall(box.IsBot, box)
+                if okB and bVal == true then isReal = false; return end
+            elseif box.IsBot == true then
+                isReal = false; return
+            end
+            local owner = box.OwnerPawn or box.OwnerCharacter
+            if owner and g_vipserver_ESPValid(owner) then
+                if g_vipserver_ESPIsBot(owner, g_vipserver_ESPGetPlayerKey(owner)) then
+                    isReal = false; return
+                end
+            end
+            local pk = box.PlayerKey or box.OwnerPlayerKey
+            if pk ~= nil and ESPShared.PlayerIsBotCache and ESPShared.PlayerIsBotCache[tostring(pk)] == true then
+                isReal = false; return
+            end
+            local uid = box.PlayerUID or box.UID
+            if uid ~= nil and tonumber(uid) == 0 then
+                isReal = false; return
+            end
+        end)
+        return isReal
+    end
+
+    local list = {}
+    for _, box in ipairs(LootBoxESP.CachedBoxes) do
+        if g_vipserver_ESPValid(box) and isRealPlayerBox(box) then
+            local okLoc, loc = pcall(box.K2_GetActorLocation, box)
+            if okLoc and loc then
+                local bx, by, bz = ESPShared.VectorValues(loc)
+                if bx and (bx ~= 0 or by ~= 0 or bz ~= 0) then
+                    local dx, dy, dz = bx - myX, by - myY, bz - myZ
+                    local distM = math.sqrt(dx * dx + dy * dy + dz * dz) / 100.0
+                    if distM <= 250.0 then
+                        local ownerName = ""
+                        pcall(function()
+                            local nm = box.PlayerName or box.OwnerName
+                            if type(nm) == "string" and nm ~= "" then ownerName = nm end
+                        end)
+                        list[#list + 1] = {
+                            loc = g_vipserver_ESPV3(bx, by, bz + 35.0),
+                            distM = distM,
+                            ownerName = ownerName
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if #list == 0 then
+        LootBoxResetWidgets()
+        return
+    end
+    if #list > 1 then
+        table.sort(list, function(a, b) return a.distM < b.distM end)
+    end
+
+    local sx, sy, ox, oy = ESPShared.CanvasTransform(g_vipserver_ShotESP)
+    local rawPix = LootBoxESP._tmpPix or g_vipserver_ESPV2(0, 0)
+    LootBoxESP._tmpPix = rawPix
+    local maxShow = math.min(#list, 16)
+    for idx = 1, maxShow do
+        local b = list[idx]
+        local item = LootBoxEnsureItem(idx, canvas)
+        local pix = ESPShared.ProjectRaw(pc, b.loc, rawPix)
+        if pix then
+            local cx, cy = pix.X * sx + ox, pix.Y * sy + oy
+            local r = math.max(7.0, math.min(16.0, 140.0 / math.max(5.0, b.distM)))
+            if item.Lines[1] then g_vipserver_ESPDrawLine(item.Lines[1], cx, cy - r, cx + r, cy, 1.8) end
+            if item.Lines[2] then g_vipserver_ESPDrawLine(item.Lines[2], cx + r, cy, cx, cy + r, 1.8) end
+            if item.Lines[3] then g_vipserver_ESPDrawLine(item.Lines[3], cx, cy + r, cx - r, cy, 1.8) end
+            if item.Lines[4] then g_vipserver_ESPDrawLine(item.Lines[4], cx - r, cy, cx, cy - r, 1.8) end
+            if item.Text and g_vipserver_ESPValid(item.Text) then
+                local label = (b.ownerName ~= "")
+                    and string.format("ЯЩИК [%s] %dм", b.ownerName, math.floor(b.distM + 0.5))
+                    or string.format("ЯЩИК %dм", math.floor(b.distM + 0.5))
+                if item.LastLabel ~= label then
+                    pcall(item.Text.SetText, item.Text, label)
+                    item.LastLabel = label
+                end
+                local tx, ty = math.floor(cx + 0.5), math.floor(cy + r + 3.5)
+                if not item.LastTX or math.abs(item.LastTX - tx) >= 1 or math.abs(item.LastTY - ty) >= 1 then
+                    pcall(item.TextSlot.SetPosition, item.TextSlot, g_vipserver_ESPV2(tx, ty))
+                    item.LastTX, item.LastTY = tx, ty
+                end
+                if not item.TextVisible then
+                    pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.HitTestInvisible)
+                    item.TextVisible = true
+                end
+            end
+        else
+            g_vipserver_ESPHideGroup(item.Lines)
+            if item.Text and item.TextVisible and g_vipserver_ESPValid(item.Text) then
+                pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.Collapsed)
+                item.TextVisible = false
+            end
+        end
+    end
+    for idx = maxShow + 1, #LootBoxESP.Items do
+        local item = LootBoxESP.Items[idx]
+        if item then
+            g_vipserver_ESPHideGroup(item.Lines)
+            if item.Text and item.TextVisible and g_vipserver_ESPValid(item.Text) then
+                pcall(_aye_set_vis, item.Text, UEnums.ESlateVisibility.Collapsed)
+                item.TextVisible = false
+            end
+        end
+    end
+end
+
 -- ESP main HUD update made by VIP Server
 local function g_vipserver_ESPUpdate()
     local opt = _G.g_vipserver_ESPOptions
-    local anyEnabled = opt and (opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton or opt.Counter or opt.GrenadeWarning)
+    local anyEnabled = opt and (opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton or opt.Counter or opt.GrenadeWarning or opt.LootBox)
     if not ((_G.LicenseValid == true)) or not _G.g_vipserver_VIPShotESP.Enabled or not anyEnabled then
         if not g_vipserver_ShotESP.Disabled then g_vipserver_ESPResetWidgets() end
         g_vipserver_ShotESP.Disabled = true
@@ -17274,6 +17563,7 @@ local function g_vipserver_ESPUpdate()
     end
 
     pcall(GrenadeUpdate, pc, me, myLoc, canvas, originCenter.X, now, opt.HideBots == true)
+    pcall(LootBoxUpdate, pc, me, myLoc, canvas, now)
 
     local detailedEnabled=opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton
     if not detailedEnabled then
@@ -18011,24 +18301,26 @@ do
             assert(finite(actual) and math.abs(actual-value)<=math.max(1,math.abs(value))*1e-5,"physics extent write not accepted")
         end
     end
-    -- Exact CH_Base_SK_PhysicsAsset_New parameters ported from zaletik (scaled by MagicScale 50%-200%)
+    -- Head-prioritized hitbox parameters: head > torso > shrunken limbs (prevents limb hits on body/head aim)
     local zaletikTargets={
-        head={Kind="SphereElems",Values={Radius=31.5}},
-        pelvis={Kind="BoxElems",Values={X=44.0,Y=46.0,Z=36.0}},
-        spine_01={Kind="BoxElems",Values={X=30.0,Y=42.0,Z=28.0}},
-        spine_02={Kind="BoxElems",Values={X=30.0,Y=42.0,Z=28.0}},
-        spine_03={Kind="BoxElems",Values={X=38.0,Y=48.0,Z=34.0}},
-        upperarm_l={Kind="SphylElems",Values={Radius=32.0,Length=54.0}},
-        lowerarm_l={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
-        lowerarm_r={Kind="SphylElems",Values={Radius=16.0,Length=30.0}},
-        hand_l={Kind="SphereElems",Values={Radius=15.0}},
-        hand_r={Kind="SphereElems",Values={Radius=15.0}},
-        thigh_l={Kind="SphylElems",Values={Radius=36.0,Length=54.5}},
-        thigh_r={Kind="SphylElems",Values={Radius=36.0,Length=56.0}},
-        calf_l={Kind="SphylElems",Values={Radius=32.0,Length=52.0}},
-        calf_r={Kind="SphylElems",Values={Radius=32.0,Length=52.0}},
-        foot_l={Kind="SphylElems",Values={Radius=16.0,Length=32.0}},
-        foot_r={Kind="SphylElems",Values={Radius=16.0,Length=32.0}}
+        head={Kind="SphereElems",Values={Radius=46.0}},
+        neck_01={Kind="SphereElems",Values={Radius=22.0}},
+        pelvis={Kind="BoxElems",Values={X=36.0,Y=42.0,Z=30.0}},
+        spine_01={Kind="BoxElems",Values={X=28.0,Y=36.0,Z=26.0}},
+        spine_02={Kind="BoxElems",Values={X=30.0,Y=38.0,Z=28.0}},
+        spine_03={Kind="BoxElems",Values={X=36.0,Y=44.0,Z=32.0}},
+        upperarm_l={Kind="SphylElems",Values={Radius=12.0,Length=28.0}},
+        upperarm_r={Kind="SphylElems",Values={Radius=12.0,Length=28.0}},
+        lowerarm_l={Kind="SphylElems",Values={Radius=10.0,Length=22.0}},
+        lowerarm_r={Kind="SphylElems",Values={Radius=10.0,Length=22.0}},
+        hand_l={Kind="SphereElems",Values={Radius=8.0}},
+        hand_r={Kind="SphereElems",Values={Radius=8.0}},
+        thigh_l={Kind="SphylElems",Values={Radius=14.0,Length=30.0}},
+        thigh_r={Kind="SphylElems",Values={Radius=14.0,Length=30.0}},
+        calf_l={Kind="SphylElems",Values={Radius=12.0,Length=26.0}},
+        calf_r={Kind="SphylElems",Values={Radius=12.0,Length=26.0}},
+        foot_l={Kind="SphylElems",Values={Radius=8.0,Length=18.0}},
+        foot_r={Kind="SphylElems",Values={Radius=8.0,Length=18.0}}
     }
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
@@ -18285,6 +18577,18 @@ do
     end
     -- Return the furthest confirmed selection stage. One callback samples each
     -- actor's bone/projection once; discovery reuses that same observation.
+    local function bonePoint(c,frame,boneName)
+        local p=call(c,"GetBonePos",boneName,g_vipserver_ESPV3(0,0,0))
+            or call(c,"GetSocketLocation",boneName)
+            or call(get(c,"Mesh"),"GetSocketLocation",boneName)
+        local x,y,z=ESPShared.VectorValues(p)
+        if x and (x~=0 or y~=0 or z~=0) then return p end
+        if boneName=="head" then
+            local base=frame.Location or call(c,"K2_GetActorLocation")
+            local bx,by,bz=ESPShared.VectorValues(base)
+            if bx then return g_vipserver_ESPV3(bx,by,bz+70) end
+        end
+    end
     local function selectionStage(c,player,pc,w,h,radius)
         if c==player or not valid(c) then return 0 end
         local mine=g_vipserver_ESPGetTeamID(player);local theirs=g_vipserver_ESPGetTeamID(c)
@@ -18292,15 +18596,31 @@ do
         if tostring(mine)==tostring(theirs)then return 1 end
         local frame=currentLife(c)
         if not frame then return 2 end
+        local anyProjected=false
+        local r2=radius^2
+        for _,boneName in ipairs({"head","spine_03","pelvis"}) do
+            local bp=bonePoint(c,frame,boneName)
+            if bp then
+                local out=g_vipserver_ESPV2(0,0)
+                local ok,yes,returned=pcall(function()return pc:ProjectWorldLocationToScreen(bp,out,false)end)
+                if returned and finite(get(returned,"X")) and finite(get(returned,"Y")) then out=returned end
+                if ok and (yes==true or yes==1) and finite(out.X) and finite(out.Y)
+                    and out.X>=0 and out.Y>=0 and out.X<=w and out.Y<=h then
+                    anyProjected=true
+                    if (out.X-w*.5)^2+(out.Y-h*.5)^2<=r2 then return 5 end
+                end
+            end
+        end
+        if anyProjected then return 4 end
         local p=point(c,frame)
-        local x,y,z=ESPShared.VectorValues(p)
+        local x=ESPShared.VectorValues(p)
         if not x then return 3 end
         local out=g_vipserver_ESPV2(0,0)
         local ok,yes,returned=pcall(function()return pc:ProjectWorldLocationToScreen(p,out,false)end)
         if returned and finite(get(returned,"X")) and finite(get(returned,"Y")) then out=returned end
         if not ok or (yes~=true and yes~=1) or not finite(out.X) or not finite(out.Y)
             or out.X<0 or out.Y<0 or out.X>w or out.Y>h then return 3 end
-        return (out.X-w*.5)^2+(out.Y-h*.5)^2<=radius^2 and 5 or 4
+        return (out.X-w*.5)^2+(out.Y-h*.5)^2<=r2 and 5 or 4
     end
     function B.Tick(now)
         if B.InTransaction or B.Refreshing or B.Stopping then return end
@@ -18323,7 +18643,16 @@ do
         if contextOK then
             w,h=g_vipserver_ESPViewport(pc)
             contextOK=finite(w) and finite(h) and w>0 and h>0
-            if contextOK then radius=F.CircleRadiusPixels(pc,"aim") end
+            if contextOK then
+                radius=F.CircleRadiusPixels(pc,"aim")
+                local isADS=false
+                pcall(function()
+                    isADS=(player.bIsGunADS==true) or (player.bIsWeaponAiming==true) or (player.bIsScope==true)
+                end)
+                if isADS then
+                    radius=math.max(radius*2.5, math.min(w,h)*0.42)
+                end
+            end
         end
         local samples,retained={},{}
         local localMesh=get(player,"Mesh")
@@ -21459,34 +21788,94 @@ end
 
 do
     local wasHidden = { helmet = false, backpack = false, armor = false }
+    local savedSync = {}
+
+    local function getLocalPlayer()
+        local player = nil
+        pcall(function()
+            local okGD, GD = pcall(require, "GameLua.GameCore.Data.GameplayData")
+            if okGD and GD and GD.GetPlayerCharacter then
+                player = GD.GetPlayerCharacter()
+            end
+        end)
+        if not player or not (slua and slua.isValid and slua.isValid(player)) then
+            pcall(function()
+                if type(_G.g_vipserver_ESPGetLocalCharacter) == "function" then
+                    player = _G.g_vipserver_ESPGetLocalCharacter()
+                end
+            end)
+        end
+        return player
+    end
 
     local function getAvatarComp(player)
         local comp = nil
         pcall(function()
-            if player.CharacterAvatarComp2_BP and slua and slua.isValid and slua.isValid(player.CharacterAvatarComp2_BP) then
+            if type(player.getAvatarComponent2) == "function" then
+                comp = player:getAvatarComponent2()
+            end
+            if (not comp or not slua.isValid(comp)) and player.CharacterAvatarComp2_BP and slua.isValid(player.CharacterAvatarComp2_BP) then
                 comp = player.CharacterAvatarComp2_BP
-            elseif player.AvatarComponent2 and slua and slua.isValid and slua.isValid(player.AvatarComponent2) then
+            end
+            if (not comp or not slua.isValid(comp)) and player.AvatarComponent2 and slua.isValid(player.AvatarComponent2) then
                 comp = player.AvatarComponent2
             end
         end)
         return comp
     end
 
-    local function setSlotVis(comp, slotId, visible)
-        if not comp or not slotId then return end
+    local function applySlotSyncHide(comp, slotEnum, hide)
+        if not comp or not slotEnum then return false end
+        local changed = false
         pcall(function()
-            if type(comp.SetSlotVisibility) == "function" then comp:SetSlotVisibility(slotId, visible) end
-            if type(comp.SetAvatarSlotVisibility) == "function" then comp:SetAvatarSlotVisibility(slotId, visible) end
-            if type(comp.SetSlotHidden) == "function" then comp:SetSlotHidden(slotId, not visible) end
-            local mesh = nil
-            if type(comp.GetSlotMeshComponent) == "function" then
-                mesh = comp:GetSlotMeshComponent(slotId)
-            elseif type(comp.GetAvatarMeshBySlot) == "function" then
-                mesh = comp:GetAvatarMeshBySlot(slotId)
+            if type(comp.GetSlotSyncData) ~= "function" or type(comp.ChangeSlotSyncData) ~= "function" then return end
+            local sync = comp:GetSlotSyncData(slotEnum)
+            if not sync then return end
+            local cur = tonumber(sync.ItemID) or 0
+            local addID = tonumber(sync.AdditionalItemID) or 0
+            if hide then
+                if cur > 0 or addID > 0 then
+                    savedSync[slotEnum] = { ItemID = cur, AdditionalItemID = addID }
+                    sync.ItemID = 0
+                    sync.AdditionalItemID = 0
+                    comp:ChangeSlotSyncData(sync)
+                    changed = true
+                end
+            else
+                local saved = savedSync[slotEnum]
+                if saved and (saved.ItemID > 0 or saved.AdditionalItemID > 0) and cur == 0 then
+                    sync.ItemID = saved.ItemID
+                    sync.AdditionalItemID = saved.AdditionalItemID
+                    comp:ChangeSlotSyncData(sync)
+                    savedSync[slotEnum] = nil
+                    changed = true
+                end
             end
-            if mesh and slua and slua.isValid and slua.isValid(mesh) then
-                if type(mesh.SetVisibility) == "function" then mesh:SetVisibility(visible, true) end
-                if type(mesh.SetHiddenInGame) == "function" then mesh:SetHiddenInGame(not visible, true) end
+        end)
+        return changed
+    end
+
+    local function setAttachedMeshesVis(player, keywords, visible)
+        pcall(function()
+            local mesh = player.Mesh
+            if not mesh or not slua.isValid(mesh) or type(mesh.GetChildrenComponents) ~= "function" then return end
+            local children = mesh:GetChildrenComponents(true)
+            if not children then return end
+            local n = type(children.Num) == "function" and children:Num() or #children
+            for i = 1, math.min(tonumber(n) or 0, 128) do
+                local c = children[i] or (type(children.Get) == "function" and children:Get(i - 1))
+                if c and slua.isValid(c) then
+                    local sock = tostring(c.AttachSocketName or ""):lower()
+                    local nm = tostring(c.GetName and c:GetName() or ""):lower()
+                    local match = false
+                    for _, kw in ipairs(keywords) do
+                        if sock:find(kw, 1, true) or nm:find(kw, 1, true) then match = true; break end
+                    end
+                    if match then
+                        if type(c.SetVisibility) == "function" then c:SetVisibility(visible, true) end
+                        if type(c.SetHiddenInGame) == "function" then c:SetHiddenInGame(not visible, true) end
+                    end
+                end
             end
         end)
     end
@@ -21501,42 +21890,52 @@ do
             return
         end
         pcall(function()
-            local okGD, GD = pcall(require, "GameLua.GameCore.Data.GameplayData")
-            local player = okGD and GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter()
+            local player = getLocalPlayer()
             if not player or not slua or not slua.isValid or not slua.isValid(player) then return end
             local comp = getAvatarComp(player)
-            if not comp then return end
-
+            local okEnum, EAvatarSlotType = pcall(import, "EAvatarSlotType")
             local slotTbl = _G.CustSlotType or (_G.AddOutfit and _G.AddOutfit.CUST_SLOT)
-            local helmetSlot = (slotTbl and slotTbl.HelmetEquipemtSlot) or 9
-            local bagSlot = (slotTbl and slotTbl.BackpackEquipemtSlot) or 8
-            local pendantSlot = (slotTbl and slotTbl.BackPack_PendantSlot) or 17
-            local armorSlot = (slotTbl and slotTbl.ArmorEquipemtSlot) or 10
 
+            local helmetEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_HelmetEquipemtSlot) or (slotTbl and slotTbl.HelmetEquipemtSlot) or 9
+            local bagEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackpackEquipemtSlot) or (slotTbl and slotTbl.BackpackEquipemtSlot) or 8
+            local pendantEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackPack_PendantSlot) or (slotTbl and slotTbl.BackPack_PendantSlot) or 17
+            local armorEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_ArmorEquipemtSlot) or (slotTbl and slotTbl.ArmorEquipemtSlot) or 10
+
+            local anySyncChanged = false
             if hideH then
-                setSlotVis(comp, helmetSlot, false)
+                if comp and applySlotSyncHide(comp, helmetEnum, true) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"helmet", "headgear"}, false)
                 wasHidden.helmet = true
             elseif wasHidden.helmet then
-                setSlotVis(comp, helmetSlot, true)
+                if comp and applySlotSyncHide(comp, helmetEnum, false) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"helmet", "headgear"}, true)
                 wasHidden.helmet = false
             end
 
             if hideB then
-                setSlotVis(comp, bagSlot, false)
-                setSlotVis(comp, pendantSlot, false)
+                if comp and applySlotSyncHide(comp, bagEnum, true) then anySyncChanged = true end
+                if comp and applySlotSyncHide(comp, pendantEnum, true) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"backpack", "bag", "pendant"}, false)
                 wasHidden.backpack = true
             elseif wasHidden.backpack then
-                setSlotVis(comp, bagSlot, true)
-                setSlotVis(comp, pendantSlot, true)
+                if comp and applySlotSyncHide(comp, bagEnum, false) then anySyncChanged = true end
+                if comp and applySlotSyncHide(comp, pendantEnum, false) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"backpack", "bag", "pendant"}, true)
                 wasHidden.backpack = false
             end
 
             if hideA then
-                setSlotVis(comp, armorSlot, false)
+                if comp and applySlotSyncHide(comp, armorEnum, true) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"armor", "vest", "bodyarmor"}, false)
                 wasHidden.armor = true
             elseif wasHidden.armor then
-                setSlotVis(comp, armorSlot, true)
+                if comp and applySlotSyncHide(comp, armorEnum, false) then anySyncChanged = true end
+                setAttachedMeshesVis(player, {"armor", "vest", "bodyarmor"}, true)
                 wasHidden.armor = false
+            end
+
+            if anySyncChanged and comp and type(comp.OnRep_BodySlotStateChanged) == "function" then
+                pcall(comp.OnRep_BodySlotStateChanged, comp)
             end
         end)
     end
