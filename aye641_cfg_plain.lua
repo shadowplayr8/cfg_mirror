@@ -649,12 +649,14 @@ local function installLocUtil(locUtil,textMap)
  for _,funcName in ipairs(hookFuncs) do
   local old_func=field(locUtil,funcName)
   if type(old_func)=='function' then
-   local wrapper=function(id)
+   local wrapper=function(...)
+    local a1=select(1,...)
+    local id=a1==locUtil and select(2,...) or a1
     if active() then
-     if textMap[id] then return textMap[id] end
+     if id~=nil and textMap[id] then return textMap[id] end
      if type(id)=='string' and not tonumber(id) then return id end
     end
-    return old_func(id)
+    return old_func(...)
    end
    locUtil[funcName]=wrapper
    R.hooks[#R.hooks+1]={target=locUtil,key=funcName,original=old_func,wrapper=wrapper,flag='_IsModMenuHooked_V2'}
@@ -715,7 +717,8 @@ local function guarded(callback,once)
  end
 end
 env.require=function(name)
- local result=realRequire(name)
+ local req=type(parent.require)=='function' and parent.require or realRequire
+ local result=req(name)
  if name~='common.time_ticker'then return result end
  if tickerProxy then return tickerProxy end
  ticker=result
@@ -725,6 +728,7 @@ env.require=function(name)
    local methodName=method
    tickerProxy[methodName]=function(...)
     local args=pack(...)
+    if args[1]==tickerProxy then args[1]=result end
     for i=1,args.n do if type(args[i])=='function'then args[i]=guarded(args[i],methodName=='AddTimerOnce')end end
     return result[methodName](unpack(args,1,args.n))
    end
@@ -1235,11 +1239,13 @@ local function InstallUltimateWallhackBypass()
         local UObj = tryImport("Object")
         if UObj then
             hookMethod(UObj, "GetObjectsOfClass", function(orig)
-                return function(Class, IncludeDerived)
+                return function(...)
+                    local a1, a2 = select(1, ...), select(2, ...)
+                    local Class = (a1 == UObj) and a2 or a1
                     if isBypassActive() and Class and tostring(Class):find("MaterialInstanceDynamic", 1, true) then
                         return {}
                     end
-                    return orig(Class, IncludeDerived)
+                    return orig(...)
                 end
             end)
         end
@@ -1372,8 +1378,9 @@ local function InstallAdvancedDetectionBypass()
             end)
         end
 
-        local GameReportUtils = package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils"]
-        if GameReportUtils then
+        local function patchGameReportUtils(GameReportUtils)
+            if type(GameReportUtils) ~= "table" or _patchedTables[GameReportUtils] then return end
+            _patchedTables[GameReportUtils] = true
             GameReportUtils.BugglyPostExceptionFull = returnFalse
             GameReportUtils.CheckCanBugglyPostException = returnFalse
             GameReportUtils.ReplayReportData = nop
@@ -1393,9 +1400,12 @@ local function InstallAdvancedDetectionBypass()
                 end
             end)
         end
+        _G.__Aye641PatchGameReportUtils = patchGameReportUtils
+        patchGameReportUtils(package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils"])
 
-        local ShowResult = package.loaded["GameLua.Mod.BaseMod.Client.BattleResult.ProcessBase.BattleResultShowResultLogic"]
-        if ShowResult then
+        local function patchShowResult(ShowResult)
+            if type(ShowResult) ~= "table" or _patchedTables[ShowResult] then return end
+            _patchedTables[ShowResult] = true
             hookMethod(ShowResult, "ReceiveData", function(orig)
                 return function(self, resultData)
                     if isBypassActive() and type(resultData) == "table" then
@@ -1410,14 +1420,18 @@ local function InstallAdvancedDetectionBypass()
                 end
             end)
         end
+        _G.__Aye641PatchShowResult = patchShowResult
+        patchShowResult(package.loaded["GameLua.Mod.BaseMod.Client.BattleResult.ProcessBase.BattleResultShowResultLogic"])
     end)
 
     pcall(function()
         local FileHelper = tryImport("FFileHelper")
         if FileHelper then
             hookMethod(FileHelper, "GetFileSize", function(orig)
-                return function(path)
-                    local size = orig(path)
+                return function(...)
+                    local a1, a2 = select(1, ...), select(2, ...)
+                    local path = (a1 == FileHelper) and a2 or a1
+                    local size = orig(...)
                     if isBypassActive() and (not size or size <= 0) and path and tostring(path):lower():find(".pak", 1, true) then
                         return 2000000000
                     end
@@ -1662,11 +1676,71 @@ local function InstallUnifiedSecurityBypass()
                 if mod[fn] ~= nil then mod[fn] = nop end
             end
         end
-        if ln:find("shootverify", 1, true) then
+        if _G.Aye641EnableAggressiveBypasses == true and ln:find("shootverify", 1, true) then
             for _, fn in ipairs({"VerifyShot", "VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
                 if mod[fn] ~= nil then mod[fn] = returnTrue end
             end
             for _, fn in ipairs({"OnShootVerifyFailed", "ReportShootVerifyFail"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("gamereportutils", 1, true) and type(_G.__Aye641PatchGameReportUtils) == "function" then
+            pcall(_G.__Aye641PatchGameReportUtils, mod)
+        end
+        if ln:find("battleresultshowresultlogic", 1, true) and type(_G.__Aye641PatchShowResult) == "function" then
+            pcall(_G.__Aye641PatchShowResult, mod)
+        end
+        if ln:find("report_replay", 1, true) then
+            for _, fn in ipairs({"ReportReplay", "SendReportReq", "UploadReplay"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("chat_voice_report", 1, true) then
+            for _, fn in ipairs({"ReportVoiceData", "ReportVoiceText"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("chat_voice_doctor", 1, true) then
+            for _, fn in ipairs({"UploadVoiceLog", "UploadVoiceException"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("battlereporthandler", 1, true) then
+            for _, fn in ipairs({"send_battle_report", "send_battle_result", "send_vod_game_report_req", "send_get_game_report_req", "send_batch_get_game_report_req"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("clienterrorreporthandler", 1, true) then
+            for _, fn in ipairs({"send_client_error_report", "send_client_crash_report", "send_client_tools_batch_report_req"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("clienttloghandler", 1, true) then
+            for k, v in pairs(mod) do
+                if type(v) == "function" and (k:find("send") or k:find("report") or k:find("log")) then
+                    mod[k] = nop
+                end
+            end
+        end
+        if ln:find("lobbypingreporthandler", 1, true) then
+            for _, fn in ipairs({"send_lobby_ping_report", "send_ingame_ping_report"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("bughandler", 1, true) then
+            for _, fn in ipairs({"send_report_bug_info", "send_report_bug_feedback"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("inspectionsystemreport", 1, true) then
+            for _, fn in ipairs({
+                "AskForInspector", "ReportEnemy", "KickOutOneTeam", "OnReceiveInspectCmd",
+                "ClientReportData", "SendReportToInspector", "SendKickOutOneTeam",
+                "ClientNotifyInspectorImplementation", "RecvNotifyInspector",
+                "ServerKickOutOneTeamByPlayerImplementation", "AddReportedCount",
+                "AddInspectionRecord", "BanPlayerByInspection", "BroadCastToAllInspector",
+                "ServerReportToInspectorImplementation", "InitPlayerInspectionInfo"
+            }) do
                 if mod[fn] ~= nil then mod[fn] = nop end
             end
         end
@@ -1687,7 +1761,10 @@ local function InstallUnifiedSecurityBypass()
         "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson",
         "ban_util", "clientbanlogic", "logic_tt_ban", "godzillaban",
         "accessrestriction", "puffer_tlog", "odpak", "pak_util",
-        "crashkit", "clienttoolsreport"
+        "crashkit", "clienttoolsreport", "gamereport", "battleresultshowresultlogic",
+        "report_replay", "chat_voice_report", "chat_voice_doctor",
+        "battlereporthandler", "clienterrorreporthandler", "clienttloghandler",
+        "lobbypingreporthandler", "bughandler", "inspectionsystemreport"
     }
     local function isSecurityModule(name)
         local ln = tostring(name):lower()
@@ -1732,8 +1809,12 @@ local function InstallUnifiedSecurityBypass()
         RescueBtnReplayTraceSubsystem = true, ReplaySubsystem = true
     }
 
+    local _patchedSubsystems = setmetatable({}, { __mode = "k" })
     local function patchSubsystem(name, sub)
-        if type(sub) ~= "table" or _patchedTables[sub] then return end
+        local st = type(sub)
+        if (st ~= "table" and st ~= "userdata") or _patchedSubsystems[sub] then return end
+        _patchedSubsystems[sub] = true
+        if name == "ShootVerifySubSystemClient" and _G.Aye641EnableAggressiveBypasses ~= true then return end
         silenceTable(sub)
         pcall(function()
             for k, v in pairs(sub) do
@@ -1814,9 +1895,10 @@ local function InstallUnifiedSecurityBypass()
             _patchedTables[sm] = true
             local realGet = sm.Get
             sm.Get = function(self, name)
+                local reqName = (self == sm) and name or self
                 local sub = realGet(self, name)
-                if secSubs[name] and sub then
-                    patchSubsystem(name, sub)
+                if secSubs[reqName] and sub then
+                    patchSubsystem(reqName, sub)
                 end
                 return sub
             end
@@ -1865,15 +1947,19 @@ local function InstallUnifiedSecurityBypass()
         if type(ES) == "table" and not _patchedTables[ES] and type(ES.postEvent) == "function" then
             _patchedTables[ES] = true
             local origPost = ES.postEvent
-            ES.postEvent = function(eventType, eventID, ...)
+            ES.postEvent = function(...)
                 if isBypassActive() then
+                    local a1 = select(1, ...)
+                    local shift = (a1 == ES) and 1 or 0
+                    local eventType = select(1 + shift, ...)
+                    local eventID = select(2 + shift, ...)
                     local sType = tostring(eventType or ""):lower()
                     local sID = tostring(eventID or ""):lower()
                     if sID:find("security", 1, true) or sID:find("cheat", 1, true) or sType:find("security", 1, true) then
                         return
                     end
                 end
-                return origPost(eventType, eventID, ...)
+                return origPost(...)
             end
         end
     end)
@@ -1980,9 +2066,11 @@ local function InstallUnifiedSecurityBypass()
         if NetUtil and not _patchedTables[NetUtil] and type(NetUtil.SendPacket) == "function" then
             _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
-            NetUtil.SendPacket = function(pname, ...)
+            NetUtil.SendPacket = function(...)
+                local a1 = select(1, ...)
+                local pname = (a1 == NetUtil) and select(2, ...) or a1
                 if isPacketBlocked(pname) then return nil end
-                return origSend(pname, ...)
+                return origSend(...)
             end
         end
         if type(_G.SendRPC) == "function" and not _G.__aye_rpc_blocked then
@@ -2461,16 +2549,20 @@ local function InstallGokubaAkmodBypass()
         if nu._AKHooked then return true end
         if type(nu.SendPacket) == "function" then
             local origSendPacket = nu.SendPacket
-            nu.SendPacket = markHooked(function(pname, ...)
+            nu.SendPacket = markHooked(function(...)
+                local a1 = select(1, ...)
+                local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
-                return origSendPacket(pname, ...)
+                return origSendPacket(...)
             end)
         end
         if type(nu.SendPkg) == "function" then
             local origSendPkg = nu.SendPkg
-            nu.SendPkg = markHooked(function(pname, ...)
+            nu.SendPkg = markHooked(function(...)
+                local a1 = select(1, ...)
+                local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
-                return origSendPkg(pname, ...)
+                return origSendPkg(...)
             end)
         end
         nu._AKHooked = true
@@ -2905,8 +2997,8 @@ _G.WHABypass = {
         InstallAdvancedDetectionBypass()
         InstallDeviceBanBypass()
         InstallSafeFeatureGuards()
+        InstallUnifiedSecurityBypass()
         if _G.Aye641EnableAggressiveBypasses == true then
-            InstallUnifiedSecurityBypass()
             InstallZaletikMagicBypass()
             InstallLakichMergedWatcher()
             InstallGokubaAkmodBypass()
@@ -13618,22 +13710,24 @@ local function InstallMissingBypasses()
         if ReplayUI and ReplayUI.ShowReportButton then ReplayUI.ShowReportButton = nop end
     end)
 
-    -- 3. HIT VERIFY / SHOOT VERIFY BLOCK
-    pcall(function()
-        local SV = safeRequire("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
-        if SV then
-            SV.OnShootVerifyFailed = nop
-            SV.SendVerifyData = nop
-            SV.ReportBulletHit = nop
-            SV.UploadHitInfo = nop
-            SV.VerifyShot = retTrue
-        end
-        if _G.BulletHitInfoUploadData then
-            _G.BulletHitInfoUploadData.Report = nop
-            _G.BulletHitInfoUploadData.Send = nop
-            _G.BulletHitInfoUploadData.Upload = nop
-        end
-    end)
+    -- 3. HIT VERIFY / SHOOT VERIFY BLOCK (aggressive only)
+    if _G.Aye641EnableAggressiveBypasses == true then
+        pcall(function()
+            local SV = safeRequire("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
+            if SV then
+                SV.OnShootVerifyFailed = nop
+                SV.SendVerifyData = nop
+                SV.ReportBulletHit = nop
+                SV.UploadHitInfo = nop
+                SV.VerifyShot = retTrue
+            end
+            if _G.BulletHitInfoUploadData then
+                _G.BulletHitInfoUploadData.Report = nop
+                _G.BulletHitInfoUploadData.Send = nop
+                _G.BulletHitInfoUploadData.Upload = nop
+            end
+        end)
+    end
 
     -- 4. BEHAVIOR / AFK BLOCK
     pcall(function()
@@ -13895,7 +13989,7 @@ local function InstallMissingBypasses()
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
-if _G.Aye641EnableAggressiveBypasses == true then pcall(InstallMissingBypasses) end
+pcall(InstallMissingBypasses)
 -- ============================================================================
 
 -- ↓↓↓ YEH PURANI LINES HAIN — INKO MAT CHHEDO ↓↓↓
@@ -21984,9 +22078,13 @@ _G.__Aye641ShowCredits = function()
   pcall(function() bannerTxt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end)
  end
 end
+local safeMenuTries = 0
 local function ensureSafeMenu()
  if not _G.ModMenuInitialized then pcall(_G.InitModMenuTab) end
  pcall(_G.__Aye641ShowCredits)
+ safeMenuTries = safeMenuTries + 1
+ if _G.ModMenuInitialized and bannerShown then return end
+ if safeMenuTries >= 30 then return end
  local ok, t = pcall(require, 'common.time_ticker')
  if ok and t and t.AddTimerOnce then t.AddTimerOnce(2, ensureSafeMenu) end
 end
