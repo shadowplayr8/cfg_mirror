@@ -1080,176 +1080,31 @@ local function InstallUltimateWallhackBypass()
 end
 
 -- ========================================================================
--- ⚡ 2. AIMBOT / TOUCH-AIM, SHOOTVERIFY, KILLFLOW & TELEMETRY PROTECTION
+-- ⚡ 2. AIMBOT / TOUCH-AIM & SHOOTVERIFY PROTECTION (GL + 64-BIT)
 -- ========================================================================
 local function InstallAimbotRecoilBypass()
     if _G.__AIMBOT_BYPASS_LOADED then return end
-    _G.__AIMBOT_BYPASS_LOADED = true
 
-    local function installAimModules()
-        local allDone = true
-
-        -- 1) ShootVerifySubSystemClient (без проброса в orig, чтобы не триггерить внутренний счётчик фейлов)
+    pcall(function()
         local ShootVerify = safe_require("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
-        if type(ShootVerify) == "table" then
-            for _, m in ipairs({
-                "VerifyShot", "VerifyBulletHit", "CheckBulletTrajectory",
-                "VerifyAimPoint", "VerifyHitData", "CheckAimAngle", "CheckShootAngle"
-            }) do
-                local name = m
-                hookMethod(ShootVerify, name, function(orig)
-                    return function(self, ...)
-                        if not isBypassActive() then return orig(self, ...) end
-                        return true
-                    end
-                end)
-            end
-            for _, m in ipairs({
-                "OnShootVerifyFailed", "ReportShootVerifyFail",
-                "SendShootVerifyReport", "RecordShootVerifyFail", "ReportAbnormalShot"
-            }) do
-                if type(ShootVerify[m]) == "function" then ShootVerify[m] = nop end
-            end
-        else
-            allDone = false
-        end
-
-        -- 2) PlayerController / STExtraPlayerController rotation & snap telemetry guards
-        for _, clsName in ipairs({"STExtraPlayerController", "PlayerController"}) do
-            local PCCls = tryImport(clsName)
-            if PCCls then
-                for _, m in ipairs({
-                    "CheckControlRotation", "VerifyControlRotation",
-                    "ReportAbnormalRotation", "ReportAimSnap", "ServerReportAim"
-                }) do
-                    if type(PCCls[m]) == "function" then
-                        hookMethod(PCCls, m, function(orig)
-                            return function(self, ...)
-                                if not isBypassActive() then return orig(self, ...) end
-                                return false
-                            end
-                        end)
-                    end
-                end
-            end
-        end
-
-        -- 3) Weapon / Recoil / Spread verification guards
-        for _, wClsName in ipairs({"ShootWeaponEntity", "ShootWeaponEntityComp"}) do
-            local WCls = tryImport(wClsName)
-            if WCls then
-                for _, m in ipairs({
-                    "CheckWeaponAttr", "VerifyWeaponConfig",
-                    "VerifyRecoilData", "ReportWeaponCheat", "OnRecoilVerifyFail"
-                }) do
-                    if type(WCls[m]) == "function" then
-                        hookMethod(WCls, m, function(orig)
-                            return function(self, ...)
-                                if not isBypassActive() then return orig(self, ...) end
-                                return true
-                            end
-                        end)
-                    end
-                end
-            end
-        end
-
-        -- 4) KillFlow / CircleFlow / HawkEye / Inspection report suppression
-        for _, modPath in ipairs({
-            "GameLua.Mod.BaseMod.Client.Security.ClientCircleFlowSubsystem",
-            "GameLua.Mod.BaseMod.Client.Security.ClientHawkEyePatrolSubsystem",
-            "GameLua.Mod.BaseMod.Client.Security.InspectionSystemReportClientLogicSubsystem",
-            "GameLua.Mod.BaseMod.Client.Security.ClientSecPlayerKillFlow",
-            "GameLua.Mod.BaseMod.Client.Security.ClientKillFlowSubsystem"
-        }) do
-            local mod = package.loaded[modPath] or safe_require(modPath)
-            if type(mod) == "table" then
-                if not mod.__aye_aim_silenced then
-                    mod.__aye_aim_silenced = true
-                    for k, v in pairs(mod) do
-                        if type(v) == "function" and (
-                            k:find("Report", 1, true) or k:find("Send", 1, true)
-                            or k:find("Hawk", 1, true) or k:find("Inspect", 1, true)
-                            or k:find("Cheat", 1, true) or k:find("Kick", 1, true)
-                            or k:find("ExitGame", 1, true)
-                        ) then
-                            pcall(function() mod[k] = nop end)
-                        end
-                    end
-                    if type(mod.CanInspectorBroadcast) == "function" then
-                        mod.CanInspectorBroadcast = returnFalse
-                    end
-                end
-            else
-                allDone = false
-            end
-        end
-
-        -- 5) GameReportUtils & BattleResultShowResultLogic (с отложенным дохуком и нормализацией HS%)
-        local GameReportUtils = package.loaded["GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils"]
-            or safe_require("GameLua.Mod.BaseMod.GamePlay.GameReport.GameReportUtils")
-        if type(GameReportUtils) == "table" then
-            GameReportUtils.BugglyPostExceptionFull = returnFalse
-            GameReportUtils.CheckCanBugglyPostException = returnFalse
-            GameReportUtils.ReplayReportData = nop
-            GameReportUtils.ReportGameException = nop
-            GameReportUtils.PostException = nop
-            hookMethod(GameReportUtils, "ReportGameResult", function(orig)
-                return function(self, data)
-                    if isBypassActive() and type(data) == "table" then
-                        if type(data.headshotRate) == "number" and data.headshotRate > 0.25 then
-                            data.headshotRate = 0.17 + math.random() * 0.06
-                        end
-                        if type(data.accuracy) == "number" and data.accuracy > 0.48 then
-                            data.accuracy = 0.38 + math.random() * 0.07
-                        end
-                        if type(data.KillCount) == "number" and data.KillCount >= 4 and type(data.HeadKillCount) == "number" then
-                            local maxHS = math.max(1, math.floor(data.KillCount * 0.28))
-                            if data.HeadKillCount > maxHS then data.HeadKillCount = maxHS end
-                        end
-                    end
-                    return orig(self, data)
+        if ShootVerify then
+            hookMethod(ShootVerify, "VerifyShot", function(orig)
+                return function(self, ...)
+                    if not isBypassActive() then return orig(self, ...) end
+                    local ok, res = pcall(orig, self, ...)
+                    if ok and res ~= nil then return true end
+                    return true
                 end
             end)
-        else
-            allDone = false
-        end
-
-        local ShowResult = package.loaded["GameLua.Mod.BaseMod.Client.BattleResult.ProcessBase.BattleResultShowResultLogic"]
-            or safe_require("GameLua.Mod.BaseMod.Client.BattleResult.ProcessBase.BattleResultShowResultLogic")
-        if type(ShowResult) == "table" then
-            hookMethod(ShowResult, "ReceiveData", function(orig)
-                return function(self, resultData)
-                    if isBypassActive() and type(resultData) == "table" then
-                        if type(resultData.Accuracy) == "number" and resultData.Accuracy > 0.48 then
-                            resultData.Accuracy = (38 + math.random(0, 8)) / 100
-                        end
-                        if type(resultData.HeadShotRate) == "number" and resultData.HeadShotRate > 0.25 then
-                            resultData.HeadShotRate = (17 + math.random(0, 7)) / 100
-                        end
-                    end
-                    return orig(self, resultData)
-                end
-            end)
-        else
-            allDone = false
-        end
-
-        return allDone
-    end
-
-    if not installAimModules() then
-        local t = safe_require("common.time_ticker")
-        if t and type(t.AddTimerOnce) == "function" then
-            local tries = 0
-            local function retry()
-                tries = tries + 1
-                if tries > 15 or installAimModules() then return end
-                pcall(t.AddTimerOnce, 2.0, retry)
+            for _, m in ipairs({"VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
+                hookMethod(ShootVerify, m, function() return returnTrue end)
             end
-            pcall(t.AddTimerOnce, 2.0, retry)
+            ShootVerify.OnShootVerifyFailed = nop
+            ShootVerify.ReportShootVerifyFail = nop
         end
-    end
+    end)
+
+    _G.__AIMBOT_BYPASS_LOADED = true
 end
 
 -- ========================================================================
@@ -2777,7 +2632,6 @@ _G.WHABypass = {
         -- Safe non-destructive guards only by default; aggressive hooks that drop
         -- ShootVerify / BulletHitInfoUploadData or hook debug.getinfo trigger bans when shooting.
         InstallUltimateWallhackBypass()
-        InstallAimbotRecoilBypass()
         InstallAdvancedDetectionBypass()
         InstallDeviceBanBypass()
         if _G.Aye641EnableAggressiveBypasses == true then
@@ -19759,12 +19613,8 @@ _G.AimTouch = function()
         end
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
-        if stepLength > 0.05 then
-            out.Pitch = out.Pitch + (math.random() - 0.5) * 0.018
-            out.Yaw = out.Yaw + (math.random() - 0.5) * 0.018
-        end
         out = clampAngles(out)
-        pc:SetControlRotation(out)
+        pc:SetControlRotation(out, "AimTouch")
     end)
     if not ok then _G.LunarFeatures.Error("Aim",err) end
 end
@@ -21390,12 +21240,8 @@ A.AimTouch = function()
         end
         local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
 
-        if stepLength > 0.05 then
-            out.Pitch = out.Pitch + (math.random() - 0.5) * 0.018
-            out.Yaw = out.Yaw + (math.random() - 0.5) * 0.018
-        end
         out = clampAngles(out)
-        pc:SetControlRotation(out)
+        pc:SetControlRotation(out, "AimTouch")
     end)
     if not ok then A.Error("Aim",err) end
 end
