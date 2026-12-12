@@ -3850,11 +3850,15 @@ _G.SaveModSettings = function()
             end
             parts[#parts+1] = "  },\n"
         end
-        appendSettings("AimV3", _G.Aye641AimV3 and _G.Aye641AimV3.Settings)
-        appendSettings("NewFeatures", _G.Aye641NewFeatures and _G.Aye641NewFeatures.Settings)
+        local aimSrc = (_G.Aye641AimV3 and _G.Aye641AimV3.Settings) or (_G._SavedAye641Extras and _G._SavedAye641Extras.AimV3)
+        local nfSrc = (_G.Aye641NewFeatures and _G.Aye641NewFeatures.Settings) or (_G._SavedAye641Extras and _G._SavedAye641Extras.NewFeatures)
+        appendSettings("AimV3", aimSrc)
+        appendSettings("NewFeatures", nfSrc)
         appendSettings("ESPExtras", {
             HideBots = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.HideBots == true) or false,
             GrenadeWarning = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true) or false,
+            LootBox = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.LootBox == true) or false,
+            ESPv2 = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true) or false,
             CounterOpacity = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterOpacity)) or 100,
             CounterScale = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterScale)) or 100,
             LuckyEgg = (_G.LUCKY_EGG_ESP_ON == true)
@@ -3919,6 +3923,14 @@ _G.LoadModSettings = function()
                             if espEx.GrenadeWarning ~= nil then
                                 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
                                 _G.g_vipserver_ESPOptions.GrenadeWarning = (espEx.GrenadeWarning == true)
+                            end
+                            if espEx.LootBox ~= nil then
+                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                                _G.g_vipserver_ESPOptions.LootBox = (espEx.LootBox == true)
+                            end
+                            if espEx.ESPv2 ~= nil then
+                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                                _G.g_vipserver_ESPOptions.ESPv2 = (espEx.ESPv2 == true)
                             end
                             if type(espEx.CounterOpacity) == "number" then
                                 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
@@ -10004,8 +10016,8 @@ F.Error=function(area,err)
     F.Diagnostics.Errors=F.Diagnostics.Errors+1
     F.Diagnostics.LastError=tostring(area)..": "..tostring(err)
 end
-local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter"}
-local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,HideBots=true}
+local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter","GrenadeWarning","LootBox","ESPv2"}
+local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,GrenadeWarning=true,LootBox=true,ESPv2=true,HideBots=true}
 F.Save=function()
     local rows={"return {",
         "  AimEnabled = "..tostring(S.AimEnabled)..",",
@@ -11772,15 +11784,19 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         t = d / bulletSpeed
     end
 
-    -- Distance-based downward recoil compensation relative to the selected bone:
+    -- Distance-based downward compensation relative to the selected bone:
     -- 1) Exposed edge/crown (макушка): zOffset = 0.0 so aim stays above cover
-    -- 2) Close range (<= 50m): slight upward shift (+4.0cm -> 0cm) to hit center of face / forehead instead of neck
-    -- 3) Long range (> 50m): direct ballistic/recoil formula
+    -- 2) 0-20m: -4.0cm -> -2.4cm (preserves center-head hits at close range)
+    -- 3) 20-100m: smooth C0 ramp + mid-range 100m-zero arc compensation (lands on forehead at 30-90m, no 50m jump)
+    -- 4) >=100m: direct ballistic/recoil formula (90.0cm at 100m)
     local distM = distCm / 100.0
     local zOffset = 0.0
     if not isEdgeProbe then
-        if distM <= 50.0 then
-            zOffset = -4.0 * math.max(0.0, 1.0 - distM / 50.0)
+        if distM <= 20.0 then
+            zOffset = -4.0 + (math.max(0.0, distM) / 20.0) * 1.6
+        elseif distM < 100.0 then
+            local u = (distM - 20.0) / 80.0
+            zOffset = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
         else
             zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
         end
