@@ -2183,11 +2183,8 @@ local function InstallUnifiedSecurityBypass()
 
     -- Pak / Puffer / CrashKit / TLog blockers
     pcall(function()
-        local pakUtil = safe_require("client.common.pak_util")
-        if type(pakUtil) == "table" then
-            if type(pakUtil.IsFileExistsWithOutPakCheck) == "function" then pakUtil.IsFileExistsWithOutPakCheck = returnTrue end
-            if type(pakUtil.IsFileExist) == "function" then pakUtil.IsFileExist = returnTrue end
-        end
+        -- Never force pak_util.IsFileExist / IsFileExistsWithOutPakCheck to return true:
+        -- lying about missing map/sublevel paks stalls Lobby and leaves Match 2 terrain unloaded (floating pawn).
         for _, repMod in ipairs({
             "client.slua.logic.report.ReportPlatformCrashKit",
             "client.slua.logic.report.ClientToolsReport",
@@ -4322,11 +4319,16 @@ local function MainLoop()
         pcall(_G.InitModMenuTab)
     end
 
-    -- Merged Lakich periodic re-patch (catches newly spawned PlayerController / late modules every 3s)
+    -- Merged Lakich periodic re-patch (6s interval; skipped while firing to prevent combat stutters)
     local bpWatchNow = os.clock()
-    if type(_G.__AYE641_LAKICH_WATCH_PASS) == "function" and (not _G.__LastLakichWatchAt or bpWatchNow - _G.__LastLakichWatchAt >= 3.0) then
-        _G.__LastLakichWatchAt = bpWatchNow
-        pcall(_G.__AYE641_LAKICH_WATCH_PASS)
+    if type(_G.__AYE641_LAKICH_WATCH_PASS) == "function" and (not _G.__LastLakichWatchAt or bpWatchNow - _G.__LastLakichWatchAt >= 6.0) then
+        local gd = cachedMainGameplayData
+        local lp = gd and gd.GetPlayerCharacter and gd.GetPlayerCharacter() or nil
+        local firingNow = lp and (lp.bIsWeaponFiring == true or (lp.WeaponManagerComponent and lp.WeaponManagerComponent.bIsWeaponFiring == true))
+        if not firingNow then
+            _G.__LastLakichWatchAt = bpWatchNow
+            pcall(_G.__AYE641_LAKICH_WATCH_PASS)
+        end
     end
 
     -- Aim V1/V2 are driven by the shared LunarFeatures runner below.
@@ -17109,8 +17111,8 @@ local function GrenadeHookEvents()
 end
 
 local function GrenadeScanWorldActors(now)
-    if now < GrenadeESP.NextScanAt then return end
-    GrenadeESP.NextScanAt = now + 0.35
+    if now < (GrenadeESP.NextScanAt or 0) then return end
+    GrenadeESP.NextScanAt = now + 0.60
     if not GrenadeESP.Classes then
         GrenadeESP.Classes = {}
         for _, clsName in ipairs({"STExtraGrenadeBase", "STProjectileBase"}) do
@@ -17164,6 +17166,17 @@ local function GrenadeScanWorldActors(now)
             end
         end
     end
+end
+
+local function GrenadeResetWorldState()
+    GrenadeESP.EventActors = {}
+    GrenadeESP.ScannedActors = {}
+    GrenadeESP.HeldComps = {}
+    GrenadeESP.CookedPawns = {}
+    GrenadeESP.HeldScanCache = nil
+    GrenadeESP.NextScanAt = 0
+    GrenadeESP.NextHeldScanAt = 0
+    GrenadeESP.NextUpdateAt = 0
 end
 
 local function GrenadeResetWidgets()
@@ -17242,13 +17255,18 @@ local function GrenadeEnsureItem(idx, canvas)
     return item
 end
 
-local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
+local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots, isFiring)
     if not (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true) then
         GrenadeResetWidgets()
         return
     end
+    local minIv = isFiring and 0.08 or 0.05
+    if now >= (GrenadeESP.NextUpdateAt or 0) - 5.0 and now < (GrenadeESP.NextUpdateAt or 0) then
+        return
+    end
+    GrenadeESP.NextUpdateAt = now + minIv
     GrenadeHookEvents()
-    GrenadeScanWorldActors(now)
+    if not isFiring then GrenadeScanWorldActors(now) end
     if not myLoc then GrenadeResetWidgets() return end
 
     local list = {}
@@ -17332,7 +17350,7 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
     if not heldCache or now < (GrenadeESP.NextHeldScanAt or 0) - 5.0 or now >= (GrenadeESP.NextHeldScanAt or 0) then
         heldCache = {}
         GrenadeESP.HeldScanCache = heldCache
-        GrenadeESP.NextHeldScanAt = now + 0.15
+        GrenadeESP.NextHeldScanAt = now + 0.25
         local pawns = ESPShared.GetFramePawns()
         local myTeam = tonumber(me.TeamID) or 0
         local checkedMe = false
@@ -17444,15 +17462,15 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
     GrenadeESP._tmpPix = rawPix
     local tmpW = GrenadeESP._tmpVec or g_vipserver_ESPV3(0, 0, 0)
     GrenadeESP._tmpVec = tmpW
-    local cos12, sin12 = GrenadeESP._cos12, GrenadeESP._sin12
+    local cos12, sin12 = GrenadeESP._cos8, GrenadeESP._sin8
     if not cos12 then
         cos12, sin12 = {}, {}
-        for s = 1, 12 do
-            local a = (s - 1) * (2.0 * math.pi / 12.0)
+        for s = 1, 8 do
+            local a = (s - 1) * (2.0 * math.pi / 8.0)
             cos12[s] = math.cos(a)
             sin12[s] = math.sin(a)
         end
-        GrenadeESP._cos12, GrenadeESP._sin12 = cos12, sin12
+        GrenadeESP._cos8, GrenadeESP._sin8 = cos12, sin12
     end
 
     local doRing = (now >= (GrenadeESP.NextRingAt or 0)) or (now < (GrenadeESP.NextRingAt or 0) - 5.0)
@@ -17466,8 +17484,8 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
         if pix then
             local scrX, scrY = pix.X * sx + ox, pix.Y * sy + oy
             local radPx = math.max(12.0, math.min(26.0, 170.0 / math.max(4.0, g.distM)))
-            for s = 1, 12 do
-                local nxt = (s % 12) + 1
+            for s = 1, 8 do
+                local nxt = (s % 8) + 1
                 if item.Circle[s] then
                     g_vipserver_ESPDrawLine(
                         item.Circle[s],
@@ -17477,13 +17495,14 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
                     )
                 end
             end
+            for s = 9, 12 do if item.Circle[s] then g_vipserver_ESPHide(item.Circle[s]) end end
 
             if (not g.holding) and g.distM <= 25.0 then
                 if doRing then
                     local rUU = (g.info.radiusM or 5.0) * 100.0
                     local ptsX, ptsY = item._ptsX or {}, item._ptsY or {}
                     item._ptsX, item._ptsY = ptsX, ptsY
-                    for s = 1, 12 do
+                    for s = 1, 8 do
                         tmpW.X = g.x + cos12[s] * rUU
                         tmpW.Y = g.y + sin12[s] * rUU
                         tmpW.Z = g.z
@@ -17495,8 +17514,8 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
                             ptsX[s] = nil
                         end
                     end
-                    for s = 1, 12 do
-                        local nxt = (s % 12) + 1
+                    for s = 1, 8 do
+                        local nxt = (s % 8) + 1
                         if item.Radius[s] then
                             if ptsX[s] and ptsX[nxt] then
                                 g_vipserver_ESPDrawLine(item.Radius[s], ptsX[s], ptsY[s], ptsX[nxt], ptsY[nxt], 1.6)
@@ -17505,6 +17524,7 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots)
                             end
                         end
                     end
+                    for s = 9, 12 do if item.Radius[s] then g_vipserver_ESPHide(item.Radius[s]) end end
                 end
             else
                 g_vipserver_ESPHideGroup(item.Radius)
@@ -17819,6 +17839,14 @@ local function g_vipserver_ESPUpdate()
     ESPShared.Events.WorldChanged(world)
     if world ~= g_vipserver_ShotESP.LastWorld then
         g_vipserver_ESPResetWidgets()
+        GrenadeResetWorldState()
+        _G.AimTouchVisCache = {}
+        if _G.Aye641AimV3 then
+            _G.Aye641AimV3.VisibilityCache = {}
+            _G.Aye641AimV3.StickyTarget = nil
+            _G.Aye641AimV3.Filter = nil
+            _G.Aye641AimV3.TargetCache = nil
+        end
         g_vipserver_ShotESP.LastWorld = world
         g_vipserver_ShotESP.LastScanClock = -999.0
         g_vipserver_ShotESP.LastTransformClock = -999.0
@@ -17881,15 +17909,24 @@ local function g_vipserver_ESPUpdate()
     g_vipserver_ShotESP.RealCount,g_vipserver_ShotESP.BotCount=g_vipserver_ESPFilterEnemies(
         g_vipserver_ShotESP.Enemies,myLoc,_G.g_vipserver_VIPShotESP.MaxRangeMeters,alive,opt.HideBots==true)
 
+    local isFiringNow = (me.bIsWeaponFiring == true)
+    if not isFiringNow and me.WeaponManagerComponent then
+        isFiringNow = (me.WeaponManagerComponent.bIsWeaponFiring == true)
+    end
+
     if opt.Counter then
-        ChetanCounter.Update(g_vipserver_ShotESP.RealCount or 0,
-            g_vipserver_ShotESP.BotCount or 0, canvas, originCenter.X, 36.0)
+        if not isFiringNow then
+            ChetanCounter.Update(g_vipserver_ShotESP.RealCount or 0,
+                g_vipserver_ShotESP.BotCount or 0, canvas, originCenter.X, 36.0)
+        end
     else
         ChetanCounter.Hide()
     end
 
-    pcall(GrenadeUpdate, pc, me, myLoc, canvas, originCenter.X, now, opt.HideBots == true)
-    pcall(LootBoxUpdate, pc, me, myLoc, canvas, now)
+    pcall(GrenadeUpdate, pc, me, myLoc, canvas, originCenter.X, now, opt.HideBots == true, isFiringNow)
+    if not isFiringNow then
+        pcall(LootBoxUpdate, pc, me, myLoc, canvas, now)
+    end
 
     local detailedEnabled=opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton
     if not detailedEnabled then
@@ -17900,7 +17937,12 @@ local function g_vipserver_ESPUpdate()
 
     for key in pairs(active) do active[key]=nil end
     local configuredMax=math.floor(ESPShared.SafeNumber(_G.g_vipserver_VIPShotESP.MaxRendered,14,1,64))
-    local maxRendered = configuredMax
+    if isFiringNow and #g_vipserver_ShotESP.Enemies > 1 then
+        table.sort(g_vipserver_ShotESP.Enemies, function(a, b)
+            return (a.Distance or 999999) < (b.Distance or 999999)
+        end)
+    end
+    local maxRendered = isFiringNow and math.min(configuredMax, 3) or configuredMax
     local renderedCount=0
     local ESP_KNOCKED_LINE = g_vipserver_ESPColor(1.0, 0.12, 0.12, 0.98)
     for index,item in ipairs(g_vipserver_ShotESP.Enemies) do
@@ -19909,8 +19951,8 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     -- Distance-based downward compensation relative to the selected bone:
     -- 1) Exposed edge/crown (макушка): zOffset = 0.0 so aim stays above cover
     -- 2) 0-20m: -4.0cm -> -2.4cm (preserves center-head hits at close range)
-    -- 3) 20-100m: smooth C0 ramp + mid-range 100m-zero arc compensation (lands on forehead at 30-90m, no jump)
-    -- 4) >=100m: direct ballistic/recoil formula (90.0cm at 100m)
+    -- 3) 20-100m: smooth C0 ramp + 21-30cm lower drop across 30-90m (fixes high shots)
+    -- 4) >=100m: direct ballistic/recoil formula + excess gravity drop beyond 100m zero
     local distM = distCm / 100.0
     local zOffset = 0.0
     if not isEdgeProbe then
@@ -19918,12 +19960,19 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
             zOffset = -4.0 + (math.max(0.0, distM) / 20.0) * 1.6
         elseif distM < 100.0 then
             local u = (distM - 20.0) / 80.0
-            zOffset = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
+            local baseArc = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
+            local dropBump = 30.0 * (math.sin(math.pi * u) ^ 0.35)
+            zOffset = baseArc + dropBump
         else
             zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
         end
     end
-    pz = pz - zOffset
+    local gravExtra = 0.0
+    if distM > 100.0 then
+        local tZero = 10000.0 / bulletSpeed
+        gravExtra = math.max(0.0, 0.5 * 980.0 * (t * t - tZero * tZero))
+    end
+    pz = pz + gravExtra - zOffset
 
     if type(g_vipserver_ESPV3) == "function" then
         return g_vipserver_ESPV3(px, py, pz)
@@ -20769,7 +20818,7 @@ local options={
   -- Resolution & Scaling (keep crisp native clarity)
   {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
   -- Draw Distance, LOD & Culling
-  {'r.ViewDistanceScale',0.65,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',2.0,1.0},
+  {'r.ViewDistanceScale',0.80,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
   {'r.HLOD',1,1},{'r.DetailMode',0,2},{'r.MipMapLODBias',1,0},
   -- Shadows & Lighting (heavy GPU savings)
   {'r.DynamicLights',0,1},{'r.ShadowQuality',0,3},{'r.Shadow.CSM.MaxCascades',0,2},
@@ -20795,8 +20844,8 @@ local options={
   -- Frame Pacing, Threading, Streaming & GC (stutter elimination)
   {'r.OneFrameThreadLag',0,1},{'r.FinishCurrentFrame',0,0},{'r.GTSyncType',1,0},
   {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1},
-  {'r.Streaming.PoolSize',400,600},{'r.Streaming.LimitPoolSizeToVRAM',1,1},{'r.Streaming.FramesForFullUpdate',5,5},
-  {'s.AsyncLoadingThreadEnabled',1,1},{'s.AsyncLoadingTimeLimit',2.0,5.0},{'s.LevelStreamingActorsUpdateTimeLimit',2.0,5.0},
+  {'r.Streaming.PoolSize',600,600},{'r.Streaming.LimitPoolSizeToVRAM',1,1},{'r.Streaming.FramesForFullUpdate',5,5},
+  {'s.AsyncLoadingThreadEnabled',1,1},{'s.AsyncLoadingTimeLimit',8.0,5.0},{'s.LevelStreamingActorsUpdateTimeLimit',5.0,5.0},
   {'gc.TimeBetweenPurgingPendingKillObjects',30,60},{'gc.NumRetriesBeforeForcingGC',5,10}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
@@ -20995,6 +21044,8 @@ end
 local nextFastRadScan = 0
 function N.SceneTick()
  local now=os.clock()
+ local lpOk, lp = pcall(function() return GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter() end)
+ if not lpOk or not valid(lp) then sceneQueue=nil; return end
  for actor,r in pairs(savedActors)do
   local keep=false;for key in pairs(r.flags)do if S[key]then keep=true;break end end
   if not keep then restoreActor(actor,r)end
@@ -21733,13 +21784,28 @@ A.AimTouch = function()
                 if tIsBot then break end
             end
             
+            -- Fast coarse FOV pre-check before multi-point raytracing
+            if useVisCheck and type(target.K2_GetActorLocation) == "function" then
+                local coarseLoc = target:K2_GetActorLocation()
+                if coarseLoc then
+                    coarseLoc.Z = coarseLoc.Z + 55.0
+                    local cScr = FVector2D()
+                    local cOk, cOut = pc:ProjectWorldLocationToScreen(coarseLoc, cScr, false)
+                    if cOut then cScr = cOut end
+                    if not cOk or cScr.X <= 0 or cScr.Y <= 0 then break end
+                    local cdx, cdy = cScr.X - centerX, cScr.Y - centerY
+                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 1.45 + 60.0) ^ 2) then break end
+                end
+            end
+
             local tPos = nil
             if useVisCheck and _G.Aye641ResolveVisibleBone then
                 local curTime = A.Now()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
                 local entry = A.VisibilityCache[tId]
-                if not entry or curTime < entry.time or (curTime - entry.time) > 0.06 then
+                local visTTL = isFiring and 0.09 or 0.06
+                if not entry or curTime < entry.time or (curTime - entry.time) > visTTL then
                     local visOk, visPt, visBone, visEdge = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
                     entry = { hidden = not visOk, pos = visPt, bone = visBone, isEdge = (visEdge == true), time = curTime }
                     A.VisibilityCache[tId] = entry
