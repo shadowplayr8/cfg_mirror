@@ -2048,6 +2048,32 @@ local function InstallUnifiedSecurityBypass()
                 if mod[fn] ~= nil then mod[fn] = nop end
             end
         end
+        if ln:find("securitynotifypcfeature", 1, true) then
+            for _, fn in ipairs({"ClientRPC_SyncBanID","ClientRPC_StrongTips","ClientRPC_NormalTips","Notify","ClientRPC_NotifyBan","ClientRPC_NotifyPunish","ClientRPC_NotifyIllegalProgram"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("clientgluehiasystem", 1, true) then
+            for _, fn in ipairs({"CheckHitIntegrity","InitSession","OnBattleEnd"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("reportplayerutils", 1, true) then
+            for _, fn in ipairs({"ReportPlayer","SubmitReport","SendReport","ReportAbnormal"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
+        if ln:find("behaviorscoresubsystem", 1, true) then
+            for _, fn in ipairs({"OnHandleBehaviorScore","AIPerceptionScore","ReportBehavior"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+            if mod.CalcFinalScore ~= nil then mod.CalcFinalScore = function() return 0 end end
+        end
+        if ln:find("weekrporthandler", 1, true) then
+            for _, fn in ipairs({"SendWeekReport","ReportWeekData","OnWeekReport"}) do
+                if mod[fn] ~= nil then mod[fn] = nop end
+            end
+        end
         if ln:find("bughandler", 1, true) then
             for _, fn in ipairs({"send_report_bug_info", "send_report_bug_feedback"}) do
                 if mod[fn] ~= nil then mod[fn] = nop end
@@ -4075,7 +4101,7 @@ function _G.InitModMenuTab()
         end
         appendAim(StackAimV3)
         local StackNewFeatures={}
-        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
+        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовая радиация"},{"PurpleAtmosphere","Фиолетовая атмосфера"},{"PurpleCrosshair","Фиолетовый прицел"},{"PurpleVignette","Фиолетовая рамка экрана"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
             local key,label=spec[1],spec[2]
             StackNewFeatures[#StackNewFeatures+1]={Key="Aye641New_"..key,Text=label,UI=AliasMap.Switcher,
                 GetFunc=function()local n=_G.Aye641NewFeatures;return n and n.Settings[key]==true or false end,
@@ -5508,7 +5534,7 @@ local function InstallMissingBypasses()
 
         local hia = safeRequire("GameLua.Mod.BaseMod.Client.Security.ClientGlueHiaSystem")
     if hia then hia.CheckHitIntegrity = nop; hia.InitSession = nop; hia.OnBattleEnd = nop end
-    local pcNotify = package.loaded["GameLua.Mod.BaseMod.Common.Security.SecurityNotifyPCFeature"]
+    local pcNotify = safeRequire("GameLua.Mod.BaseMod.Common.Security.SecurityNotifyPCFeature")
     if pcNotify then
         pcNotify.ClientRPC_SyncBanID = nop; pcNotify.ClientRPC_StrongTips = nop
         pcNotify.ClientRPC_NormalTips = nop; pcNotify.Notify = nop
@@ -5516,7 +5542,13 @@ local function InstallMissingBypasses()
         pcNotify.ClientRPC_NotifyIllegalProgram = nop
     end
     local rpu = safeRequire("GameLua.Mod.BaseMod.Common.Security.ReportPlayerUtils")
-    if rpu then rpu.ReportPlayer = nop; rpu.SubmitReport = nop; rpu.SendReport = nop end
+    if rpu then rpu.ReportPlayer = nop; rpu.SubmitReport = nop; rpu.SendReport = nop; rpu.ReportAbnormal = nop end
+    local cfs = safeRequire("GameLua.Mod.BaseMod.Client.Security.ClientCircleFlowSubsystem")
+    if cfs then cfs.ReportCircleFlow = nop; cfs.SendCircleFlow = nop; cfs.CheckCircleFlow = nop end
+    local psis = safeRequire("GameLua.Mod.BaseMod.Common.Security.PlayerSecurityInfoSubsystem")
+    if psis then psis.ReportCheat = nop; psis.ReportSuspicious = nop; psis.SendSecurityData = nop; psis.CollectSecurityInfo = nop end
+    local mes = safeRequire("GameLua.Mod.BaseMod.Common.Security.ModifierExceptionSubsystem")
+    if mes then mes.ReportModifier = nop; mes.OnModifierException = nop; mes.SendException = nop; mes.CheckModifier = nop end
     local qrm = safeRequire("GameLua.Mod.BaseMod.Client.Security.ClientQuickReportMaliciousTeammate")
     if qrm then qrm.ReportTeammate = nop; qrm.SubmitQuickReport = nop; qrm.SendQuickReport = nop end
     local beh = safeRequire("GameLua.Mod.Escape.Gameplay.Subsystem.BehaviorScoreSubsystem")
@@ -12449,19 +12481,51 @@ function E.CrosshairTick()
 
  if S.PurpleVignette and valid(canvas) and cw and ch then
   local sw,sh=cw,ch
-  if not valid(vRoot)or E.purpleVignetteParent~=canvas or math.abs((E.pvW or 0)-sw)>2 or math.abs((E.pvH or 0)-sh)>2 then
+  local useAnchors = (_G.FAnchors ~= nil)
+  if not valid(vRoot)or E.purpleVignetteParent~=canvas or (not useAnchors and (math.abs((E.pvW or 0)-sw)>2 or math.abs((E.pvH or 0)-sh)>2)) then
    if valid(vRoot)then pcall(function()vRoot:RemoveFromParent()end)end
    vRoot=widget("CanvasPanel",canvas,0,0,sw,sh);E.purpleVignette=vRoot;E.purpleVignetteParent=canvas;E.pvW=sw;E.pvH=sh
    vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-   local glow=makeLC(0.65,0.14,1.0,0.45)
-   local edge=makeLC(0.78,0.26,1.0,0.75)
-   for _,r in ipairs({{0,0,sw,3,edge},{0,sh-3,sw,3,edge},{0,0,3,sh,edge},{sw-3,0,3,sh,edge},{3,3,sw-6,4,glow},{3,sh-7,sw-6,4,glow},{3,3,4,sh-6,glow},{sw-7,3,4,sh-6,glow}})do
-    local b=widget("Border",vRoot,r[1],r[2],r[3],r[4]);if r[5] then b:SetBrushColor(r[5]) end;b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   local glow=makeLC(0.65,0.14,1.0,0.42)
+   local edge=makeLC(0.78,0.26,1.0,0.82)
+   if useAnchors then
+    local bars = {
+     {0,0,1,0, 0,0, 0,0, 0,3, edge},
+     {0,1,1,1, 0,1, 0,0, 0,3, edge},
+     {0,0,0,1, 0,0, 0,0, 3,0, edge},
+     {1,0,1,1, 1,0, 0,0, 3,0, edge},
+     {0,0,1,0, 0,0, 0,3, 0,4, glow},
+     {0,1,1,1, 0,1, 0,-3, 0,4, glow},
+     {0,0,0,1, 0,0, 3,0, 4,0, glow},
+     {1,0,1,1, 1,0, -3,0, 4,0, glow},
+    }
+    for _,r in ipairs(bars) do
+     local b=widget("Border",vRoot,0,0,4,4)
+     if r[11] then b:SetBrushColor(r[11]) end
+     b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+     pcall(function()
+      b.Slot:SetAnchors(_G.FAnchors(r[1],r[2],r[3],r[4]))
+      b.Slot:SetAlignment(V2(r[5],r[6]))
+      b.Slot:SetPosition(V2(r[7],r[8]))
+      b.Slot:SetSize(V2(r[9],r[10]))
+     end)
+    end
+   else
+    for _,r in ipairs({{0,0,sw,3,edge},{0,sh-3,sw,3,edge},{0,0,3,sh,edge},{sw-3,0,3,sh,edge},{3,3,sw-6,4,glow},{3,sh-7,sw-6,4,glow},{3,3,4,sh-6,glow},{sw-7,3,4,sh-6,glow}})do
+     local b=widget("Border",vRoot,r[1],r[2],r[3],r[4]);if r[5] then b:SetBrushColor(r[5]) end;b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+    end
    end
   end
   pcall(function()
-   vRoot.Slot:SetPosition(V2(0,0))
-   vRoot.Slot:SetSize(V2(sw,sh))
+   if useAnchors then
+    vRoot.Slot:SetAnchors(_G.FAnchors(0,0,1,1))
+    vRoot.Slot:SetAlignment(V2(0,0))
+    vRoot.Slot:SetPosition(V2(0,0))
+    vRoot.Slot:SetSize(V2(0,0))
+   else
+    vRoot.Slot:SetPosition(V2(0,0))
+    vRoot.Slot:SetSize(V2(sw,sh))
+   end
    vRoot.Slot:SetZOrder(9350)
    vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
   end)
