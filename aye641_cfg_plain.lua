@@ -3850,15 +3850,11 @@ _G.SaveModSettings = function()
             end
             parts[#parts+1] = "  },\n"
         end
-        local aimSrc = (_G.Aye641AimV3 and _G.Aye641AimV3.Settings) or (_G._SavedAye641Extras and _G._SavedAye641Extras.AimV3)
-        local nfSrc = (_G.Aye641NewFeatures and _G.Aye641NewFeatures.Settings) or (_G._SavedAye641Extras and _G._SavedAye641Extras.NewFeatures)
-        appendSettings("AimV3", aimSrc)
-        appendSettings("NewFeatures", nfSrc)
+        appendSettings("AimV3", _G.Aye641AimV3 and _G.Aye641AimV3.Settings)
+        appendSettings("NewFeatures", _G.Aye641NewFeatures and _G.Aye641NewFeatures.Settings)
         appendSettings("ESPExtras", {
             HideBots = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.HideBots == true) or false,
             GrenadeWarning = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true) or false,
-            LootBox = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.LootBox == true) or false,
-            ESPv2 = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true) or false,
             CounterOpacity = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterOpacity)) or 100,
             CounterScale = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterScale)) or 100,
             LuckyEgg = (_G.LUCKY_EGG_ESP_ON == true)
@@ -3923,14 +3919,6 @@ _G.LoadModSettings = function()
                             if espEx.GrenadeWarning ~= nil then
                                 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
                                 _G.g_vipserver_ESPOptions.GrenadeWarning = (espEx.GrenadeWarning == true)
-                            end
-                            if espEx.LootBox ~= nil then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                                _G.g_vipserver_ESPOptions.LootBox = (espEx.LootBox == true)
-                            end
-                            if espEx.ESPv2 ~= nil then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                                _G.g_vipserver_ESPOptions.ESPv2 = (espEx.ESPv2 == true)
                             end
                             if type(espEx.CounterOpacity) == "number" then
                                 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
@@ -10018,8 +10006,8 @@ F.Error=function(area,err)
     F.Diagnostics.Errors=F.Diagnostics.Errors+1
     F.Diagnostics.LastError=tostring(area)..": "..tostring(err)
 end
-local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter","GrenadeWarning","LootBox","ESPv2"}
-local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,GrenadeWarning=true,LootBox=true,ESPv2=true,HideBots=true}
+local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter"}
+local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,HideBots=true}
 F.Save=function()
     local rows={"return {",
         "  AimEnabled = "..tostring(S.AimEnabled)..",",
@@ -14106,7 +14094,7 @@ local function start()
 end
 
 local registerBeginPlayHook
-local function check(fromEvent)
+local function check()
  if R.stopped or parent[runtimeKey]~=R then return end
  R.checks=(R.checks or 0)+1
  if R.hookPhase~='Registered' and type(registerBeginPlayHook)=='function' then pcall(registerBeginPlayHook) end
@@ -14126,11 +14114,9 @@ local function check(fromEvent)
  elseif R.gates.lobby_or_match then
   stepLayers(os.clock and os.clock() or 0)
  end
- if not fromEvent then
-  local ok,t=pcall(realRequire,'common.time_ticker')
-  if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
-  else report('scheduler','common.time_ticker unavailable') end
- end
+ local ok,t=pcall(realRequire,'common.time_ticker')
+ if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
+ else report('scheduler','common.time_ticker unavailable') end
 end
 registerBeginPlayHook = function()
  if R.hookPhase=='Registered' or R.stopped then return end
@@ -14144,7 +14130,7 @@ registerBeginPlayHook = function()
     if R.stopped or parent[runtimeKey]~=R then return end
     R.epoch=(R.epoch or 1)+1
     R.wakeReason='controller_beginplay'
-    pcall(check,true)
+    pcall(check)
    end)
   end)
   if ok then R.hookPhase='Registered'; return end
