@@ -914,7 +914,7 @@ env.__Aye641Layers=R.GetLayerStatus
 
 local function clearMenu()
  local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
- if ok and defs then R.menuPage=defs.ModMenu;defs.ModMenu=nil end
+ if ok and defs then if defs.ModMenu~=nil then R.menuPage=defs.ModMenu end; defs.ModMenu=nil end
  local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
  if yes and type(catalog)=='table'then for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end end
 end
@@ -926,6 +926,9 @@ local function restoreMenu()
  if yes and type(catalog)=='table'and R.menuPage then
   for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
   catalog[#catalog+1]=R.menuPage
+ end
+ if not R.menuPage and type(env.InitModMenuTab)=='function' then
+  pcall(env.InitModMenuTab)
  end
 end
 
@@ -1331,9 +1334,13 @@ R.RegisterLayer({
 
 R.RegisterLayer({
  name='menu_ui',
- gate='ui_ready',
+ gate='in_match',
  priority=20,
  cooldown=2.0,
+ onEnter=function()
+  restoreMenu()
+  call(env.__Aye641ShowCredits)
+ end,
  onResume=function()
   restoreMenu()
   call(env.__Aye641ShowCredits)
@@ -1346,7 +1353,7 @@ R.RegisterLayer({
 
 R.RegisterLayer({
  name='esp',
- gate='ui_ready',
+ gate='in_match',
  priority=30,
  cooldown=1.0,
  onResume=function(self)
@@ -14651,7 +14658,7 @@ local function check()
  if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
  else report('scheduler','common.time_ticker unavailable') end
 end
-local function registerBeginPlayHook()
+registerBeginPlayHook = function()
  if R.hookPhase=='Registered' or R.stopped then return end
  R.hookAttempts=(R.hookAttempts or 0)+1
  local es=parent.EventSystem
