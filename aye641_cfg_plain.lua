@@ -12607,12 +12607,9 @@ function E.CrosshairTick()
  local vRoot=E.purpleVignette
  if not (S.SmallCrosshair or S.PurpleCrosshair or S.PurpleVignette) then
   if E._chAnyShown then
-   local visCol = UEnums and UEnums.ESlateVisibility and UEnums.ESlateVisibility.Collapsed
-   if visCol then
-    if valid(root) and root.SetWidgetVisibility then pcall(root.SetWidgetVisibility, root, visCol) end
-    if valid(pRoot) and pRoot.SetWidgetVisibility then pcall(pRoot.SetWidgetVisibility, pRoot, visCol) end
-    if valid(vRoot) and vRoot.SetWidgetVisibility then pcall(vRoot.SetWidgetVisibility, vRoot, visCol) end
-   end
+   if valid(root) then pcall(root.SetWidgetVisibility, root, UEnums.ESlateVisibility.Collapsed) end
+   if valid(pRoot) then pcall(pRoot.SetWidgetVisibility, pRoot, UEnums.ESlateVisibility.Collapsed) end
+   if valid(vRoot) then pcall(vRoot.SetWidgetVisibility, vRoot, UEnums.ESlateVisibility.Collapsed) end
    E._chAnyShown = false
   end
   return
@@ -13102,7 +13099,7 @@ local function step()
  end
  checked_NF('Окружение',N.SceneTick)
  if S.NoRecoil then
-  local ok,pawn=false,nil; if GD and type(GD.GetPlayerCharacter)=='function' then ok,pawn=pcall(GD.GetPlayerCharacter) end
+  local ok,pawn=pcall(GD.GetPlayerCharacter)
   if not ok or not valid(pawn)then local got,value=call(E.PC(),'GetPlayerCharacterSafety');pawn=got and value end
   if valid(pawn)then checked_NF('Оружие',E.WeaponTick,pawn)else checked_NF('Восстановление',E.RestoreWeapons)end
  elseif next(originals) then
@@ -14093,11 +14090,10 @@ local function start()
  stepLayers(os.clock and os.clock() or 0)
 end
 
-local registerBeginPlayHook
 local function check()
  if R.stopped or parent[runtimeKey]~=R then return end
  R.checks=(R.checks or 0)+1
- if R.hookPhase~='Registered' and type(registerBeginPlayHook)=='function' then pcall(registerBeginPlayHook) end
+ if R.hookPhase~='Registered' then pcall(registerBeginPlayHook) end
  local world,pc=context()
  if not world or world~=R.world or pc~=R.pc then
   if R.ready then leave() end
@@ -14118,7 +14114,7 @@ local function check()
  if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
  else report('scheduler','common.time_ticker unavailable') end
 end
-registerBeginPlayHook = function()
+local function registerBeginPlayHook()
  if R.hookPhase=='Registered' or R.stopped then return end
  R.hookAttempts=(R.hookAttempts or 0)+1
  local es=parent.EventSystem
