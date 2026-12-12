@@ -17618,20 +17618,25 @@ local function LootBoxScanWorld(now)
     if now < (LootBoxESP.NextScanAt or 0) and now >= (LootBoxESP.NextScanAt or 0) - 5.0 then
         return
     end
-    LootBoxESP.NextScanAt = now + 0.45
+    LootBoxESP.NextScanAt = now + 0.90
     if not LootBoxESP.Classes then
         LootBoxESP.Classes = {}
+        local seenCls = {}
         for _, clsName in ipairs({"PlayerTombBox", "/Script/ShadowTrackerExtra.PlayerTombBox", "STExtraTombBox"}) do
             local ok, cls = pcall(import, clsName)
-            if ok and cls then
+            if ok and cls and not seenCls[cls] then
+                seenCls[cls] = true
                 LootBoxESP.Classes[#LootBoxESP.Classes + 1] = cls
             end
         end
     end
     local world = g_vipserver_ESPWorld()
     if not world then return end
-    local gs = nil
-    pcall(function() gs = import("GameplayStatics") end)
+    local gs = LootBoxESP.GS
+    if not gs then
+        local okGS, mod = pcall(import, "GameplayStatics")
+        if okGS and mod then gs = mod; LootBoxESP.GS = mod end
+    end
     if not gs or type(gs.GetAllActorsOfClass) ~= "function" then return end
     local found, seen = {}, {}
     for _, cls in ipairs(LootBoxESP.Classes) do
@@ -19901,19 +19906,21 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         t = d / bulletSpeed
     end
 
-    -- Distance-based downward recoil compensation relative to the selected bone:
+    -- Distance-based downward compensation relative to the selected bone:
     -- 1) Exposed edge/crown (макушка): zOffset = 0.0 so aim stays above cover
-    -- 2) Close range (<= 60m): slight upward shift (+4.0cm -> 0cm) to hit center of face / forehead instead of neck
-    -- 3) Long range (> 60m): smooth blend into the original ballistic/recoil curve (100% identical at >= 100m)
+    -- 2) 0-20m: -4.0cm -> -2.4cm (preserves center-head hits at close range)
+    -- 3) 20-100m: smooth C0 ramp + mid-range 100m-zero arc compensation (lands on forehead at 30-90m, no jump)
+    -- 4) >=100m: direct ballistic/recoil formula (90.0cm at 100m)
     local distM = distCm / 100.0
     local zOffset = 0.0
     if not isEdgeProbe then
-        if distM <= 60.0 then
-            zOffset = -4.0 * math.max(0.0, 1.0 - distM / 60.0)
+        if distM <= 20.0 then
+            zOffset = -4.0 + (math.max(0.0, distM) / 20.0) * 1.6
+        elseif distM < 100.0 then
+            local u = (distM - 20.0) / 80.0
+            zOffset = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
         else
-            local baseDrop = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
-            local blend = math.min(1.0, (distM - 60.0) / 40.0)
-            zOffset = baseDrop * blend
+            zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
         end
     end
     pz = pz - zOffset
@@ -20759,22 +20766,38 @@ local options={
  Unlock120FPS={{'t.MaxFPS',120,60},{'r.FrameRateLimit',120,60},{'r.Mobile.DesiredMaxFPS',120,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
  BoostFPS={
+  -- Resolution & Scaling (keep crisp native clarity)
   {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
-  {'r.ViewDistanceScale',0.75,1.0},{'r.DynamicLights',0,1},{'r.HZBOcclusion',0,1},
-  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
-  {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.ShadowQuality',0,3},
-  {'r.Shadow.CSM.MaxCascades',0,2},{'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},
-  {'r.LightFunctionQuality',0,1},{'r.RefractionQuality',0,2},{'r.SceneColorFringeQuality',0,1},
-  {'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
-  {'r.DetailMode',0,2},{'r.EnableSSSM',0,1},
+  -- Draw Distance, LOD & Culling
+  {'r.ViewDistanceScale',0.65,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',2.0,1.0},
+  {'r.HLOD',1,1},{'r.DetailMode',0,2},{'r.MipMapLODBias',1,0},
+  -- Shadows & Lighting (heavy GPU savings)
+  {'r.DynamicLights',0,1},{'r.ShadowQuality',0,3},{'r.Shadow.CSM.MaxCascades',0,2},
+  {'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},{'r.Shadow.CSMShadowReceivers',0,1},
+  {'r.AllowLandscapeShadows',0,1},{'r.AllowPointLightCubemapShadows',0,1},
+  {'r.LightFunctionQuality',0,1},{'r.LightShaftQuality',0,1},{'r.ContactShadows',0,1},
+  {'r.Mobile.EnableStaticAndCSMShadowReceivers',0,1},{'r.Mobile.AllowDistanceFieldShadows',0,1},
+  -- Post-Process & Shaders
+  {'r.HZBOcclusion',0,1},{'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
+  {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.RefractionQuality',0,2},
+  {'r.SceneColorFringeQuality',0,1},{'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
+  {'r.EnableSSSM',0,1},{'r.SubsurfaceScattering',0,1},{'r.SSS.Scale',0,1},
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
-  {'r.MaxAnisotropy',0,4},
-  {'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
-  {'r.DecalCullDistanceScale',0.2,1.0},{'r.TranslucencyLightingVolumeDim',1,64},
-  {'r.SSR.Quality',0,2},
-  {'r.MaterialQualityLevel',0,1},{'r.Tonemapper.Sharpen',0,0},
-  {'r.EmitterSpawnRateScale',0.25,1.0},{'r.ParticleLODBias',2,0},
-  {'r.DecalLifetimeScale',0.2,1.0},{'fx.MaxCPUParticlesPerEmitter',50,1000}
+  {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},{'r.MaterialQualityLevel',0,1},
+  {'r.ClearCoatNormal',0,1},{'r.SeparateTranslucency',0,1},{'r.TranslucencyLightingVolumeDim',1,64},
+  {'r.Tonemapper.Sharpen',0,0},{'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
+  {'r.EyeAdaptationQuality',0,2},{'r.FastBlurThreshold',0,7},
+  {'r.Mobile.DisableVertexFog',1,0},{'r.Mobile.AllowDitheredLODTransition',0,1},
+  -- Particles & Decals
+  {'r.EmitterSpawnRateScale',0.15,1.0},{'r.ParticleLODBias',2,0},{'r.ParticleLightQuality',0,2},
+  {'fx.MaxCPUParticlesPerEmitter',35,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',25,1000},{'fx.Niagara.QualityLevel',0,2},
+  {'r.DecalCullDistanceScale',0.1,1.0},{'r.DecalLifetimeScale',0.1,1.0},
+  -- Frame Pacing, Threading, Streaming & GC (stutter elimination)
+  {'r.OneFrameThreadLag',0,1},{'r.FinishCurrentFrame',0,0},{'r.GTSyncType',1,0},
+  {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1},
+  {'r.Streaming.PoolSize',400,600},{'r.Streaming.LimitPoolSizeToVRAM',1,1},{'r.Streaming.FramesForFullUpdate',5,5},
+  {'s.AsyncLoadingThreadEnabled',1,1},{'s.AsyncLoadingTimeLimit',2.0,5.0},{'s.LevelStreamingActorsUpdateTimeLimit',2.0,5.0},
+  {'gc.TimeBetweenPurgingPendingKillObjects',30,60},{'gc.NumRetriesBeforeForcingGC',5,10}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
@@ -20918,9 +20941,24 @@ function E.OptimizationTick()
  end
  if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 8.0) then
   nextBoostAssert = nowOpt + 4.0
+  local okK, kLib = pcall(import, 'KismetSystemLibrary')
   for _,command in ipairs(options.BoostFPS) do
-   pcall(console, command[1], command[2])
+   local cName, cVal = command[1], command[2]
+   local needSend = true
+   if okK and kLib then
+    local okGet, curVal = pcall(function() return kLib.GetConsoleVariableFloatValue(cName) end)
+    if not okGet or type(curVal) ~= 'number' then
+     okGet, curVal = pcall(function() return kLib.GetConsoleVariableIntValue(cName) end)
+    end
+    if okGet and type(curVal) == 'number' and curVal == curVal and math.abs(curVal - cVal) < 0.001 then
+     needSend = false
+    end
+   end
+   if needSend then
+    pcall(console, cName, cVal)
+   end
   end
+  pcall(collectgarbage, 'step', 64)
  end
  local label=_G.Aye641OptimizationStatusLabel
  if valid(label)and(changed or E.optimizationLabel~=label)then call(label,'SetText',E.OptimizationStatus or'Все настройки выключены');E.optimizationLabel=label end
@@ -20966,7 +21004,7 @@ function N.SceneTick()
   pcall(function()
    local gs = N._cachedGS or import('GameplayStatics'); N._cachedGS = gs
    local w = slua and slua.getWorld and slua.getWorld()
-   local cls = import('PostProcessVolume')
+   local cls = N._cachedPPV or import('PostProcessVolume'); N._cachedPPV = cls
    if gs and w and cls then
     local out = slua.Array(UEnums.EPropertyClass.Object, cls)
     local res = gs.GetAllActorsOfClass(w, cls, out)
@@ -20992,9 +21030,10 @@ function N.SceneTick()
    local gs = N._cachedGS or import('GameplayStatics'); N._cachedGS = gs
    local w = slua and slua.getWorld and slua.getWorld()
    if not (gs and w) then return end
+   N._cachedClsMap = N._cachedClsMap or {}
    for _, clsName in ipairs({'ExponentialHeightFog', 'PostProcessVolume'}) do
     pcall(function()
-     local cls = import(clsName)
+     local cls = N._cachedClsMap[clsName] or import(clsName); N._cachedClsMap[clsName] = cls
      if cls then
       local out = slua.Array(UEnums.EPropertyClass.Object, cls)
       local res = gs.GetAllActorsOfClass(w, cls, out)
@@ -21007,8 +21046,9 @@ function N.SceneTick()
    end
   end)
  end
+ if not(S.NoSmoke or S.NoRadiation or S.BlackSky or S.NoTrees) then sceneQueue=nil;return end
  if not sceneQueue or sceneCursor>#sceneQueue then
-  if now<nextSceneScan then return end;nextSceneScan=now+10
+  if now<nextSceneScan then return end;nextSceneScan=now+15
   local ok,objects=pcall(function()
    local cls=N._cachedActorCls or import('Actor'); N._cachedActorCls=cls
    local gs=N._cachedGS or import('GameplayStatics'); N._cachedGS=gs
@@ -21019,7 +21059,7 @@ function N.SceneTick()
   if not ok then N.LastSceneError='API объектов окружения недоступен';return end
   sceneQueue=each(objects);sceneCursor=1
  end
- local stop=math.min(#sceneQueue,sceneCursor+63)
+ local stop=math.min(#sceneQueue,sceneCursor+23)
  for i=sceneCursor,stop do
   local actor=sceneQueue[i];local ok,name=call(actor,'GetName')
   if ok and valid(actor)then
