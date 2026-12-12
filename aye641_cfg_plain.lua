@@ -1618,9 +1618,7 @@ local function InstallMD5Bypass()
     end
 
     local criticalModules = {
-        "CreativeModeBlueprintLibrary", "STExtraBlueprintFunctionLibrary",
-        "FFileHelper", "GameplayData", "AvatarUtils", "TssSdk",
-        "slua.loader", "slua.serialize"
+        "AvatarUtils", "TssSdk", "slua.loader", "slua.serialize"
     }
     for _, name in ipairs(criticalModules) do
         pcall(function()
@@ -1671,9 +1669,6 @@ local function InstallMD5Bypass()
             for _, sn in ipairs(checkers) do
                 local okSub, sub = pcall(SubsystemMgr.Get, SubsystemMgr, sn)
                 if okSub and type(sub) == "table" then
-                    for k, v in pairs(sub) do
-                        if type(v) == "function" then sub[k] = nop end
-                    end
                     sub.StartCheck = nop
                     sub.ReportAbnormalFile = nop
                 end
@@ -12196,41 +12191,29 @@ local options={
  Unlock165FPS={{'t.MaxFPS',165,60},{'r.FrameRateLimit',165,60},{'r.Mobile.DesiredMaxFPS',165,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
  BoostFPS={
-  -- Resolution & Scaling (keep crisp native clarity)
-  {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
-  -- Draw Distance, LOD & Culling
-  {'r.ViewDistanceScale',0.80,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',1.6,1.0},
-  {'r.HLOD',1,1},{'r.DetailMode',0,2},{'r.MipMapLODBias',1,0},
-  -- Shadows & Lighting (heavy GPU savings)
+  -- Shadows & Lighting (safe GPU savings, zero effect on level streaming or collision)
   {'r.DynamicLights',0,1},{'r.ShadowQuality',0,3},{'r.Shadow.CSM.MaxCascades',0,2},
   {'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},{'r.Shadow.CSMShadowReceivers',0,1},
   {'r.AllowLandscapeShadows',0,1},{'r.AllowPointLightCubemapShadows',0,1},
   {'r.LightFunctionQuality',0,1},{'r.LightShaftQuality',0,1},{'r.ContactShadows',0,1},
   {'r.Mobile.EnableStaticAndCSMShadowReceivers',0,1},{'r.Mobile.AllowDistanceFieldShadows',0,1},
-  -- Post-Process & Shaders
-  {'r.HZBOcclusion',0,1},{'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
+  {'r.Mobile.EnablePointLightShadow',0,1},{'r.Mobile.EnableVertexPointLight',0,1},
+  -- Post-Process (safe GPU savings, keeps meshes/textures/shaders intact)
+  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
   {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.RefractionQuality',0,2},
   {'r.SceneColorFringeQuality',0,1},{'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
   {'r.EnableSSSM',0,1},{'r.SubsurfaceScattering',0,1},{'r.SSS.Scale',0,1},
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
-  {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},{'r.MaterialQualityLevel',0,1},
+  {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},
   {'r.ClearCoatNormal',0,1},{'r.SeparateTranslucency',0,1},{'r.TranslucencyLightingVolumeDim',1,64},
-  {'r.Tonemapper.Sharpen',0,0},{'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
+  {'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
   {'r.EyeAdaptationQuality',0,2},{'r.FastBlurThreshold',0,7},
-  {'r.Mobile.DisableVertexFog',1,0},{'r.Mobile.AllowDitheredLODTransition',0,1},
-  {'r.Mobile.EnablePointLightShadow',0,1},{'r.Mobile.EnableVertexPointLight',0,1},
-  {'r.Mobile.ForwardPlusLighting',0,1},{'fx.ParticleCollisionInCar',0,1},
-  {'a.parachute.wind',0,1},{'r.Gc.OpenCheck',0,1},
+  {'r.Mobile.DisableVertexFog',1,0},
   -- Particles & Decals
-  {'r.EmitterSpawnRateScale',0.15,1.0},{'r.ParticleLODBias',2,0},{'r.ParticleLightQuality',0,2},
-  {'fx.MaxCPUParticlesPerEmitter',35,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',25,1000},{'fx.Niagara.QualityLevel',0,2},
-  {'r.DecalCullDistanceScale',0.1,1.0},{'r.DecalLifetimeScale',0.1,1.0},
-  -- Frame Pacing, Threading, Streaming & GC (stutter elimination)
-  {'r.OneFrameThreadLag',0,1},{'r.FinishCurrentFrame',0,0},{'r.GTSyncType',1,0},
-  {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1},
-  {'r.Streaming.PoolSize',600,600},{'r.Streaming.LimitPoolSizeToVRAM',1,1},{'r.Streaming.FramesForFullUpdate',5,5},
-  {'s.AsyncLoadingThreadEnabled',1,1},{'s.AsyncLoadingTimeLimit',8.0,5.0},{'s.LevelStreamingActorsUpdateTimeLimit',5.0,5.0},
-  {'gc.TimeBetweenPurgingPendingKillObjects',30,60},{'gc.NumRetriesBeforeForcingGC',5,10}
+  {'r.EmitterSpawnRateScale',0.25,1.0},{'r.ParticleLODBias',1,0},{'r.ParticleLightQuality',0,2},
+  {'fx.MaxCPUParticlesPerEmitter',50,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',40,1000},{'fx.Niagara.QualityLevel',0,2},
+  {'fx.ParticleCollisionInCar',0,1},{'a.parachute.wind',0,1},
+  {'r.DecalCullDistanceScale',0.25,1.0},{'r.DecalLifetimeScale',0.25,1.0}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
@@ -12374,7 +12357,7 @@ function E.OptimizationTick()
   end
  end
  if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 8.0) then
-  nextBoostAssert = nowOpt + 4.0
+  nextBoostAssert = nowOpt + 12.0
   local okK, kLib = pcall(import, 'KismetSystemLibrary')
   for _,command in ipairs(options.BoostFPS) do
    local cName, cVal = command[1], command[2]
