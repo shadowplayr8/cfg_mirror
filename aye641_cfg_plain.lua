@@ -1590,6 +1590,219 @@ local function InstallDeviceBanBypass()
 end
 
 -- ========================================================================
+-- ========================================================================
+-- ⚡ 4B. EXTENDED MD5 / HIGGS / SUBSYSTEM BYPASS (MERGED FROM XERY92)
+-- ========================================================================
+local function InstallMD5Bypass()
+    if _G.__MD5_BYPASS_LOADED then return end
+    local FAKE_MD5 = "7b1c7b5608da3083097816106fc331f9"
+    local function returnFakeMD5() return FAKE_MD5 end
+    local function returnTrue() return true end
+    local function nop() end
+
+    local function patchFunctionsInTable(tbl)
+        if type(tbl) ~= "table" then return end
+        pcall(function()
+            for k, v in pairs(tbl) do
+                if type(v) == "function" then
+                    local lk = tostring(k):lower()
+                    if lk:match("md5") or lk:match("hash") or lk:match("crc") or
+                       lk:match("sha1") or lk:match("sha256") or lk:match("sha512") or
+                       lk:match("integrity") or lk:match("signature") or
+                       lk:match("verifyfile") or lk:match("checkfile") then
+                        tbl[k] = lk:match("md5") and returnFakeMD5 or returnTrue
+                    end
+                end
+            end
+        end)
+    end
+
+    local criticalModules = {
+        "CreativeModeBlueprintLibrary", "STExtraBlueprintFunctionLibrary",
+        "FFileHelper", "GameplayData", "AvatarUtils", "TssSdk",
+        "slua.loader", "slua.serialize"
+    }
+    for _, name in ipairs(criticalModules) do
+        pcall(function()
+            local mod = package.loaded[name] or _G[name]
+            if mod then patchFunctionsInTable(mod) end
+        end)
+    end
+
+    local globalHooks = {
+        "MD5Hash", "CRC32", "SHA1", "SHA256", "HMAC",
+        "CheckFileIntegrity", "VerifySignature", "FileMismatchReport",
+        "OnFileCorrupted", "slua_verify", "check_slua_integrity",
+        "GetMD5", "ComputeMD5", "VerifyFileIntegrity",
+        "CheckMD5", "CheckFileMD5", "GetFileMD5"
+    }
+    for _, fn in ipairs(globalHooks) do
+        if _G[fn] and type(_G[fn]) == "function" then
+            _G[fn] = (fn:lower():match("md5") or fn:lower():match("hash")) and returnFakeMD5 or returnTrue
+        end
+    end
+
+    if io and type(io.open) == "function" then
+        local orig_io_open = io.open
+        io.open = function(pathArg, mode)
+            if type(pathArg) == "string" and pathArg:lower():match("md5") then
+                if mode and (mode == "w" or mode == "a" or mode == "w+" or mode == "a+") then
+                    return nil, "Blocked by HyperMD5"
+                end
+            end
+            return orig_io_open(pathArg, mode)
+        end
+    end
+
+    if _G.TssSdk then
+        _G.TssSdk.GetFileMD5 = returnFakeMD5
+        _G.TssSdk.VerifyFileSignature = returnTrue
+        local oldRecv = _G.TssSdk.OnRecvData
+        _G.TssSdk.OnRecvData = function(data)
+            if type(data) == "string" and data:lower():match("md5") then return end
+            if oldRecv then return oldRecv(data) end
+        end
+    end
+
+    pcall(function()
+        local okSM, SubsystemMgr = pcall(require, "GameLua.GameCore.Module.Subsystem.SubsystemMgr")
+        if okSM and SubsystemMgr and type(SubsystemMgr.Get) == "function" then
+            local checkers = {"FileCheckSubsystem", "AssetCheckSubsystem", "IntegrityCheckSubsystem", "PakCheckSubsystem"}
+            for _, sn in ipairs(checkers) do
+                local okSub, sub = pcall(SubsystemMgr.Get, SubsystemMgr, sn)
+                if okSub and type(sub) == "table" then
+                    for k, v in pairs(sub) do
+                        if type(v) == "function" then sub[k] = nop end
+                    end
+                    sub.StartCheck = nop
+                    sub.ReportAbnormalFile = nop
+                end
+            end
+        end
+    end)
+
+    _G.__MD5_BYPASS_LOADED = true
+end
+
+local function InstallHiggsBypass()
+    if _G.__HIGGS_BYPASS_LOADED then return end
+    local function nop() end
+
+    pcall(function()
+        local okH, Higgs = pcall(require, "GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent")
+        if okH and Higgs then
+            local origInit = Higgs.Initialize or Higgs.ctor
+            if origInit then
+                Higgs.Initialize = function(self, ...)
+                    self.bMHActive = false
+                    self.bCallPreReplication = false
+                    return origInit(self, ...)
+                end
+            else
+                rawset(Higgs, "bMHActive", false)
+                rawset(Higgs, "bCallPreReplication", false)
+            end
+        end
+    end)
+
+    local function poison_class(cls)
+        if type(cls) ~= "table" then return end
+        local mt = {
+            __index = function() return nop end,
+            __newindex = function() end,
+            __call = nop,
+        }
+        pcall(setmetatable, cls, mt)
+        rawset(cls, "bMHActive", false)
+        rawset(cls, "bCallPreReplication", false)
+        rawset(cls, "BlackList", {})
+    end
+
+    pcall(function()
+        local avc = _G.AvatarCheckCallback
+        if type(avc) == "table" then poison_class(avc) end
+    end)
+    if type(_G.GameSafeCallbacks) == "table" then poison_class(_G.GameSafeCallbacks) end
+    _G.BlackList = {}
+    _G.__HIGGS_BYPASS_LOADED = true
+end
+
+local function InstallXeryExtendedBypass()
+    if _G.__XERY_EXT_BYPASS_LOADED then return end
+    local function returnTrue() return true end
+    local function returnFalse() return false end
+    local function nop() end
+
+    pcall(function()
+        if slua and slua.getSignature then
+            function slua.getSignature() return 3735928559 end
+        end
+        local loader = rawget(_G, "slua_loader")
+        if type(loader) == "table" then
+            loader.verifyBytecode = returnTrue
+            loader.checkIntegrity = returnTrue
+            if loader.disableSignatureCheck ~= nil then
+                loader.disableSignatureCheck = returnTrue
+            end
+        end
+        if type(package.loaded["slua.serialize"]) == "table" then
+            package.loaded["slua.serialize"].check = returnTrue
+            package.loaded["slua.serialize"].verify = returnTrue
+        end
+    end)
+
+    pcall(function()
+        local okK, KSL = pcall(import, "KismetSystemLibrary")
+        local w = slua and slua.getWorld and slua.getWorld() or nil
+        if okK and KSL and KSL.ExecuteConsoleCommand then
+            pcall(KSL.ExecuteConsoleCommand, w, "pak.DisablePakSignatureCheck 1")
+            pcall(KSL.ExecuteConsoleCommand, w, "pakchunk.EnableSignatureCheck 0")
+            pcall(KSL.ExecuteConsoleCommand, w, "s.VerifyPak 0")
+        end
+    end)
+
+    pcall(function()
+        local safeStation = _G.SafeStation or package.loaded["client.slua.logic.security.safe_station"]
+        if type(safeStation) == "table" then
+            safeStation.UploadVideoEvidence = nop
+            safeStation.ReportPlayerBehavior = nop
+        end
+        local emuScanner = _G.EmulatorScanner or package.loaded["client.slua.logic.security.emulator_scanner"]
+        if type(emuScanner) == "table" then
+            emuScanner.StartScan = nop
+            emuScanner.GetScanResult = returnFalse
+            emuScanner.ReportScanResult = nop
+        end
+        local dsMonitor = _G.DSMonitor or package.loaded["GameLua.Mod.BaseMod.DS.Security.DSMonitor"]
+        if type(dsMonitor) == "table" then
+            dsMonitor.OnRecordMsg = nop
+            dsMonitor.OnReportMsg = nop
+        end
+        local homeAudit = _G.HomeAudit or package.loaded["client.slua.logic.home.logic_home_audit"]
+        if type(homeAudit) == "table" then
+            homeAudit.SendAuditState = nop
+            homeAudit.ReportAuditResult = nop
+        end
+        local homeReport = package.loaded["client.slua.logic.home.logic_home_report"]
+        if type(homeReport) == "table" then
+            homeReport.ShowInGameReportUI = nop
+            homeReport.SendReport = nop
+            homeReport.ReportHomeData = nop
+            homeReport.ReportHomeVisitor = nop
+        end
+        local gemReport = package.loaded["client.logic.store.gem_report_utils"]
+        if type(gemReport) == "table" then
+            gemReport.ReportGemData = nop
+            gemReport.ReportGemPurchase = nop
+        end
+        if type(_G.UnrealEngine) == "table" and _G.UnrealEngine.CrashContext then
+            _G.UnrealEngine.CrashContext = { SetCrashContext = nop, ReportCrash = nop, AddCrashData = nop }
+        end
+    end)
+
+    _G.__XERY_EXT_BYPASS_LOADED = true
+end
+
 -- ⚡ 5. SECURITY SUBSYSTEM, REQUIRE, CALLBACKS, RPC & IO SANITIZER (GL 64-BIT)
 -- ========================================================================
 local function InstallUnifiedSecurityBypass()
@@ -2995,6 +3208,9 @@ _G.WHABypass = {
         InstallDeviceBanBypass()
         InstallSafeFeatureGuards()
         InstallUnifiedSecurityBypass()
+        InstallMD5Bypass()
+        InstallHiggsBypass()
+        InstallXeryExtendedBypass()
         if _G.Aye641EnableAggressiveBypasses == true then
             InstallZaletikMagicBypass()
             InstallLakichMergedWatcher()
@@ -17600,6 +17816,11 @@ local function LootBoxResetWidgets()
         end
     end
 end
+local function LootBoxResetWorldState()
+    LootBoxESP.CachedBoxes = {}
+    LootBoxESP.NextScanAt = -999.0
+    LootBoxResetWidgets()
+end
 g_vipserver_ShotESP.ResetLootBox = LootBoxResetWidgets
 
 local function LootBoxEnsureItem(idx, canvas)
@@ -17642,29 +17863,48 @@ local function LootBoxScanWorld(now)
     if not LootBoxESP.Classes then
         LootBoxESP.Classes = {}
         local seenCls = {}
-        for _, clsName in ipairs({"PlayerTombBox", "/Script/ShadowTrackerExtra.PlayerTombBox", "STExtraTombBox"}) do
+        for _, clsName in ipairs({"PlayerTombBox", "/Script/ShadowTrackerExtra.PlayerTombBox", "STExtraTombBox", "PlayerDeadInventoryBox"}) do
             local ok, cls = pcall(import, clsName)
             if ok and cls and not seenCls[cls] then
                 seenCls[cls] = true
-                LootBoxESP.Classes[#LootBoxESP.Classes + 1] = cls
+                local arr = nil
+                pcall(function() arr = slua.Array(UEnums.EPropertyClass.Object, cls) end)
+                if not arr then
+                    pcall(function() arr = slua.Array(cls) end)
+                end
+                LootBoxESP.Classes[#LootBoxESP.Classes + 1] = { Class = cls, Array = arr }
             end
         end
     end
     local world = g_vipserver_ESPWorld()
-    if not world then return end
     local gs = LootBoxESP.GS
     if not gs then
         local okGS, mod = pcall(import, "GameplayStatics")
         if okGS and mod then gs = mod; LootBoxESP.GS = mod end
     end
-    if not gs or type(gs.GetAllActorsOfClass) ~= "function" then return end
+    local canGameFast = Game and type(Game.GetActorsByClass) == "function"
+    local canGS = gs and type(gs.GetAllActorsOfClass) == "function" and world
+    if not canGameFast and not canGS then return end
+
     local found, seen = {}, {}
-    for _, cls in ipairs(LootBoxESP.Classes) do
-        local ok, actors = pcall(gs.GetAllActorsOfClass, world, cls)
-        if not ok or not actors then
-            ok, actors = pcall(gs.GetAllActorsOfClass, gs, world, cls)
+    for _, entry in ipairs(LootBoxESP.Classes) do
+        local actors = nil
+        if canGameFast then
+            local okG, resG = pcall(Game.GetActorsByClass, Game, entry.Class)
+            if okG and resG then actors = resG end
         end
-        if ok and actors then
+        if not actors and canGS and entry.Array then
+            local ok, res = pcall(gs.GetAllActorsOfClass, world, entry.Class, entry.Array)
+            if ok and res then
+                actors = res
+            elseif ok then
+                actors = entry.Array
+            else
+                ok, res = pcall(gs.GetAllActorsOfClass, gs, world, entry.Class, entry.Array)
+                if ok then actors = res or entry.Array end
+            end
+        end
+        if actors then
             local count = 0
             pcall(function()
                 count = type(actors.Num) == "function" and actors:Num() or #actors
@@ -17672,7 +17912,7 @@ local function LootBoxScanWorld(now)
             count = math.min(tonumber(count) or 0, 128)
             for i = 1, count do
                 local a = nil
-                pcall(function() a = actors[i] or (type(actors.Get) == "function" and actors:Get(i - 1)) end)
+                pcall(function() a = (type(actors.Get) == "function" and actors:Get(i - 1)) or actors[i] end)
                 if g_vipserver_ESPValid(a) and not seen[a] then
                     seen[a] = true
                     found[#found + 1] = a
@@ -17724,10 +17964,7 @@ local function LootBoxUpdate(pc, me, myLoc, canvas, now)
             if pk ~= nil and ESPShared.PlayerIsBotCache and ESPShared.PlayerIsBotCache[tostring(pk)] == true then
                 isReal = false; return
             end
-            local uid = box.PlayerUID or box.UID
-            if uid ~= nil and tonumber(uid) == 0 then
-                isReal = false; return
-            end
+
         end)
         return isReal
     end
@@ -17840,6 +18077,7 @@ local function g_vipserver_ESPUpdate()
     if world ~= g_vipserver_ShotESP.LastWorld then
         g_vipserver_ESPResetWidgets()
         GrenadeResetWorldState()
+        LootBoxResetWorldState()
         _G.AimTouchVisCache = {}
         if _G.Aye641AimV3 then
             _G.Aye641AimV3.VisibilityCache = {}
@@ -20837,6 +21075,9 @@ local options={
   {'r.Tonemapper.Sharpen',0,0},{'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
   {'r.EyeAdaptationQuality',0,2},{'r.FastBlurThreshold',0,7},
   {'r.Mobile.DisableVertexFog',1,0},{'r.Mobile.AllowDitheredLODTransition',0,1},
+  {'r.Mobile.EnablePointLightShadow',0,1},{'r.Mobile.EnableVertexPointLight',0,1},
+  {'r.Mobile.ForwardPlusLighting',0,1},{'fx.ParticleCollisionInCar',0,1},
+  {'a.parachute.wind',0,1},{'r.Gc.OpenCheck',0,1},
   -- Particles & Decals
   {'r.EmitterSpawnRateScale',0.15,1.0},{'r.ParticleLODBias',2,0},{'r.ParticleLightQuality',0,2},
   {'fx.MaxCPUParticlesPerEmitter',35,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',25,1000},{'fx.Niagara.QualityLevel',0,2},
@@ -20850,7 +21091,7 @@ local options={
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
- NoGrass={{'grass.DensityScale',0,1},{'grass.DiscardDataOnLoad',1,0}},
+ NoGrass={{'grass.Enable',0,1},{'grass.DensityScale',0,1},{'grass.DiscardDataOnLoad',1,0}},
  NoTrees={{'foliage.DensityScale',0,1},{'r.Foliage.DensityScale',0,1},{'foliage.MinimumScreenSize',10000,0.0001},{'r.DisableTreeRender',1,0}},
  BlackSky={{'r.CylinderMaxDrawHeight',9999,0}},
 }
