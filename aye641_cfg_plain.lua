@@ -446,7 +446,7 @@ do
 local parent=_G
 local runtimeKey='Aye641SafeMatch'
 if not parent[runtimeKey] then
-local R={version=18,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},stable=0,gen=1};parent[runtimeKey]=R
+local R={version=18,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},stable=0,gen=1,stopGen=1};parent[runtimeKey]=R
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
@@ -703,18 +703,19 @@ env.__Aye641NewObject=newObject
 
 local tickerProxy=nil
 local function guarded(callback,once)
- local myGen=R.gen
- return function(...)
-  if R.stopped or myGen~=R.gen then return end
+ local myStopGen=R.stopGen
+ local function wrapped(...)
+  if R.stopped or myStopGen~=R.stopGen then return end
   if active()then return callback(...)end
-  if once and ticker and ticker.AddTimerOnce and myGen==R.gen and not R.stopped then
+  if once and ticker and ticker.AddTimerOnce and myStopGen==R.stopGen and not R.stopped then
    local args=pack(...)
    ticker.AddTimerOnce(.5,function()
-    if R.stopped or myGen~=R.gen then return end
-    return guarded(callback,true)(unpack(args,1,args.n))
+    if R.stopped or myStopGen~=R.stopGen then return end
+    return wrapped(unpack(args,1,args.n))
    end)
   end
  end
+ return wrapped
 end
 env.require=function(name)
  local req=type(parent.require)=='function' and parent.require or realRequire
@@ -767,6 +768,9 @@ local function leave()
  R.ready=false;R.phase='lobby';R.gen=R.gen+1;saved={}
  freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
+ if env.SpeedHackState then env.SpeedHackState.timer=nil;env.SpeedHackState.currentChar=nil;env.SpeedHackState.active=false end
+ env.LUCKY_EGG_TIMER=nil;parent.LUCKY_EGG_TIMER=nil
+ env.__Aye641FPSWidget=nil;parent.__Aye641FPSWidget=nil
  local f=env.LunarFeatures
  if f then
   freeze(f.Settings)
@@ -801,12 +805,17 @@ local function resume()
   catalog[#catalog+1]=R.menuPage
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
+ if env.MemoryConfig and env.MemoryConfig.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
+ call(env.ApplyProIpadView)
+ call(env.__Aye641ResumeNewFeatures)
+ call(env.g_vipserver_VIPShotESPForceRefresh)
+ call(env.Aye641GearHideTick)
  call(env.__Aye641ShowCredits)
 end
 function R.Stop()
  if R.stopped then return end
  if R.ready then pcall(leave) else cleanupWidgets() end
- R.stopped=true;R.ready=false;R.gen=R.gen+1
+ R.stopped=true;R.ready=false;R.gen=R.gen+1;R.stopGen=(R.stopGen or 1)+1
  for _,h in ipairs(R.hooks) do
   if h.target and h.target[h.key]==h.wrapper then h.target[h.key]=h.original end
   if h.target and h.flag then h.target[h.flag]=nil end
@@ -12519,7 +12528,10 @@ function N.Set(key,value)
  if key=='Unlock165FPS'or key=='BoostFPS'or key=='RemoveFog'or key=='NoSmoke'or key=='NoRadiation'or key=='NoGrass'or key=='NoTrees'or key=='BlackSky'then pcall(E.OptimizationTick)end
  if key=='PurpleRadiation' and S.PurpleRadiation and S.NoRadiation then S.NoRadiation=false; pcall(E.OptimizationTick) end
  if key=='PurpleRadiation' and not S.PurpleRadiation and type(_G.Aye641RestoreRadiationTint)=='function' then pcall(_G.Aye641RestoreRadiationTint) end
- if key=='FPSPingHUD' and not S.FPSPingHUD and _G.__Aye641FPSWidget then pcall(function() _G.__Aye641FPSWidget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end
+ if key=='FPSPingHUD' then
+  if S.FPSPingHUD and type(_G.Aye641TickFPSHUD)=='function' then pcall(_G.Aye641TickFPSHUD)
+  elseif not S.FPSPingHUD and _G.__Aye641FPSWidget then pcall(function() _G.__Aye641FPSWidget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end
+ end
  if key=='NoRecoil'or key=='SmallCrosshair'then
   local ok,pawn=pcall(function()return GD.GetPlayerCharacter()end)
   if not ok or not valid(pawn)then local got,value=call(E.PC(),'GetPlayerCharacterSafety');pawn=got and value end
@@ -12559,6 +12571,16 @@ local function step()
  if valid(pawn)then checked('Оружие',E.WeaponTick,pawn);checked('Прицел',E.CrosshairTick);checked('Окружение',N.SceneTick)else checked('Восстановление',E.RestoreWeapons)end
  local anyActive = S.Unlock165FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.PurpleCrosshair or S.PurpleVignette or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
  local t=require('common.time_ticker');if t and t.AddTimerOnce then t.AddTimerOnce(anyActive and .1 or .5,step)end
+end
+_G.__Aye641ResumeNewFeatures = function()
+ nextFpsAssert = 0
+ nextBoostAssert = 0
+ nextSceneScan = 0
+ sceneQueue = nil
+ pcall(E.OptimizationTick)
+ pcall(E.CrosshairTick)
+ pcall(N.SceneTick)
+ if S.FPSPingHUD and type(_G.Aye641TickFPSHUD) == 'function' then pcall(_G.Aye641TickFPSHUD) end
 end
 step()
 -- SKINMODE Extras: Floating FPS HUD (UIContainers.Top), Purple Radiation, Collection Hall, Special Garage
