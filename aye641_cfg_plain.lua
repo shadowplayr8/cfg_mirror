@@ -5265,12 +5265,14 @@ end
     -- CHẶN HIGGSBOSON THEO THỜI GIAN THỰC LÀM AN TOÀN TUYỆT ĐỐI MÀ KHÔNG GÂY VĂNG GAME
     if not _G.__Aye641NextHiggsAt or bpWatchNow >= _G.__Aye641NextHiggsAt or (_G.__Aye641NextHiggsAt - bpWatchNow) > 2.0 then
         _G.__Aye641NextHiggsAt = bpWatchNow + 1.0
-        if Valid(pc) then
-            local hb = pc.HiggsBoson
-            if hb then hb.bMHActive = false; hb.bCallPreReplication = false end
-            local hbc = pc.HiggsBosonComponent
-            if hbc then hbc.bMHActive = false; hbc.bCallPreReplication = false end
-        end
+        pcall(function()
+            if Valid(pc) then
+                local hb = pc.HiggsBoson
+                if hb then hb.bMHActive = false; hb.bCallPreReplication = false end
+                local hbc = pc.HiggsBosonComponent
+                if hbc then hbc.bMHActive = false; hbc.bCallPreReplication = false end
+            end
+        end)
     end
 
 end
@@ -14104,7 +14106,7 @@ local function start()
 end
 
 local registerBeginPlayHook
-local function check()
+local function check(fromEvent)
  if R.stopped or parent[runtimeKey]~=R then return end
  R.checks=(R.checks or 0)+1
  if R.hookPhase~='Registered' and type(registerBeginPlayHook)=='function' then pcall(registerBeginPlayHook) end
@@ -14124,9 +14126,11 @@ local function check()
  elseif R.gates.lobby_or_match then
   stepLayers(os.clock and os.clock() or 0)
  end
- local ok,t=pcall(realRequire,'common.time_ticker')
- if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
- else report('scheduler','common.time_ticker unavailable') end
+ if not fromEvent then
+  local ok,t=pcall(realRequire,'common.time_ticker')
+  if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
+  else report('scheduler','common.time_ticker unavailable') end
+ end
 end
 registerBeginPlayHook = function()
  if R.hookPhase=='Registered' or R.stopped then return end
@@ -14140,7 +14144,7 @@ registerBeginPlayHook = function()
     if R.stopped or parent[runtimeKey]~=R then return end
     R.epoch=(R.epoch or 1)+1
     R.wakeReason='controller_beginplay'
-    pcall(check)
+    pcall(check,true)
    end)
   end)
   if ok then R.hookPhase='Registered'; return end
