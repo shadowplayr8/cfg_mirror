@@ -709,7 +709,7 @@ local function guarded(callback,once)
   if active()then return callback(...)end
   if once and ticker and ticker.AddTimerOnce and myStopGen==R.stopGen and not R.stopped then
    local args=pack(...)
-   ticker.AddTimerOnce(.5,function()
+   ticker.AddTimerOnce(1.5,function()
     if R.stopped or myStopGen~=R.stopGen then return end
     return wrapped(unpack(args,1,args.n))
    end)
@@ -756,7 +756,7 @@ local function freeze(config)
 end
 local function clearMenu()
  local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
- if ok and defs then R.menuPage=defs.ModMenu;defs.ModMenu=nil end
+ if ok and defs then if defs.ModMenu~=nil then R.menuPage=defs.ModMenu end; defs.ModMenu=nil end
  local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
  if yes and type(catalog)=='table'then for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end end
 end
@@ -803,6 +803,9 @@ local function resume()
  if yes and type(catalog)=='table'and R.menuPage then
   for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
   catalog[#catalog+1]=R.menuPage
+ elseif not R.menuPage and type(env.InitModMenuTab)=='function' then
+  env.ModMenuInitialized=false
+  pcall(env.InitModMenuTab)
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
  if env.MemoryConfig and env.MemoryConfig.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
@@ -1865,43 +1868,78 @@ local function activate_material_evasion()
             UMaterial.GetMaterialHash = function() return "FAKE_HASH" end
             UMaterial.VerifyMaterial = function() return true end
         end
+        local function inMatchNow()
+            return type(_G.__Aye641MatchActive) == "function" and _G.__Aye641MatchActive()
+        end
         if UMaterialInstance then
+            local oldBase = UMaterialInstance.GetBaseMaterial
             UMaterialInstance.GetDisableDepthTest = function() return false end
             UMaterialInstance.GetBlendMode = function() return 0 end
-            UMaterialInstance.GetBaseMaterial = function() return nil end
+            UMaterialInstance.GetBaseMaterial = function(self, ...)
+                if inMatchNow() then return nil end
+                if oldBase then return oldBase(self, ...) end
+                return nil
+            end
         end
         if UMaterialInstanceDynamic then
             local oldVec = UMaterialInstanceDynamic.K2_GetVectorParameterValue
             UMaterialInstanceDynamic.K2_GetVectorParameterValue = function(self, name)
-                local n = tostring(name)
-                if n:find("Color") or n:find("Emissive") then return {R=255,G=255,B=255,A=255} end
+                if inMatchNow() then
+                    local n = tostring(name)
+                    if n:find("Color") or n:find("Emissive") then return {R=255,G=255,B=255,A=255} end
+                end
                 if oldVec then return oldVec(self, name) end
             end
             local oldScal = UMaterialInstanceDynamic.K2_GetScalarParameterValue
             UMaterialInstanceDynamic.K2_GetScalarParameterValue = function(self, name)
-                if tostring(name):find("Emissive") then return 0.0 end
+                if inMatchNow() and tostring(name):find("Emissive") then return 0.0 end
                 if oldScal then return oldScal(self, name) end
             end
-            UMaterialInstanceDynamic.GetFullName = function() return "DefaultMaterial" end
+            local oldFull = UMaterialInstanceDynamic.GetFullName
+            UMaterialInstanceDynamic.GetFullName = function(self, ...)
+                if inMatchNow() then return "DefaultMaterial" end
+                if oldFull then return oldFull(self, ...) end
+                return "DefaultMaterial"
+            end
         end
         if UPrimitiveComponent then
+            local oldVisFlag = UPrimitiveComponent.GetVisibleFlag
             UPrimitiveComponent.IsRenderedOnCustomDepth = function() return false end
             UPrimitiveComponent.GetRenderCustomDepth = function() return false end
             UPrimitiveComponent.GetCustomDepthStencilValue = function() return 0 end
             UPrimitiveComponent.GetCustomDepthStencilWriteMask = function() return 0 end
-            UPrimitiveComponent.GetVisibleFlag = function() return true end
+            UPrimitiveComponent.GetVisibleFlag = function(self, ...)
+                if inMatchNow() then return true end
+                if oldVisFlag then return oldVisFlag(self, ...) end
+                return true
+            end
         end
         if UMeshComponent then
-            UMeshComponent.ShouldRender = function() return true end
-            UMeshComponent.GetShouldRender = function() return true end
-            UMeshComponent.IsVisible = function() return true end
+            local oldSR = UMeshComponent.ShouldRender
+            local oldGSR = UMeshComponent.GetShouldRender
+            local oldIV = UMeshComponent.IsVisible
+            UMeshComponent.ShouldRender = function(self, ...)
+                if inMatchNow() then return true end
+                if oldSR then return oldSR(self, ...) end
+                return true
+            end
+            UMeshComponent.GetShouldRender = function(self, ...)
+                if inMatchNow() then return true end
+                if oldGSR then return oldGSR(self, ...) end
+                return true
+            end
+            UMeshComponent.IsVisible = function(self, ...)
+                if inMatchNow() then return true end
+                if oldIV then return oldIV(self, ...) end
+                return true
+            end
         end
 
         local UObject = import("Object")
         if UObject and UObject.GetObjectsOfClass then
             local oldGet = UObject.GetObjectsOfClass
             UObject.GetObjectsOfClass = function(Class, IncludeDerived)
-                if Class and tostring(Class):find("MaterialInstanceDynamic") then return {} end
+                if inMatchNow() and Class and tostring(Class):find("MaterialInstanceDynamic") then return {} end
                 return oldGet(Class, IncludeDerived)
             end
         end
@@ -4116,17 +4154,6 @@ function _G.InitModMenuTab()
             else StackIpad[#StackIpad+1]=item end
         end
         for _,item in ipairs(StackFeedback)do StackIpad[#StackIpad+1]=item end
-        StackESP[#StackESP+1]={Key="ModMenu_ESPv2",UI=AliasMap.Switcher,Text="ESP v2 (Фиолетовый 90Hz)",
-            GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true end,
-            SetFunc=function(c,v)
-                local on = ESPSelectedValue(c,v)
-                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                _G.g_vipserver_ESPOptions.ESPv2 = (on == true or on == 1)
-                if type(_G.g_vipserver_VIPShotESPForceRefresh) == "function" then pcall(_G.g_vipserver_VIPShotESPForceRefresh) end
-                if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
-                if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
-                return true
-            end}
         StackESP[#StackESP+1]={Key="ModMenu_GrenadeWarning",UI=AliasMap.Switcher,Text="Предупреждение о гранатах",
             GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true end,
             SetFunc=function(c,v)
@@ -5857,7 +5884,7 @@ local ESP_BOT_V2_THEME = {Key="BOT_V2",
     Background=g_vipserver_ESPColor(0.08,0.05,0.20,0.90),
     Empty=g_vipserver_ESPColor(0.12,0.09,0.26,0.88)}
 g_vipserver_ESPTheme=function(isBot)
-    if _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true then
+    if false then
         return isBot and ESP_BOT_V2_THEME or ESP_REAL_V2_THEME
     end
     return isBot and ESP_BOT_THEME or ESP_REAL_THEME
@@ -7615,25 +7642,35 @@ local function _aye_set_vis(widget, vis)
 end
 
 local function _aye_apply_line_reused(data, x1, y1, len, thickness, angle)
-    local posVec = data.PosVec
-    if not posVec then
-        posVec = g_vipserver_ESPV2(x1, y1 - thickness * 0.5)
-        data.PosVec = posVec
-    else
-        posVec.X = x1
-        posVec.Y = y1 - thickness * 0.5
+    local py = y1 - thickness * 0.5
+    local posChanged = (not data.LastPosX) or math.abs(data.LastPosX - x1) >= 0.50 or math.abs(data.LastPosY - py) >= 0.50
+    if posChanged then
+        local posVec = data.PosVec
+        if not posVec then
+            posVec = g_vipserver_ESPV2(x1, py)
+            data.PosVec = posVec
+        else
+            posVec.X = x1; posVec.Y = py
+        end
+        data.Slot:SetPosition(posVec)
+        data.LastPosX, data.LastPosY = x1, py
     end
-    local sizeVec = data.SizeVec
-    if not sizeVec then
-        sizeVec = g_vipserver_ESPV2(len, thickness)
-        data.SizeVec = sizeVec
-    else
-        sizeVec.X = len
-        sizeVec.Y = thickness
+    local sizeChanged = (not data.LastLen) or math.abs(data.LastLen - len) >= 0.75 or math.abs((data.LastThick or 0) - thickness) >= 0.05
+    if sizeChanged then
+        local sizeVec = data.SizeVec
+        if not sizeVec then
+            sizeVec = g_vipserver_ESPV2(len, thickness)
+            data.SizeVec = sizeVec
+        else
+            sizeVec.X = len; sizeVec.Y = thickness
+        end
+        data.Slot:SetSize(sizeVec)
+        data.LastLen, data.LastThick = len, thickness
     end
-    data.Slot:SetPosition(posVec)
-    data.Slot:SetSize(sizeVec)
-    data.Widget:SetRenderAngle(angle)
+    if (not data.LastAngle) or math.abs(data.LastAngle - angle) >= 0.15 then
+        data.Widget:SetRenderAngle(angle)
+        data.LastAngle = angle
+    end
     if not data.Visible then
         data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
     end
@@ -7663,8 +7700,8 @@ local function g_vipserver_ESPDrawLine(data, x1, y1, x2, y2, thickness)
         return false
     end
     local unchanged = data.Visible == true and data.X1 and
-        math.abs(data.X1 - x1) < 0.50 and math.abs(data.Y1 - y1) < 0.50 and
-        math.abs(data.X2 - x2) < 0.50 and math.abs(data.Y2 - y2) < 0.50 and
+        math.abs(data.X1 - x1) < 0.65 and math.abs(data.Y1 - y1) < 0.65 and
+        math.abs(data.X2 - x2) < 0.65 and math.abs(data.Y2 - y2) < 0.65 and
         math.abs((data.Thickness or 0) - thickness) < 0.05
     if unchanged then return true end
     local len = math.sqrt(lenSq)
@@ -7922,18 +7959,22 @@ local function g_vipserver_ESPUpdateDecoration(key,character,head,feet,opt,stage
     if h<8 then return end
     local scale=h/1000.0
     local x,y=head.X-500.0*scale,head.Y-200.0*scale
-    local moved=not data.X or math.abs(data.X-x)>=.25 or math.abs(data.Y-y)>=.25
-    local scaled=not data.Scale or math.abs(data.Scale-scale)>=.001
+    local moved=not data.X or math.abs(data.X-x)>=.50 or math.abs(data.Y-y)>=.50
+    local scaled=not data.Scale or math.abs(data.Scale-scale)>=.002
     if moved then
-        local ok=pcall(function() data.Slot:SetPosition(g_vipserver_ESPV2(x,y)) end)
+        local pv=data.DecoPosVec
+        if not pv then pv=g_vipserver_ESPV2(x,y); data.DecoPosVec=pv else pv.X=x; pv.Y=y end
+        local ok=pcall(data.Slot.SetPosition, data.Slot, pv)
         if ok then data.X,data.Y=x,y end
     end
     if scaled then
-        local ok=pcall(function() data.Widget:SetRenderScale(g_vipserver_ESPV2(scale,scale)) end)
+        local sv=data.DecoScaleVec
+        if not sv then sv=g_vipserver_ESPV2(scale,scale); data.DecoScaleVec=sv else sv.X=scale; sv.Y=scale end
+        local ok=pcall(data.Widget.SetRenderScale, data.Widget, sv)
         if ok then data.Scale=scale else data.Scale=nil end
     end
     if data.Visible~=true then
-        local ok=pcall(function() data.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end)
+        local ok=pcall(_aye_set_vis, data.Widget, UEnums.ESlateVisibility.HitTestInvisible)
         if ok then data.Visible=true end
     end
     -- Header: handled by ESPUpdateHeaderFrame (screen-space, dynamic width) — hide DecorationRoot version
@@ -7950,9 +7991,30 @@ local function g_vipserver_ESPUpdateDecoration(key,character,head,feet,opt,stage
     g_vipserver_ESPSetGroupVisible(health,opt.Health==true)
     if health and opt.Health then
         local filled=math.ceil(g_vipserver_ESPHealthRatio(character)*8-.001)
-        if health.Filled~=filled or healthTypeChanged then
-            local ok=pcall(function() for i=1,8 do health[i+1].Widget:SetBrushColor(i<=filled and theme.Main or theme.Empty) end end)
-            if ok then health.Filled=filled end
+        local prev=health.Filled
+        if prev~=filled or healthTypeChanged then
+            local okAll=true
+            if healthTypeChanged or type(prev)~="number" or prev<0 then
+                for i=1,8 do
+                    local w=health[i+1] and health[i+1].Widget
+                    if w then
+                        local ok=pcall(w.SetBrushColor, w, i<=filled and theme.Main or theme.Empty)
+                        if not ok then okAll=false end
+                    end
+                end
+            else
+                local lo,hi=math.min(prev,filled)+1,math.max(prev,filled)
+                for i=lo,hi do
+                    if i>=1 and i<=8 then
+                        local w=health[i+1] and health[i+1].Widget
+                        if w then
+                            local ok=pcall(w.SetBrushColor, w, i<=filled and theme.Main or theme.Empty)
+                            if not ok then okAll=false end
+                        end
+                    end
+                end
+            end
+            if okAll then health.Filled=filled end
         end
     end
     local footer=data.Groups.Footer
@@ -8305,11 +8367,25 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
     end
 
     local dist = math.max(0, math.floor((tonumber(distance) or 0) + 0.5))
-    local distanceLabel = string.format("%d м", dist)
+    local distCache = g_vipserver_ShotESP._DistLabelCache
+    if not distCache then distCache = {}; g_vipserver_ShotESP._DistLabelCache = distCache end
+    local distanceLabel = distCache[dist]
+    if not distanceLabel then
+        distanceLabel = tostring(dist) .. " м"
+        if dist <= 600 then distCache[dist] = distanceLabel end
+    end
 
     local bodyH=(footScreen and math.abs(footScreen.Y-headScreen.Y)) or 120.0
-    local charCount=#name
-    pcall(function() if utf8 and utf8.len then charCount=utf8.len(name) or charCount end end)
+    local charCount = data.CachedCharCount
+    if data.CachedCharName ~= name then
+        charCount = #name
+        if utf8 and utf8.len then
+            local okLen, ulen = pcall(utf8.len, name)
+            if okLen and ulen then charCount = ulen end
+        end
+        data.CachedCharName = name
+        data.CachedCharCount = charCount
+    end
     -- Same compact, bottom-anchored geometry as ESPUpdateHeaderFrame.
     local distFactor=math.max(0.45,math.min(1.0,bodyH/110.0))
     local w=math.max(36.0,math.min(220.0,bodyH*0.315))
@@ -8346,8 +8422,16 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
             data.Text:SetText(shownName)
             data.LastName = shownName
         end
-        if not data.NameScale or math.abs(data.NameScale-nameScale)>=0.03 then data.Text:SetRenderScale(g_vipserver_ESPV2(nameScale,nameScale)) end
-        if not data.DistanceScale or math.abs(data.DistanceScale-distanceScale)>=0.03 then data.DistanceText:SetRenderScale(g_vipserver_ESPV2(distanceScale,distanceScale)) end
+        if not data.NameScale or math.abs(data.NameScale-nameScale)>=0.03 then
+            local nv=data.NameScaleVec; if not nv then nv=g_vipserver_ESPV2(nameScale,nameScale); data.NameScaleVec=nv else nv.X=nameScale; nv.Y=nameScale end
+            data.Text:SetRenderScale(nv)
+            data.NameScale=nameScale
+        end
+        if not data.DistanceScale or math.abs(data.DistanceScale-distanceScale)>=0.03 then
+            local dv=data.DistScaleVec; if not dv then dv=g_vipserver_ESPV2(distanceScale,distanceScale); data.DistScaleVec=dv else dv.X=distanceScale; dv.Y=distanceScale end
+            data.DistanceText:SetRenderScale(dv)
+            data.DistanceScale=distanceScale
+        end
         if data.LastDistance ~= shownDistance then
             data.DistanceText:SetText(shownDistance)
             data.LastDistance = shownDistance
@@ -8361,19 +8445,25 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
 
         -- Move the container to match the header octagon exactly
         if layoutChanged then
-            data.Slot:SetPosition(g_vipserver_ESPV2(x, y))
-            data.Slot:SetSize(g_vipserver_ESPV2(w, hh))
+            local sp=data.SlotPosVec; if not sp then sp=g_vipserver_ESPV2(x,y); data.SlotPosVec=sp else sp.X=x; sp.Y=y end
+            local ss=data.SlotSizeVec; if not ss then ss=g_vipserver_ESPV2(w,hh); data.SlotSizeVec=ss else ss.X=w; ss.Y=hh end
+            data.Slot:SetPosition(sp)
+            data.Slot:SetSize(ss)
         end
 
         -- Name text centered inside container (matches header box center)
-        if data.LayoutW~=w or data.LayoutH~=hh then
-            data.TextSlot:SetPosition(g_vipserver_ESPV2(w*0.5, hh*0.5))
+        if not data.TextW or math.abs(data.TextW-w)>=2.0 or math.abs((data.TextH or 0)-hh)>=2.0 then
+            local tp=data.TextPosVec; if not tp then tp=g_vipserver_ESPV2(w*0.5,hh*0.5); data.TextPosVec=tp else tp.X=w*0.5; tp.Y=hh*0.5 end
+            data.TextSlot:SetPosition(tp)
+            data.TextW, data.TextH = w, hh
         end
 
         -- Distance text below the header box
         local distChanged = not data.DistX or math.abs(data.DistX-distX)>=1.5 or math.abs((data.DistY or 0)-distY)>=1.5
         if distChanged then
-            data.DistanceSlot:SetPosition(g_vipserver_ESPV2(distX, distY))
+            local dp=data.DistPosVec; if not dp then dp=g_vipserver_ESPV2(distX,distY); data.DistPosVec=dp else dp.X=distX; dp.Y=distY end
+            data.DistanceSlot:SetPosition(dp)
+            data.DistX, data.DistY = distX, distY
         end
 
         if data.ContainerVisible~=true then
@@ -9445,8 +9535,7 @@ local function g_vipserver_ESPUpdate()
         return
     end
     g_vipserver_ShotESP.Disabled = false
-    local isV2 = (opt.ESPv2 == true)
-    local buildBudget = isV2 and 36 or (tonumber(_G.g_vipserver_VIPShotESP.WidgetBuildBudget) or 24)
+    local buildBudget = tonumber(_G.g_vipserver_VIPShotESP.WidgetBuildBudget) or 24
     if buildBudget ~= buildBudget or buildBudget == math.huge then buildBudget = 96 end
     g_vipserver_ShotESP.BuildRemaining = math.max(1, math.floor(buildBudget))
     _G.g_vipserver_VIPShotESP.MaxRendered = 14
@@ -9492,7 +9581,7 @@ local function g_vipserver_ESPUpdate()
     if not pc or not me then return end
     local myLoc = ESPShared.GetFrameRecord(me).Location
     local realCount, botCount = nil, nil
-    local scanIv = isV2 and 0.25 or (tonumber(_G.g_vipserver_VIPShotESP.ScanInterval) or 0.65)
+    local scanIv = tonumber(_G.g_vipserver_VIPShotESP.ScanInterval) or 0.35
     if (now - g_vipserver_ShotESP.LastScanClock) >= scanIv then
         pc, realCount, botCount = g_vipserver_ESPScanEnemies()
         g_vipserver_ShotESP.LastScanClock = now
@@ -9501,7 +9590,7 @@ local function g_vipserver_ESPUpdate()
     pc = pc or g_vipserver_ESPGetController()
     if not pc then return end
 
-    local txIv = isV2 and 0.40 or (tonumber(_G.g_vipserver_VIPShotESP.TransformInterval) or 1.2)
+    local txIv = tonumber(_G.g_vipserver_VIPShotESP.TransformInterval) or 0.50
     if (now - (g_vipserver_ShotESP.LastTransformClock or -999.0)) >= txIv then
         g_vipserver_ESPUpdateCanvasTransform(pc)
         local cw,ch=g_vipserver_ESPGetCanvasLocalSize()
@@ -9561,7 +9650,8 @@ local function g_vipserver_ESPUpdate()
     end
     local maxRendered = isFiringNow and math.min(configuredMax, 3) or configuredMax
     local renderedCount=0
-    local ESP_KNOCKED_LINE = g_vipserver_ESPColor(1.0, 0.12, 0.12, 0.98)
+    local ESP_KNOCKED_LINE = g_vipserver_ShotESP._KnockedLineCol
+    if not ESP_KNOCKED_LINE then ESP_KNOCKED_LINE = g_vipserver_ESPColor(1.0, 0.12, 0.12, 0.98); g_vipserver_ShotESP._KnockedLineCol = ESP_KNOCKED_LINE end
     for index,item in ipairs(g_vipserver_ShotESP.Enemies) do
         if renderedCount>=maxRendered then break end
         local c,key=item.Character,item.Key
@@ -9583,7 +9673,7 @@ local function g_vipserver_ESPUpdate()
                     if line then line.ColorKey = colorKey end
                     g_vipserver_ShotESP.Lines[key] = line
                 elseif opt.Line and line and line.ColorKey ~= colorKey then
-                    pcall(function() line.Widget:SetBrushColor(color) end)
+                    pcall(line.Widget.SetBrushColor, line.Widget, color)
                     line.ColorKey = colorKey
                 end
 
@@ -9691,8 +9781,7 @@ g_vipserver_ESPTick=function()
         local o=_G.g_vipserver_ESPOptions or {}
         local enabled=_G.g_vipserver_VIPShotESP.Enabled and (_G.LicenseValid == true)
         local detailed=enabled and (o.Name or o.Line or o.Box or o.Health or o.Distance or o.Skeleton or o.GrenadeWarning)
-        local closeHeavy = (g_vipserver_ShotESP.LastRenderedCount or 0) >= 7
-        local interval=(o.ESPv2 == true) and (closeHeavy and (1/45) or (1/60)) or (tonumber(_G.g_vipserver_VIPShotESP.UpdateInterval) or 0.038)
+        local interval=1/60
         if not detailed then interval=enabled and math.max(0.05,tonumber(_G.g_vipserver_VIPShotESP.ScanInterval) or 0.35) or 0.50 end
         if interval~=interval or math.abs(interval)==math.huge or interval<=0 then interval=1/60 end
         token.LastRenderClock=now
@@ -12537,40 +12626,31 @@ local options={
  Unlock165FPS={{'t.MaxFPS',165,60},{'r.FrameRateLimit',165,60},{'r.Mobile.DesiredMaxFPS',165,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
  BoostFPS={
-  -- Resolution & Scaling (keep crisp native clarity)
-  {'r.MobileContentScaleFactor',1.0,1.0},{'r.ScreenPercentage',100,100},
-  -- Draw Distance, LOD & Culling
-  {'r.ViewDistanceScale',0.65,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',2.0,1.0},
-  {'r.HLOD',1,1},{'r.DetailMode',0,2},{'r.MipMapLODBias',1,0},
-  -- Shadows & Lighting (heavy GPU savings)
+  -- Shadows & Lighting (safe GPU savings, zero effect on texture streaming or lobby loading)
   {'r.DynamicLights',0,1},{'r.ShadowQuality',0,3},{'r.Shadow.CSM.MaxCascades',0,2},
   {'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},{'r.Shadow.CSMShadowReceivers',0,1},
   {'r.AllowLandscapeShadows',0,1},{'r.AllowPointLightCubemapShadows',0,1},
   {'r.LightFunctionQuality',0,1},{'r.LightShaftQuality',0,1},{'r.ContactShadows',0,1},
   {'r.Mobile.EnableStaticAndCSMShadowReceivers',0,1},{'r.Mobile.AllowDistanceFieldShadows',0,1},
   {'r.Mobile.EnablePointLightShadow',0,1},{'r.Mobile.EnableVertexPointLight',0,1},
-  -- Post-Process & Shaders
-  {'r.HZBOcclusion',0,1},{'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
+  -- Post-Process & Shaders (preserves full material/texture quality)
+  {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
   {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.RefractionQuality',0,2},
   {'r.SceneColorFringeQuality',0,1},{'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
   {'r.EnableSSSM',0,1},{'r.SubsurfaceScattering',0,1},{'r.SSS.Scale',0,1},
   {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
-  {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},{'r.MaterialQualityLevel',0,1},
+  {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},
   {'r.ClearCoatNormal',0,1},{'r.SeparateTranslucency',0,1},{'r.TranslucencyLightingVolumeDim',1,64},
-  {'r.Tonemapper.Sharpen',0,0},{'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
+  {'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
   {'r.EyeAdaptationQuality',0,2},{'r.FastBlurThreshold',0,7},
-  {'r.Mobile.DisableVertexFog',1,0},{'r.Mobile.AllowDitheredLODTransition',0,1},
+  {'r.Mobile.DisableVertexFog',1,0},
   -- Particles & Decals
-  {'r.EmitterSpawnRateScale',0.15,1.0},{'r.ParticleLODBias',2,0},{'r.ParticleLightQuality',0,2},
-  {'fx.MaxCPUParticlesPerEmitter',35,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',25,1000},{'fx.Niagara.QualityLevel',0,2},
+  {'r.EmitterSpawnRateScale',0.25,1.0},{'r.ParticleLODBias',1,0},{'r.ParticleLightQuality',0,2},
+  {'fx.MaxCPUParticlesPerEmitter',50,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',40,1000},{'fx.Niagara.QualityLevel',0,2},
   {'fx.ParticleCollisionInCar',0,1},{'a.parachute.wind',0,1},
-  {'r.DecalCullDistanceScale',0.1,1.0},{'r.DecalLifetimeScale',0.1,1.0},
-  -- Frame Pacing, Threading, Streaming & GC (stutter elimination)
-  {'r.OneFrameThreadLag',0,1},{'r.FinishCurrentFrame',0,0},{'r.GTSyncType',1,0},
-  {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1},
-  {'r.Streaming.PoolSize',400,600},{'r.Streaming.LimitPoolSizeToVRAM',1,1},{'r.Streaming.FramesForFullUpdate',5,5},
-  {'s.AsyncLoadingThreadEnabled',1,1},{'s.AsyncLoadingTimeLimit',2.0,5.0},{'s.LevelStreamingActorsUpdateTimeLimit',2.0,5.0},
-  {'gc.TimeBetweenPurgingPendingKillObjects',30,60},{'gc.NumRetriesBeforeForcingGC',5,10}
+  {'r.DecalCullDistanceScale',0.25,1.0},{'r.DecalLifetimeScale',0.25,1.0},
+  -- Safe Threading
+  {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
  NoRadiation={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.Tonemapper.GrainQuantization',0,1},{'r.SceneColorFringeQuality',0,1}},
