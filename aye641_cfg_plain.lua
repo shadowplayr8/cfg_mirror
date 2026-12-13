@@ -3527,7 +3527,17 @@ _G.SaveModSettings = function()
         end
         appendSettings("AimV3", _G.Aye641AimV3 and _G.Aye641AimV3.Settings)
         appendSettings("NewFeatures", _G.Aye641NewFeatures and _G.Aye641NewFeatures.Settings)
+        appendSettings("LunarFeatures", _G.LunarFeatures and _G.LunarFeatures.Settings)
         appendSettings("ESPExtras", {
+            Name = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Name == true) or false,
+            Line = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Line == true) or false,
+            Box = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Box == true) or false,
+            Health = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Health == true) or false,
+            Distance = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Distance == true) or false,
+            Skeleton = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Skeleton == true) or false,
+            Counter = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Counter == true) or false,
+            ESPv2 = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true) or false,
+            LootBox = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.LootBox == true) or false,
             HideBots = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.HideBots == true) or false,
             GrenadeWarning = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GrenadeWarning == true) or false,
             CounterOpacity = (_G.g_vipserver_ESPOptions and tonumber(_G.g_vipserver_ESPOptions.CounterOpacity)) or 100,
@@ -3587,24 +3597,28 @@ _G.LoadModSettings = function()
                         _G._SavedAye641Extras = savedData.ExtraSettings
                         local espEx = savedData.ExtraSettings.ESPExtras
                         if type(espEx) == "table" then
-                            if espEx.HideBots ~= nil then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                                _G.g_vipserver_ESPOptions.HideBots = (espEx.HideBots == true)
-                            end
-                            if espEx.GrenadeWarning ~= nil then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                                _G.g_vipserver_ESPOptions.GrenadeWarning = (espEx.GrenadeWarning == true)
+                            _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+                            for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
+                                if espEx[k] ~= nil then
+                                    _G.g_vipserver_ESPOptions[k] = (espEx[k] == true)
+                                end
                             end
                             if type(espEx.CounterOpacity) == "number" then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
                                 _G.g_vipserver_ESPOptions.CounterOpacity = math.max(0, math.min(100, math.floor(espEx.CounterOpacity + 0.5)))
                             end
                             if type(espEx.CounterScale) == "number" then
-                                _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
                                 _G.g_vipserver_ESPOptions.CounterScale = math.max(40, math.min(150, math.floor(espEx.CounterScale + 0.5)))
                             end
                             if espEx.LuckyEgg ~= nil then
                                 _G.LUCKY_EGG_ESP_ON = (espEx.LuckyEgg == true)
+                            end
+                        end
+                        local lfEx = savedData.ExtraSettings.LunarFeatures
+                        if type(lfEx) == "table" and _G.LunarFeatures and type(_G.LunarFeatures.Settings) == "table" then
+                            for k, v in pairs(lfEx) do
+                                if k ~= "AimEnabled" then
+                                    _G.LunarFeatures.Settings[k] = v
+                                end
                             end
                         end
                     end
@@ -9873,6 +9887,8 @@ if io and io.open then
                     local value=content:match("%f[%w_]"..field.."%s*=%s*(%a+)")
                     if value=="true" or value=="false" then S[field]=value=="true" end
                 end
+                local magicScaleValue=content:match("%f[%w_]MagicScale%s*=%s*([%d%.%-]+)")
+                if magicScaleValue then S.MagicScale=number(magicScaleValue,50,200,S.MagicScale) end
                 local circleValue=content:match("%f[%w_]AimCircle%s*=%s*([%d%.%-]+)")
                 if circleValue then S.AimCircle=number(circleValue,120,240,S.AimCircle) end
                 break
@@ -9887,7 +9903,7 @@ F.Error=function(area,err)
     F.Diagnostics.LastError=tostring(area)..": "..tostring(err)
 end
 local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter"}
-local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,HideBots=true}
+local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,HideBots=true,LootBox=true,GrenadeWarning=true}
 F.Save=function()
     local rows={"return {",
         "  AimEnabled = "..tostring(S.AimEnabled)..",",
@@ -9899,11 +9915,15 @@ F.Save=function()
         "  AimCircle = "..tostring(S.AimCircle)..",",
         "  AimFOVVisible = "..tostring(S.AimFOVVisible)..",",
         "  MagicEnabled = "..tostring(S.MagicEnabled)..",",
+        "  MagicScale = "..tostring(S.MagicScale)..",",
         "  MagicFOVVisible = "..tostring(S.MagicFOVVisible)..","}
     for _,key in ipairs(v2Keys) do
         rows[#rows+1]="  "..key.." = "..tostring(_G.g_vipserver_ESPOptions[key]==true).."," 
     end
     rows[#rows+1]="  HideBots = "..tostring(_G.g_vipserver_ESPOptions.HideBots==true)..","
+    rows[#rows+1]="  LootBox = "..tostring(_G.g_vipserver_ESPOptions.LootBox==true)..","
+    rows[#rows+1]="  GrenadeWarning = "..tostring(_G.g_vipserver_ESPOptions.GrenadeWarning==true)..","
+
     rows[#rows+1]="}"
     local payload=table.concat(rows,"\n")
     local paths=g_vipserver_ESPSettingsPaths()
@@ -9915,7 +9935,10 @@ F.Save=function()
 end
 F.MarkDirty=function(immediate)
     F.Dirty=true
-    if immediate then if F.Save() then F.Dirty=false end end
+    if immediate then
+        if F.Save() then F.Dirty=false end
+        if type(_G.SaveModSettings)=="function" then pcall(_G.SaveModSettings) end
+    end
 end
 F.Wake=function()
     F.AimDue=0
@@ -10375,26 +10398,26 @@ do
             assert(finite(actual) and math.abs(actual-value)<=math.max(1,math.abs(value))*1e-5,"physics extent write not accepted")
         end
     end
-    -- Head-prioritized hitbox parameters: head > torso > shrunken limbs (prevents limb hits on body/head aim)
+    -- Server-safe hitbox parameters: head > torso > compact limbs (stays within VerifyBulletHit tolerance)
     local zaletikTargets={
-        head={Kind="SphereElems",Values={Radius=46.0}},
-        neck_01={Kind="SphereElems",Values={Radius=22.0}},
-        pelvis={Kind="BoxElems",Values={X=36.0,Y=42.0,Z=30.0}},
-        spine_01={Kind="BoxElems",Values={X=28.0,Y=36.0,Z=26.0}},
-        spine_02={Kind="BoxElems",Values={X=30.0,Y=38.0,Z=28.0}},
-        spine_03={Kind="BoxElems",Values={X=36.0,Y=44.0,Z=32.0}},
-        upperarm_l={Kind="SphylElems",Values={Radius=12.0,Length=28.0}},
-        upperarm_r={Kind="SphylElems",Values={Radius=12.0,Length=28.0}},
-        lowerarm_l={Kind="SphylElems",Values={Radius=10.0,Length=22.0}},
-        lowerarm_r={Kind="SphylElems",Values={Radius=10.0,Length=22.0}},
-        hand_l={Kind="SphereElems",Values={Radius=8.0}},
-        hand_r={Kind="SphereElems",Values={Radius=8.0}},
-        thigh_l={Kind="SphylElems",Values={Radius=14.0,Length=30.0}},
-        thigh_r={Kind="SphylElems",Values={Radius=14.0,Length=30.0}},
-        calf_l={Kind="SphylElems",Values={Radius=12.0,Length=26.0}},
-        calf_r={Kind="SphylElems",Values={Radius=12.0,Length=26.0}},
-        foot_l={Kind="SphylElems",Values={Radius=8.0,Length=18.0}},
-        foot_r={Kind="SphylElems",Values={Radius=8.0,Length=18.0}}
+        head={Kind="SphereElems",Values={Radius=28.0}},
+        neck_01={Kind="SphereElems",Values={Radius=16.0}},
+        pelvis={Kind="BoxElems",Values={X=26.0,Y=30.0,Z=22.0}},
+        spine_01={Kind="BoxElems",Values={X=22.0,Y=26.0,Z=20.0}},
+        spine_02={Kind="BoxElems",Values={X=24.0,Y=28.0,Z=22.0}},
+        spine_03={Kind="BoxElems",Values={X=26.0,Y=30.0,Z=24.0}},
+        upperarm_l={Kind="SphylElems",Values={Radius=9.0,Length=22.0}},
+        upperarm_r={Kind="SphylElems",Values={Radius=9.0,Length=22.0}},
+        lowerarm_l={Kind="SphylElems",Values={Radius=8.0,Length=18.0}},
+        lowerarm_r={Kind="SphylElems",Values={Radius=8.0,Length=18.0}},
+        hand_l={Kind="SphereElems",Values={Radius=6.0}},
+        hand_r={Kind="SphereElems",Values={Radius=6.0}},
+        thigh_l={Kind="SphylElems",Values={Radius=10.0,Length=24.0}},
+        thigh_r={Kind="SphylElems",Values={Radius=10.0,Length=24.0}},
+        calf_l={Kind="SphylElems",Values={Radius=9.0,Length=20.0}},
+        calf_r={Kind="SphylElems",Values={Radius=9.0,Length=20.0}},
+        foot_l={Kind="SphylElems",Values={Radius=6.0,Length=14.0}},
+        foot_r={Kind="SphylElems",Values={Radius=6.0,Length=14.0}}
     }
     local shapes={{"BoxElems",{"X","Y","Z"}},{"SphylElems",{"Radius","Length"}},{"SphereElems",{"Radius"}}}
     local function readOverride(mesh)
@@ -10447,7 +10470,8 @@ do
         return false,firstError or "refresh_api_unavailable"
     end
     local function makePlan(a)
-        local mScale=math.max(0.5,math.min(2.0,(tonumber(F.Settings.MagicScale) or 100)/100.0))
+        local rawScale=(tonumber(F.Settings.MagicScale) or 100)/100.0
+        local mScale=math.max(0.5,math.min(1.5,0.5+rawScale*0.5))
         local changes={}
         local setups=a.SkeletalBodySetups
         for i=0,79 do
@@ -11323,11 +11347,14 @@ _G.Aye641ClassifyWeapon = function(weapon)
         or wLower:find("dsr", 1, true) or wLower:find("m200", 1, true)
         or wID == 1030001 or wID == 1030002 or wID == 1030003 or wID == 1030011 or wID == 1030012 or wID == 1030015
 
-    local isDMR = (not isBoltSniper) and (
+    local isMk14 = wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true)
+        or wID == 1030007 or wID == 103007
+
+    local isDMR = (not isBoltSniper) and (not isMk14) and (
         (wID >= 1030000 and wID < 1040000)
         or (wID >= 103000 and wID < 104000)
         or wLower:find("sks", 1, true) or wLower:find("slr", 1, true)
-        or wLower:find("mini", 1, true) or wLower:find("mk14", 1, true) or wLower:find("мк14", 1, true)
+        or wLower:find("mini", 1, true)
         or wLower:find("qbu", 1, true) or wLower:find("mk12", 1, true) or wLower:find("vss", 1, true)
         or wLower:find("dmr", 1, true) or wLower:find("sniper", 1, true)
     )
@@ -11405,63 +11432,22 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- When leaning/peeking behind cover, check from camLoc, camera-forward peek (PlayerCameraManager), leaned head (+-14/26/38cm +8cm Z), and Scope/Muzzle sockets
-    local eyeOrigins = { camLoc }
+    -- Bounded peek origins (max 5) to keep close-fight raycasting fast while supporting leaning/peeking
+    local eyeOrigins = { toVec(camLoc) }
     pcall(function()
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
         if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
             pHead = _G.Aye641GetBonePos(player, "Head", 1)
         end
-        local eyeHead = nil
-        local crx, cry = nil, nil
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
-            eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
-            eyeOrigins[#eyeOrigins + 1] = eyeHead
-            eyeOrigins[#eyeOrigins + 1] = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 14.0 }
+            local eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
+            eyeOrigins[#eyeOrigins + 1] = toVec(eyeHead)
             local cdx, cdy = pHead.X - camLoc.X, pHead.Y - camLoc.Y
             local chor = math.sqrt(cdx * cdx + cdy * cdy)
             if chor > 1e-3 then
-                crx, cry = -cdy / chor, cdx / chor
-                for _, lat in ipairs({14.0, 26.0, 38.0}) do
-                    eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X + crx * lat, Y = eyeHead.Y + cry * lat, Z = eyeHead.Z }
-                    eyeOrigins[#eyeOrigins + 1] = { X = eyeHead.X - crx * lat, Y = eyeHead.Y - cry * lat, Z = eyeHead.Z }
-                end
-            end
-        end
-        if KismetMathLibrary and type(KismetMathLibrary.GetForwardVector) == "function" and pc then
-            local camRot = nil
-            pcall(function()
-                if UGameplayStatics and type(UGameplayStatics.GetPlayerCameraManager) == "function" then
-                    local cm = UGameplayStatics.GetPlayerCameraManager(pc, 0)
-                    if cm and type(cm.GetCameraRotation) == "function" then
-                        camRot = cm:GetCameraRotation()
-                    end
-                end
-            end)
-            if not camRot then
-                local okR, _, r2 = pcall(pc.GetPlayerViewPoint, pc)
-                if okR and r2 then camRot = r2 end
-            end
-            if camRot then
-                local okF, fwd = pcall(KismetMathLibrary.GetForwardVector, camRot)
-                if okF and fwd and tonumber(fwd.X) then
-                    local push = eyeHead and math.min(240.0, math.max(55.0, math.sqrt((eyeHead.X - camLoc.X)^2 + (eyeHead.Y - camLoc.Y)^2))) or 130.0
-                    local camEye = { X = camLoc.X + fwd.X * push, Y = camLoc.Y + fwd.Y * push, Z = camLoc.Z + fwd.Z * push }
-                    eyeOrigins[#eyeOrigins + 1] = camEye
-                    eyeOrigins[#eyeOrigins + 1] = { X = camLoc.X + fwd.X * (push + 30.0), Y = camLoc.Y + fwd.Y * (push + 30.0), Z = camLoc.Z + fwd.Z * (push + 30.0) }
-                    local okRV, rVec = pcall(KismetMathLibrary.GetRightVector, camRot)
-                    if okRV and rVec and tonumber(rVec.X) then
-                        for _, lat in ipairs({22.0, 36.0}) do
-                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X + rVec.X * lat, Y = camEye.Y + rVec.Y * lat, Z = camEye.Z + rVec.Z * lat }
-                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X - rVec.X * lat, Y = camEye.Y - rVec.Y * lat, Z = camEye.Z - rVec.Z * lat }
-                        end
-                    elseif crx and cry then
-                        for _, lat in ipairs({22.0, 36.0}) do
-                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X + crx * lat, Y = camEye.Y + cry * lat, Z = camEye.Z }
-                            eyeOrigins[#eyeOrigins + 1] = { X = camEye.X - crx * lat, Y = camEye.Y - cry * lat, Z = camEye.Z }
-                        end
-                    end
-                end
+                local crx, cry = -cdy / chor, cdx / chor
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 22.0, Y = eyeHead.Y + cry * 22.0, Z = eyeHead.Z })
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 22.0, Y = eyeHead.Y - cry * 22.0, Z = eyeHead.Z })
             end
         end
         local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
@@ -11469,28 +11455,27 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             w = player:GetCurrentShootWeapon()
         end
         if w and type(w.GetSocketLocation) == "function" then
-            for _, sockName in ipairs({"Scope", "Muzzle"}) do
-                local okS, sp = pcall(w.GetSocketLocation, w, sockName)
-                if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
-                    eyeOrigins[#eyeOrigins + 1] = sp
-                end
+            local okS, sp = pcall(w.GetSocketLocation, w, "Muzzle")
+            if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
+                eyeOrigins[#eyeOrigins + 1] = toVec(sp)
             end
         end
     end)
 
+    local sharedHit = canTrace and HitResult() or nil
     local function isPointVisible(pt)
         if not pt or (pt.X == 0 and pt.Y == 0 and pt.Z == 0) then return false end
-        if canTrace then
+        if canTrace and sharedHit then
+            local ptVec = toVec(pt)
             local vis = false
             local okTrace = pcall(function()
-                for _, origin in ipairs(eyeOrigins) do
-                    local hit = HitResult()
-                    local gotHit = ksl.LineTraceSingle(world, toVec(origin), toVec(pt), traceCh, false, ignoreArr, 0, hit, true)
+                for i = 1, #eyeOrigins do
+                    local gotHit = ksl.LineTraceSingle(world, eyeOrigins[i], ptVec, traceCh, false, ignoreArr, 0, sharedHit, true)
                     if not gotHit then
                         vis = true
                         return
                     else
-                        local hitActor = (type(hit.GetActor) == "function" and hit:GetActor()) or hit.Actor or nil
+                        local hitActor = (type(sharedHit.GetActor) == "function" and sharedHit:GetActor()) or sharedHit.Actor or nil
                         if hitActor == target then
                             vis = true
                             return
@@ -11512,7 +11497,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return true, prefPos, selBoneName
     end
 
-    -- 2. Probe 5 points on Head (center, left/right +-6.5cm, top +5.5cm, chin -4.0cm)
+    -- 2. Probe 6 points on Head (center, crown +10cm, left/right +-6.5cm, upper-sides)
     if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
         local dx = headPos.X - camLoc.X
         local dy = headPos.Y - camLoc.Y
@@ -11522,19 +11507,11 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
 
         local probes = {
             { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z },
-            { X = headPos.X + rx * 3.5, Y = headPos.Y + ry * 3.5, Z = headPos.Z },
-            { X = headPos.X - rx * 3.5, Y = headPos.Y - ry * 3.5, Z = headPos.Z },
-            { X = headPos.X + rx * 7.0, Y = headPos.Y + ry * 7.0, Z = headPos.Z },
-            { X = headPos.X - rx * 7.0, Y = headPos.Y - ry * 7.0, Z = headPos.Z },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 4.0 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 8.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 12.0 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 14.5 },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z - 3.5 },
-            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 5.5 },
-            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 5.5 },
-            { X = headPos.X + rx * 4.0, Y = headPos.Y + ry * 4.0, Z = headPos.Z + 11.5 },
-            { X = headPos.X - rx * 4.0, Y = headPos.Y - ry * 4.0, Z = headPos.Z + 11.5 },
+            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 10.0 },
+            { X = headPos.X + rx * 6.5, Y = headPos.Y + ry * 6.5, Z = headPos.Z },
+            { X = headPos.X - rx * 6.5, Y = headPos.Y - ry * 6.5, Z = headPos.Z },
+            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 6.0 },
+            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 6.0 },
         }
 
         if isPointVisible(probes[1]) then
@@ -11548,10 +11525,10 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         end
     end
 
-    -- 3. If head is covered, fall back to whichever body/limb bone or visible edge is exposed
+    -- 3. If head is covered, fall back to any exposed torso, shoulder/clavicle, or limb bone/edge
     local refX, refY = camLoc.X, camLoc.Y
     local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
-    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
+    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
         if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
             if isPointVisible(bp) then
@@ -11563,8 +11540,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             local brx = (bhor > 1e-3) and (-bdy / bhor) or 1.0
             local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
             local offsets = torsoBones[bName]
-                and { {12, 0}, {-12, 0}, {18, 0}, {-18, 0}, {0, 8} }
-                or  { {6, 0}, {-6, 0} }
+                and { {14, 0}, {-14, 0} }
+                or  { {7, 0}, {-7, 0} }
             for _, off in ipairs(offsets) do
                 local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
                 if isPointVisible(edgePt) then
@@ -11607,6 +11584,30 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     local pvx, pvy, pvz = readVel(player)
 
     local bulletSpeed = 80000.0
+    local isSMG = false
+    pcall(function()
+        local wid = 0
+        if weapon then
+            if type(weapon.GetWeaponID) == "function" then wid = tonumber(weapon:GetWeaponID()) or 0 end
+            if wid == 0 and weapon.WeaponID ~= nil then wid = tonumber(weapon.WeaponID) or 0 end
+            if wid == 0 and weapon.RepWeaponID ~= nil then wid = tonumber(weapon.RepWeaponID) or 0 end
+            if wid == 0 and weapon.ItemDefineID and weapon.ItemDefineID.TypeSpecificID ~= nil then
+                wid = tonumber(weapon.ItemDefineID.TypeSpecificID) or 0
+            end
+        end
+        if (wid >= 1020000 and wid < 1030000) or (wid >= 102000 and wid < 103000) then
+            isSMG = true
+        end
+        if not isSMG and weapon and type(weapon.GetWeaponName) == "function" then
+            local wlow = tostring(weapon:GetWeaponName() or ""):lower()
+            if wlow:find("ump",1,true) or wlow:find("uzi",1,true) or wlow:find("vector",1,true)
+                or wlow:find("thompson",1,true) or wlow:find("tommy",1,true) or wlow:find("bizon",1,true)
+                or wlow:find("mp5",1,true) or wlow:find("p90",1,true) or wlow:find("js9",1,true)
+                or wlow:find("pp19",1,true) or wlow:find("smg",1,true) then
+                isSMG = true
+            end
+        end
+    end)
     pcall(function()
         if weapon and weapon.ShootWeaponEntityComp then
             local comp = weapon.ShootWeaponEntityComp
@@ -11628,14 +11629,14 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
         end
     end)
 
-    -- Advance camera origin by one tick of our velocity; combine target velocity with mild relative compensation
+    -- Advance camera origin by one tick of our velocity and apply relative velocity compensation
     local cx = camLoc.X + pvx * 0.012
     local cy = camLoc.Y + pvy * 0.012
     local cz = camLoc.Z + pvz * 0.012
 
-    local rvx = tvx
-    local rvy = tvy
-    local rvz = tvz
+    local rvx = tvx - pvx * 0.65
+    local rvy = tvy - pvy * 0.65
+    local rvz = tvz - pvz * 0.35
 
     local dx0, dy0, dz0 = bx - cx, by - cy, bz - cz
     local distCm = math.sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0)
@@ -11657,7 +11658,7 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     -- Distance-based downward compensation relative to the selected bone:
     -- 1) Exposed edge/crown (макушка): zOffset = 0.0 so aim stays above cover
     -- 2) 0-20m: -4.0cm -> -2.4cm (preserves center-head hits at close range)
-    -- 3) 20-100m: smooth C0 ramp + 21-30cm lower drop across 30-90m (fixes high shots)
+    -- 3) 20-100m: original recoil/arc ramp; for SMGs >=60m raise aim by +50cm
     -- 4) >=100m: direct ballistic/recoil formula + excess gravity drop beyond 100m zero
     local distM = distCm / 100.0
     local zOffset = 0.0
@@ -11671,6 +11672,9 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
             zOffset = baseArc + dropBump
         else
             zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
+        end
+        if isSMG and distM >= 60.0 then
+            zOffset = zOffset - 50.0
         end
     end
     local gravExtra = 0.0
@@ -11867,7 +11871,7 @@ _G.AimTouch = function()
             if not slua.isValid(target) then break end
             
             pcall(function()
-                if slua.isValid(target.Mesh) then
+                if slua.isValid(target.Mesh) and target.Mesh.MeshComponentUpdateFlag ~= 0 then
                     target.Mesh.MeshComponentUpdateFlag = 0
                 end
             end)
@@ -13524,12 +13528,13 @@ A.AimTouch = function()
         local aimClock=A.Now()
         local enemies
         local scanCache=A.TargetCache
-        if smoothIdle and scanCache and scanCache.range==currentMaxDist
-            and aimClock>=scanCache.time and (aimClock-scanCache.time)<0.06 then
+        local scanTTL=smoothIdle and 0.06 or 0.05
+        if scanCache and scanCache.range==currentMaxDist
+            and aimClock>=scanCache.time and (aimClock-scanCache.time)<scanTTL then
             enemies=scanCache.enemies
         else
             enemies=A.GetEnemyTargetsFromActors(currentMaxDist)
-            if smoothIdle and enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
+            if enemies and #enemies>0 then A.TargetCache={time=aimClock,enemies=enemies,range=currentMaxDist} end
         end
         if not enemies or #enemies == 0 then return end
         
@@ -13596,7 +13601,7 @@ A.AimTouch = function()
             if not slua.isValid(target) then break end
             
             pcall(function()
-                if slua.isValid(target.Mesh) then
+                if slua.isValid(target.Mesh) and target.Mesh.MeshComponentUpdateFlag ~= 0 then
                     target.Mesh.MeshComponentUpdateFlag = 0
                 end
             end)
@@ -13611,7 +13616,7 @@ A.AimTouch = function()
                 if tIsBot then break end
             end
             
-            -- Fast coarse FOV pre-check before multi-point raytracing
+            -- Fast coarse FOV pre-check with generous margin so crouched/peeking targets half-behind cover are not skipped
             if useVisCheck and type(target.K2_GetActorLocation) == "function" then
                 local coarseLoc = target:K2_GetActorLocation()
                 if coarseLoc then
@@ -13621,7 +13626,7 @@ A.AimTouch = function()
                     if cOut then cScr = cOut end
                     if not cOk or cScr.X <= 0 or cScr.Y <= 0 then break end
                     local cdx, cdy = cScr.X - centerX, cScr.Y - centerY
-                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 1.45 + 60.0) ^ 2) then break end
+                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 2.0 + 180.0) ^ 2) then break end
                 end
             end
 
@@ -13948,6 +13953,25 @@ pcall(function()
   end
   applyExtras(ex.AimV3, _G.Aye641AimV3)
   applyExtras(ex.NewFeatures, _G.Aye641NewFeatures)
+  if type(ex.ESPExtras) == "table" then
+   _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
+   for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
+    if ex.ESPExtras[k] ~= nil then _G.g_vipserver_ESPOptions[k] = (ex.ESPExtras[k] == true) end
+   end
+   if type(ex.ESPExtras.CounterOpacity) == "number" then
+    _G.g_vipserver_ESPOptions.CounterOpacity = math.max(0, math.min(100, math.floor(ex.ESPExtras.CounterOpacity + 0.5)))
+   end
+   if type(ex.ESPExtras.CounterScale) == "number" then
+    _G.g_vipserver_ESPOptions.CounterScale = math.max(40, math.min(150, math.floor(ex.ESPExtras.CounterScale + 0.5)))
+   end
+   if ex.ESPExtras.LuckyEgg ~= nil then _G.LUCKY_EGG_ESP_ON = (ex.ESPExtras.LuckyEgg == true) end
+  end
+  if type(ex.LunarFeatures) == "table" and _G.LunarFeatures and type(_G.LunarFeatures.Settings) == "table" then
+   for k, v in pairs(ex.LunarFeatures) do
+    if k ~= "AimEnabled" then _G.LunarFeatures.Settings[k] = v end
+   end
+   if type(_G.LunarFeatures.Wake) == "function" then pcall(_G.LunarFeatures.Wake) end
+  end
  end
 end)
 
