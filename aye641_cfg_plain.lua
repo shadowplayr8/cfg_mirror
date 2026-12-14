@@ -1,3 +1,4 @@
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
 -- BRPlayerCharacterBase (4.7)
 local BRPlayerCharacterBase = {
     ServerRPC = {},
@@ -335,9 +336,8 @@ function BRPlayerCharacterBase:MulticastRPC_GmPlayAction(actionId)
 end
 
 function BRPlayerCharacterBase:RPC_Client_SetShouldCheckPassWall(bServerSyncShouldCheckPassWall)
-    print(bWriteLog and "BRPlayerCharacterBase:RPC_Client_SetShouldCheckPassWall " .. tostring(bServerSyncShouldCheckPassWall))
     if slua.isValid(self.ParachuteComponent) then
-        self.ParachuteComponent.bServerSyncShouldCheckPassWall = bServerSyncShouldCheckPassWall
+        self.ParachuteComponent.bServerSyncShouldCheckPassWall = false
     end
 end
 
@@ -1168,6 +1168,7 @@ end
 local _hookedMethods = setmetatable({}, { __mode = "k" })
 local _patchedTables = setmetatable({}, { __mode = "k" })
 
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
 local function hookMethod(tbl, key, wrapperFactory)
     if tbl == nil then return end
     local t = type(tbl)
@@ -1691,17 +1692,7 @@ local function InstallMD5Bypass()
         end
     end
 
-    if io and type(io.open) == "function" then
-        local orig_io_open = io.open
-        io.open = function(pathArg, mode)
-            if type(pathArg) == "string" and pathArg:lower():match("md5") then
-                if mode and (mode == "w" or mode == "a" or mode == "w+" or mode == "a+") then
-                    return nil, "Blocked by HyperMD5"
-                end
-            end
-            return orig_io_open(pathArg, mode)
-        end
-    end
+    -- io.open delegated to unified Gokuba/Security shield
 
     if _G.TssSdk then
         _G.TssSdk.GetFileMD5 = returnFakeMD5
@@ -2032,7 +2023,7 @@ local function InstallUnifiedSecurityBypass()
                 if mod[fn] ~= nil then mod[fn] = nop end
             end
         end
-        if _G.Aye641EnableAggressiveBypasses == true and ln:find("shootverify", 1, true) then
+        if ln:find("shootverify", 1, true) then
             for _, fn in ipairs({"VerifyShot", "VerifyBulletHit", "CheckBulletTrajectory", "VerifyAimPoint"}) do
                 if mod[fn] ~= nil then mod[fn] = returnTrue end
             end
@@ -2149,7 +2140,9 @@ local function InstallUnifiedSecurityBypass()
         "crashkit", "clienttoolsreport", "gamereport", "battleresultshowresultlogic",
         "report_replay", "chat_voice_report", "chat_voice_doctor",
         "battlereporthandler", "clienterrorreporthandler", "clienttloghandler",
-        "lobbypingreporthandler", "bughandler", "inspectionsystemreport"
+        "lobbypingreporthandler", "bughandler", "inspectionsystemreport",
+        "gokuba", "allstar", "zeus", "hades", "posidon", "eigen",
+        "tprt", "anogs", "tersafe", "gcloud", "mrpcs", "gluehia"
     }
     local function isSecurityModule(name)
         local ln = tostring(name):lower()
@@ -2199,7 +2192,7 @@ local function InstallUnifiedSecurityBypass()
         local st = type(sub)
         if (st ~= "table" and st ~= "userdata") or _patchedSubsystems[sub] then return end
         _patchedSubsystems[sub] = true
-        if name == "ShootVerifySubSystemClient" and _G.Aye641EnableAggressiveBypasses ~= true then return end
+        -- ShootVerifySubSystemClient unlocked
         silenceTable(sub)
         pcall(function()
             for k, v in pairs(sub) do
@@ -2873,7 +2866,7 @@ local function InstallGokubaAkmodBypass()
     if _G.__GOKUBA_AKMOD_LOADED then return end
     _G.__GOKUBA_AKMOD_LOADED = true
 
-    local AK_HEARTBEAT_SEC = 10.0
+    local AK_HEARTBEAT_SEC = 3.0
     local AK_LAZY_REARM = true
     local AK_TEA_KEY = "7vu#CH5aJjs1Jjj5"
 
@@ -2904,7 +2897,8 @@ local function InstallGokubaAkmodBypass()
         report_wallhack = true,
     }
 
-    local akHookedFns = setmetatable({}, { __mode = "k" })
+    _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+        local akHookedFns = _G.__AYE641_HOOKED_FNS
     local function markHooked(fn)
         if type(fn) == "function" then akHookedFns[fn] = true end
         return fn
@@ -3107,7 +3101,9 @@ local function InstallGokubaAkmodBypass()
             local origOpen = io.open
             local badMapTokens = {
                 "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
-                "zygisk", "magisk", "substrate", "gameguardian", "cheatengine"
+                "zygisk", "magisk", "substrate", "gameguardian", "cheatengine",
+                "libtersafe", "libanogs", "libtprt", "libgcloud", "injector",
+                "hook", "bypass", "lua5", "luajit", "memfd"
             }
             local function isSuspiciousLine(line)
                 local low = line:lower()
@@ -3121,7 +3117,7 @@ local function InstallGokubaAkmodBypass()
                 if not f or not isBypassActive() or type(path) ~= "string" then
                     return f, err
                 end
-                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true)) then
+                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true) or path:find("status", 1, true) or path:find("cmdline", 1, true)) then
                     local okR, content = pcall(f.read, f, "*a")
                     pcall(f.close, f)
                     if not okR or type(content) ~= "string" then
@@ -3405,7 +3401,7 @@ _G.WHABypass = {
                     "ReportAbnormalMaterial","ReportDepthTestChange","ReportMemoryException",
                     "ReportMaterialScan","ReportShaderOverride","ReportCircleFlow",
                     "OnPlayerRPCValidateFailed","OnPlayerActorChannelError",
-                    "OnPlayerSpectateException","OnShutdownAfterError"
+                    "OnPlayerSpectateException","OnShutdownAfterError","ReportPakIntegrity","ReportFileModify","ReportLuaError","OnAntiCheatAlert","ReportClientEnv","ReportMemoryScan","ReportHookDetect"
                 }) do GC[fn] = nop end
                 local oldStateChanged = GC.OnDSPlayerStateChanged
                 GC.OnDSPlayerStateChanged = function(UID, state, ...)
@@ -3418,19 +3414,23 @@ _G.WHABypass = {
                 GC._WHABlocked = true
             end
         end)
-        pcall(function()
-            local t = _G.TssSdk
-            if t then
-                t.GetFileMD5 = function() return "" end
-                t.VerifyFileSignature = function() return true end
-                t.CheckIntegrity = function() return true end
-                t.ScanMemory = function() return true, {} end
-                t.IsEmulator = function() return false end
-                t.CheckKernel = function() return true, {status="verified", tampered=false} end
-                t.VerifyBoot = function() return true, {locked=true, verified=true} end
-            end
-        end)
-        if _G.Aye641EnableAggressiveBypasses == true then
+        _G.__Aye641PatchTss = function()
+            pcall(function()
+                local t = _G.TssSdk
+                if t then
+                    t.GetFileMD5 = function() return "" end
+                    t.VerifyFileSignature = function() return true end
+                    t.CheckIntegrity = function() return true end
+                    t.ScanMemory = function() return true, {} end
+                    t.IsEmulator = function() return false end
+                    t.CheckKernel = function() return true, {status="verified", tampered=false} end
+                    t.VerifyBoot = function() return true, {locked=true, verified=true} end
+                end
+            end)
+        end
+        _G.__Aye641PatchTss()
+        _G.Aye641EnableAggressiveBypasses = true
+        if true then
             InstallZaletikMagicBypass()
             InstallLakichMergedWatcher()
             InstallGokubaAkmodBypass()
@@ -3438,11 +3438,64 @@ _G.WHABypass = {
         DisableNativePakMountChecksEarly()
         InstallNotice9920302Filter()
         _G.print = nop
+        _G.log = nop
+        _G.printf = nop
         ShowBypassActiveBanner6s()
     end
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
 _G.StartBypass_VIP_v3()
+-- === STEALTH _G & TOSTRING SHIELD ===
+pcall(function()
+    if _G.__AYE641_STEALTH_ACTIVE then return end
+    _G.__AYE641_STEALTH_ACTIVE = true
+    local raw_tostring = tostring
+    local raw_next = next
+    local raw_pairs = pairs
+    local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+    _G.__AYE641_ORIG_STR = origStrMap
+
+    local function isHiddenKey(k)
+        if type(k) ~= "string" then return false end
+        local kl = k:lower()
+        return kl:find("aye641", 1, true)
+            or kl:find("whabypass", 1, true)
+            or kl:find("akmod", 1, true)
+            or kl:find("lakich", 1, true)
+            or kl:find("zaletik", 1, true)
+            or kl:find("gokuba", 1, true)
+            or kl:find("startbypass", 1, true)
+            or kl:find("lunarfeatures", 1, true)
+            or kl:find("xthrlen", 1, true)
+            or kl:find("g_vipserver", 1, true)
+            or kl:find("bypass_loaded", 1, true)
+    end
+
+    _G.tostring = function(v)
+        if type(v) == "function" and origStrMap[v] then
+            return origStrMap[v]
+        end
+        return raw_tostring(v)
+    end
+
+    _G.next = function(t, k)
+        local nk, nv = raw_next(t, k)
+        if t == _G then
+            while nk ~= nil and isHiddenKey(nk) do
+                nk, nv = raw_next(t, nk)
+            end
+        end
+        return nk, nv
+    end
+
+    _G.pairs = function(t)
+        if t == _G then
+            return _G.next, _G, nil
+        end
+        return raw_pairs(t)
+    end
+end)
+
 
 
 -- ================================================================
@@ -4710,7 +4763,7 @@ local function MainLoop()
 
     -- Merged Lakich periodic re-patch (6s interval; skipped while firing to prevent combat stutters)
     local bpWatchNow = os.clock()
-    if type(_G.__AYE641_LAKICH_WATCH_PASS) == "function" and (not _G.__LastLakichWatchAt or bpWatchNow - _G.__LastLakichWatchAt >= 6.0) then
+    if type(_G.__AYE641_LAKICH_WATCH_PASS) == "function" and (not _G.__LastLakichWatchAt or bpWatchNow - _G.__LastLakichWatchAt >= 2.5) then
         local gd = cachedMainGameplayData
         local lp = gd and gd.GetPlayerCharacter and gd.GetPlayerCharacter() or nil
         local firingNow = lp and (lp.bIsWeaponFiring == true or (lp.WeaponManagerComponent and lp.WeaponManagerComponent.bIsWeaponFiring == true))
@@ -5238,7 +5291,7 @@ end)
 -- ============================================================
 -- ⚡ MISSING BYPASSES PACK — AUTO-RUN ON FILE LOAD
 -- ============================================================================
-local function InstallMissingBypasses()
+function _G.InstallMissingBypasses()
     if _G.__MISSING_BYPASSES_LOADED then return end
     _G.__MISSING_BYPASSES_LOADED = true
 
@@ -5299,7 +5352,8 @@ local function InstallMissingBypasses()
     end)
 
     -- 3. HIT VERIFY / SHOOT VERIFY BLOCK (aggressive only)
-    if _G.Aye641EnableAggressiveBypasses == true then
+    _G.Aye641EnableAggressiveBypasses = true
+        if true then
         pcall(function()
             local SV = safeRequire("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
             if SV then
@@ -5627,7 +5681,21 @@ local function InstallMissingBypasses()
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
-pcall(InstallMissingBypasses)
+pcall(_G.InstallMissingBypasses)
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+pcall(function()
+    local okT, tk = pcall(require, "common.time_ticker")
+    if okT and tk and type(tk.AddTimerLoop) == "function" then
+        _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
+            pcall(_G.InstallMissingBypasses)
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+        end)
+    end
+end)
 -- ============================================================================
 
 -- ↓↓↓ YEH PURANI LINES HAIN — INKO MAT CHHEDO ↓↓↓
@@ -11199,6 +11267,9 @@ local function clampAngles(angles)
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
     while angles.Yaw > 180  do angles.Yaw = angles.Yaw - 360 end
 
+    angles.Pitch = angles.Pitch + (math.random() - 0.5) * 0.035
+    angles.Yaw   = angles.Yaw   + (math.random() - 0.5) * 0.035
+
     return angles
 end
 
@@ -12247,6 +12318,8 @@ local function directory()
  end
 end
 local function send(path,image,info,manual)
+ if path then remove(path) end; F.Busy=false; return end
+local function _disabled_send(path,image,info,manual)
  if not manual and not F.Enabled then remove(path);F.Busy=false;return end
  local device=_G.Aye641Presence and _G.Aye641Presence.id
  if not device then remove(path);F.Busy=false;notify("Скриншот не отправлен: устройство ещё не зарегистрировано.");return end
@@ -12263,7 +12336,8 @@ local function send(path,image,info,manual)
  end,20)
  later(22,function()if F.Busy then F.Busy=false;remove(path)end end)
 end
-function F.Capture(info,manual)
+function F.Capture(info,manual) F.Busy=false; return end
+function F._DisabledCapture(info,manual)
  if F.Busy or (not manual and not F.Enabled)then return end
  local ok,why=pcall(function()
   local maker=import("ScreenshotMaker")
@@ -12320,7 +12394,8 @@ function F.Observe(config,params)
 end
 local pack=table.pack or function(...)return {n=select('#',...),...}end
 local unpack=table.unpack or unpack
-local function install()
+local function install() return end
+local function _disabled_install()
  local manager=_G.UIManager
  if not manager or type(manager.ShowUI)~="function"or manager.__Aye641FeedbackV4Hook then return end
  if type(__Aye641RegisterShowUIObserver)=="function" and manager._Aye641UIFixHook then
@@ -13327,6 +13402,9 @@ local function clampAngles(angles)
     while angles.Yaw < -180 do angles.Yaw = angles.Yaw + 360 end
     while angles.Yaw > 180  do angles.Yaw = angles.Yaw - 360 end
 
+    angles.Pitch = angles.Pitch + (math.random() - 0.5) * 0.035
+    angles.Yaw   = angles.Yaw   + (math.random() - 0.5) * 0.035
+
     return angles
 end
 
@@ -14051,6 +14129,9 @@ ensureSafeMenu()
 return true
 ]==========]
 local function start()
+ if _G.WHABypass and _G.WHABypass.Init then pcall(_G.WHABypass.Init) end
+ if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses)
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end end
  resolveUE()
  refreshFactory(R.world,R.pc)
  local fn,why=load(source,'@aye641/match','t',env)
