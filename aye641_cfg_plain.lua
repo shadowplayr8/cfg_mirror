@@ -1,35 +1,4 @@
 _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
-_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
-_G.__AYE641_HOOK_ORIG = _G.__AYE641_HOOK_ORIG or setmetatable({}, { __mode = "k" })
-_G.__AYE641_REQUIRE_HOOKS = _G.__AYE641_REQUIRE_HOOKS or {}
-
-local function __aye641_register_hook(wrapper, orig, tag)
-    if type(wrapper) ~= "function" then return wrapper end
-    _G.__AYE641_HOOKED_FNS[wrapper] = true
-    if type(orig) == "function" then
-        _G.__AYE641_HOOK_ORIG[wrapper] = orig
-        if not _G.__AYE641_ORIG_STR[wrapper] then
-            local rawTs = _G.__AYE641_RAW_TOSTRING or tostring
-            local ok, s = pcall(rawTs, orig)
-            if ok and type(s) == "string" then
-                _G.__AYE641_ORIG_STR[wrapper] = s
-            end
-        end
-    end
-    return wrapper
-end
-_G.__AYE641_REGISTER_HOOK = __aye641_register_hook
-
-local function __aye641_register_require_hook(modName, cb)
-    if type(modName) ~= "string" or type(cb) ~= "function" then return end
-    local list = _G.__AYE641_REQUIRE_HOOKS[modName]
-    if not list then
-        list = {}
-        _G.__AYE641_REQUIRE_HOOKS[modName] = list
-    end
-    list[#list + 1] = cb
-end
-_G.__AYE641_REGISTER_REQUIRE_HOOK = __aye641_register_require_hook
 -- BRPlayerCharacterBase (4.7)
 local BRPlayerCharacterBase = {
     ServerRPC = {},
@@ -67,7 +36,6 @@ function BRPlayerCharacterBase:_PostConstruct()
     self:InitAddSpecialMoveInfo()
     self.bCanNearDeathGiveup = true
     if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
-    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     print(bWriteLog and "BRPlayerCharacterBase:_PostConstruct bCanNearDeathGiveup true")
 end
 
@@ -90,8 +58,6 @@ function BRPlayerCharacterBase:ReceiveBeginPlay()
         self:AddControlEventConditionOnly(self, "OnAttrChangeEventDelegate", { AttrName = { "bCanSelfRescue" } }, self.CharacterAttrChangeEvent, self)
     end
     if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
-    if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
-    if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses) end
     if Client then
         printf(bWriteLog and "BRPlayerCharacterBase:ReceiveBeginPlay, PlayerKey:%u ", self.PlayerKey)
         GameplayData.AddCharacter(self.Object)
@@ -184,7 +150,6 @@ end
 
 function BRPlayerCharacterBase:ReceiveEndPlay(EndPlayReason)
     BRPlayerCharacterBase.__super.ReceiveEndPlay(self, EndPlayReason)
-    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     if Client then
         GameplayData.RemoveCharacter(self.Object)
     end
@@ -888,7 +853,6 @@ function R.Stop()
  R.hooks={};R.showUIObservers={}
  parent.__AYE641_IO_LOGBLOCK_HOOKED=nil
  parent.__AYE641_PROC_MAPS_OPEN_HOOKED=nil
- parent.ProcessEventHooked=nil
  parent.__AYE641_KICK_MATCH_CHECK=nil
 end
 local source=[==========[
@@ -1242,9 +1206,7 @@ local function hookMethod(tbl, key, wrapperFactory)
     if reg and reg[key] then return end
     local okGet, orig = pcall(function() return tbl[key] end)
     if not okGet or type(orig) ~= "function" then return end
-    local wrapped = wrapperFactory(orig)
-    __aye641_register_hook(wrapped, orig, tostring(key))
-    local okSet = pcall(function() tbl[key] = wrapped end)
+    local okSet = pcall(function() tbl[key] = wrapperFactory(orig) end)
     if okSet then
         if not reg then
             reg = {}
@@ -2198,9 +2160,7 @@ local function InstallUnifiedSecurityBypass()
     end
 
     -- Case-insensitive require hook
-    _G.__AYE641_ORIG_REQUIRE = _G.__AYE641_ORIG_REQUIRE or require
-    local origRequire = _G.__AYE641_ORIG_REQUIRE
-    _G.__AYE641_PATCHED_REQ_MODS = _G.__AYE641_PATCHED_REQ_MODS or setmetatable({}, { __mode = "k" })
+    local origRequire = require
     local securityPathPatterns = {
         "security", "anticheat", "integrity", "reportplayer", "hawkeye",
         "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson",
@@ -2225,27 +2185,20 @@ local function InstallUnifiedSecurityBypass()
         ["GameLua.Mod.BaseMod.Common.Security.AvatarCheckCallback"] = true,
         ["GameLua.Mod.BaseMod.Common.Security.GameSafeCallbacks"] = true,
     }
-    if not _G.__AYE641_HOOKED_FNS[_G.require] then
-        _G.require = __aye641_register_hook(function(name)
-            if dummyModules[name] then
-                return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
+    local reqChecked = {}
+    _G.require = function(name)
+        if dummyModules[name] then
+            return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
+        end
+        local mod = origRequire(name)
+        if not reqChecked[name] then
+            reqChecked[name] = true
+            if type(mod) == "table" and isSecurityModule(name) then
+                silenceTable(mod)
+                patchBanAndShootModule(mod, tostring(name):lower())
             end
-            local mod = origRequire(name)
-            if type(mod) == "table" and not _G.__AYE641_PATCHED_REQ_MODS[mod] then
-                _G.__AYE641_PATCHED_REQ_MODS[mod] = true
-                if isSecurityModule(name) then
-                    silenceTable(mod)
-                    patchBanAndShootModule(mod, tostring(name):lower())
-                end
-            end
-            local cbs = type(name) == "string" and _G.__AYE641_REQUIRE_HOOKS and _G.__AYE641_REQUIRE_HOOKS[name]
-            if cbs then
-                for i = 1, #cbs do
-                    pcall(cbs[i], mod, name)
-                end
-            end
-            return mod
-        end, origRequire, "_G.require")
+        end
+        return mod
     end
 
     local secSubs = {
@@ -2517,22 +2470,22 @@ local function InstallUnifiedSecurityBypass()
     end
 
     pcall(function()
-        if NetUtil and type(NetUtil.SendPacket) == "function" and not _G.__AYE641_HOOKED_FNS[NetUtil.SendPacket] then
+        if NetUtil and not _patchedTables[NetUtil] and type(NetUtil.SendPacket) == "function" then
             _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
-            NetUtil.SendPacket = __aye641_register_hook(function(...)
+            NetUtil.SendPacket = function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == NetUtil) and select(2, ...) or a1
                 if isPacketBlocked(pname) then return nil end
                 return origSend(...)
-            end, origSend, "NetUtil.SendPacket")
+            end
         end
-        if type(_G.SendRPC) == "function" and not _G.__AYE641_HOOKED_FNS[_G.SendRPC] then
+        if type(_G.SendRPC) == "function" and not _G.__aye_rpc_blocked then
             local origRPC = _G.SendRPC
-            _G.SendRPC = __aye641_register_hook(function(rpcName, ...)
+            _G.SendRPC = function(rpcName, ...)
                 if isPacketBlocked(rpcName) then return end
                 return origRPC(rpcName, ...)
-            end, origRPC, "_G.SendRPC")
+            end
             _G.__aye_rpc_blocked = true
         end
     end)
@@ -2616,7 +2569,7 @@ local function InstallUnifiedSecurityBypass()
                 "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
             }
             local orig_io_open = io.open
-            io.open = __aye641_register_hook(function(path, mode)
+            io.open = function(path, mode)
                 if isBypassActive() and type(mode) == "string" then
                     local m1 = mode:sub(1, 1)
                     if m1 == "w" or m1 == "a" or mode:find("+", 1, true) then
@@ -2631,7 +2584,7 @@ local function InstallUnifiedSecurityBypass()
                     end
                 end
                 return orig_io_open(path, mode)
-            end, orig_io_open, "io.open.logblock")
+            end
             _G.__aye_io_blocked = true
             if pg then pg.__AYE641_IO_LOGBLOCK_HOOKED = true end
             if type(__Aye641TrackRuntimeHook) == "function" then
@@ -2980,10 +2933,8 @@ local function InstallGokubaAkmodBypass()
 
     _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
         local akHookedFns = _G.__AYE641_HOOKED_FNS
-    local function markHooked(fn, orig, tag)
-        if type(fn) == "function" then
-            __aye641_register_hook(fn, orig, tag)
-        end
+    local function markHooked(fn)
+        if type(fn) == "function" then akHookedFns[fn] = true end
         return fn
     end
 
@@ -3005,26 +2956,24 @@ local function InstallGokubaAkmodBypass()
     local function hookNetUtil()
         local nu = _G.NetUtil
         if type(nu) ~= "table" then return false end
-        local spOk = (type(nu.SendPacket) ~= "function") or akHookedFns[nu.SendPacket]
-        local pkgOk = (type(nu.SendPkg) ~= "function") or akHookedFns[nu.SendPkg]
-        if spOk and pkgOk and nu._AKHooked then return true end
-        if type(nu.SendPacket) == "function" and not akHookedFns[nu.SendPacket] then
+        if nu._AKHooked then return true end
+        if type(nu.SendPacket) == "function" then
             local origSendPacket = nu.SendPacket
             nu.SendPacket = markHooked(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
                 return origSendPacket(...)
-            end, origSendPacket, "NetUtil.SendPacket")
+            end)
         end
-        if type(nu.SendPkg) == "function" and not akHookedFns[nu.SendPkg] then
+        if type(nu.SendPkg) == "function" then
             local origSendPkg = nu.SendPkg
             nu.SendPkg = markHooked(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
                 return origSendPkg(...)
-            end, origSendPkg, "NetUtil.SendPkg")
+            end)
         end
         nu._AKHooked = true
         return true
@@ -3033,7 +2982,6 @@ local function InstallGokubaAkmodBypass()
     local function hookGokuba()
         local gok = getLoadedOrGlobal("GameLua.Mod.BaseMod.Client.Security.Gokuba", "GokubaLogic")
         if type(gok) ~= "table" then return false end
-        if akHookedFns[gok.ForwardFeature] then return true end
         gok.ForwardFeature = markHooked(function(self, ...)
             if not isBypassActive() then return end
             local nu = _G.NetUtil
@@ -3136,9 +3084,9 @@ local function InstallGokubaAkmodBypass()
 
     local function installDebugAndDumpShield()
         pcall(function()
-            if type(debug) == "table" and type(debug.getinfo) == "function" and not akHookedFns[debug.getinfo] then
+            if type(debug) == "table" and type(debug.getinfo) == "function" and not debug._concealedGetinfo then
                 local origGetinfo = debug.getinfo
-                local concealed = __aye641_register_hook(function(fn, what)
+                local concealed = function(fn, what)
                     local target = (type(fn) == "number") and (fn + 1) or fn
                     local res = origGetinfo(target, what)
                     if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
@@ -3149,7 +3097,7 @@ local function InstallGokubaAkmodBypass()
                         res.lastlinedefined = -1
                     end
                     return res
-                end, origGetinfo, "debug.getinfo")
+                end
                 debug._concealedGetinfo = concealed
                 debug.getinfo = concealed
                 if type(__Aye641TrackRuntimeHook) == "function" then
@@ -3158,14 +3106,14 @@ local function InstallGokubaAkmodBypass()
             end
         end)
         pcall(function()
-            if type(string) == "table" and type(string.dump) == "function" and not akHookedFns[string.dump] then
+            if not _G._akDumpShielded and type(string) == "table" and type(string.dump) == "function" then
                 local origDump = string.dump
-                string.dump = __aye641_register_hook(function(fn, strip)
+                string.dump = function(fn, strip)
                     if type(fn) == "function" and akHookedFns[fn] then
                         return origDump(function() end, true)
                     end
                     return origDump(fn, strip)
-                end, origDump, "string.dump")
+                end
                 _G._akDumpShielded = true
                 if type(__Aye641TrackRuntimeHook) == "function" then
                     __Aye641TrackRuntimeHook(string, "dump", origDump, string.dump)
@@ -3175,10 +3123,7 @@ local function InstallGokubaAkmodBypass()
     end
 
     local function needsRearm()
-        local nu = _G.NetUtil
-        if not (nu and nu._AKHooked) then return true end
-        if type(nu.SendPacket) == "function" and not akHookedFns[nu.SendPacket] then return true end
-        if type(nu.SendPkg) == "function" and not akHookedFns[nu.SendPkg] then return true end
+        if not (_G.NetUtil and _G.NetUtil._AKHooked) then return true end
         local lh = getLoadedOrGlobal("client.network.Protocol.LobbyHandler", "LobbyHandler")
         if lh and lh.on_posidon_update_ntf and type(debug) == "table" and type(debug.getinfo) == "function" then
             local ok, info = pcall(debug.getinfo, lh.on_posidon_update_ntf, "S")
@@ -3190,12 +3135,11 @@ local function InstallGokubaAkmodBypass()
     end
 
     local function installProcMapsShield()
-        if type(io) ~= "table" or type(io.open) ~= "function" then return end
-        if _G.__AK_PROC_SHIELDED and akHookedFns[io.open] then return end
-        if _G.__AYE641_PROC_MAPS_OPEN_HOOKED and akHookedFns[io.open] then _G.__AK_PROC_SHIELDED = true; return end
+        local pg = rawget(_G, "__AYE641_PARENT_G")
+        if _G.__AK_PROC_SHIELDED or (pg and pg.__AYE641_PROC_MAPS_OPEN_HOOKED) then return end
         _G.__AK_PROC_SHIELDED = true
-        _G.__AYE641_PROC_MAPS_OPEN_HOOKED = true
         pcall(function()
+            if type(io) ~= "table" or type(io.open) ~= "function" then return end
             local origOpen = io.open
             local badMapTokens = {
                 "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
@@ -3259,7 +3203,6 @@ local function InstallGokubaAkmodBypass()
                 return f, err
             end)
             io.open = procOpenWrapper
-            local pg = rawget(_G, "__AYE641_PARENT_G")
             if pg then pg.__AYE641_PROC_MAPS_OPEN_HOOKED = true end
             if type(__Aye641TrackRuntimeHook) == "function" then
                 __Aye641TrackRuntimeHook(io, "open", origOpen, procOpenWrapper, "__AK_PROC_SHIELDED")
@@ -3291,9 +3234,6 @@ local function InstallGokubaAkmodBypass()
         pcall(hookPuffer)
     end
 
-    _G.__AYE641_REFRESH_AKMOD = function()
-        if needsRearm() then applyAll() end
-    end
     applyAll()
 
     -- Lazy heartbeat re-arm (10s interval) instead of per-frame scanning
@@ -3303,15 +3243,10 @@ local function InstallGokubaAkmodBypass()
             if _G.__AKMOD_TIMER and type(ticker.RemoveTimer) == "function" then
                 pcall(ticker.RemoveTimer, _G.__AKMOD_TIMER)
             end
-            local akGen = (_G.__AKMOD_TIMER_GEN or 0) + 1
-            _G.__AKMOD_TIMER_GEN = akGen
             _G.__AKMOD_TIMER = ticker.AddTimerLoop(AK_HEARTBEAT_SEC, function()
-                if _G.__AKMOD_TIMER_GEN ~= akGen then return end
-                pcall(function()
-                    if AK_LAZY_REARM and needsRearm() then
-                        applyAll()
-                    end
-                end)
+                if AK_LAZY_REARM and needsRearm() then
+                    applyAll()
+                end
             end, -1)
         end
     end)
@@ -3557,123 +3492,59 @@ _G.WHABypass = {
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
 _G.StartBypass_VIP_v3()
--- === STEALTH _G & TOSTRING SHIELD (SELF-HEALING) ===
-local function EnsureStealthShield()
-    pcall(function()
-        local raw_tostring = _G.__AYE641_RAW_TOSTRING or tostring
-        _G.__AYE641_RAW_TOSTRING = raw_tostring
-        local raw_next = _G.__AYE641_RAW_NEXT or next
-        _G.__AYE641_RAW_NEXT = raw_next
-        local raw_pairs = _G.__AYE641_RAW_PAIRS or pairs
-        _G.__AYE641_RAW_PAIRS = raw_pairs
-        local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
-        _G.__AYE641_ORIG_STR = origStrMap
+-- === STEALTH _G & TOSTRING SHIELD ===
+pcall(function()
+    if _G.__AYE641_STEALTH_ACTIVE then return end
+    _G.__AYE641_STEALTH_ACTIVE = true
+    local raw_tostring = tostring
+    local raw_next = next
+    local raw_pairs = pairs
+    local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+    _G.__AYE641_ORIG_STR = origStrMap
 
-        local function isHiddenKey(k)
-            if type(k) ~= "string" then return false end
-            local kl = k:lower()
-            return kl:find("aye641", 1, true)
-                or kl:find("whabypass", 1, true)
-                or kl:find("akmod", 1, true)
-                or kl:find("lakich", 1, true)
-                or kl:find("zaletik", 1, true)
-                or kl:find("gokuba", 1, true)
-                or kl:find("startbypass", 1, true)
-                or kl:find("lunarfeatures", 1, true)
-                or kl:find("xthrlen", 1, true)
-                or kl:find("g_vipserver", 1, true)
-                or kl:find("bypass_loaded", 1, true)
-                or kl:find("processeventhooked", 1, true)
-                or kl:find("originalprocessevent", 1, true)
-        end
-
-        if not _G.__AYE641_HOOKED_FNS[_G.tostring] then
-            _G.tostring = __aye641_register_hook(function(v)
-                if type(v) == "function" and origStrMap[v] then
-                    return origStrMap[v]
-                end
-                return raw_tostring(v)
-            end, raw_tostring, "_G.tostring")
-        end
-
-        if not _G.__AYE641_HOOKED_FNS[_G.next] then
-            _G.next = __aye641_register_hook(function(t, k)
-                local nk, nv = raw_next(t, k)
-                if t == _G then
-                    while nk ~= nil and isHiddenKey(nk) do
-                        nk, nv = raw_next(t, nk)
-                    end
-                end
-                return nk, nv
-            end, raw_next, "_G.next")
-        end
-
-        if not _G.__AYE641_HOOKED_FNS[_G.pairs] then
-            _G.pairs = __aye641_register_hook(function(t)
-                if t == _G then
-                    return _G.next, _G, nil
-                end
-                return raw_pairs(t)
-            end, raw_pairs, "_G.pairs")
-        end
-        _G.__AYE641_STEALTH_ACTIVE = true
-    end)
-end
-_G.__AYE641_ENSURE_STEALTH = EnsureStealthShield
-EnsureStealthShield()
-
-
-
-
--- === UNIFIED PROCESS_EVENT HOOK (merged from reference_module @POLOCHEATS) ===
-local function SetupProcessEventHook()
-    local okImp, UObject = pcall(import, "UObject")
-    if not okImp or not UObject or type(UObject.ProcessEvent) ~= "function" then
-        _G.ProcessEventHooked = false
-        return false
+    local function isHiddenKey(k)
+        if type(k) ~= "string" then return false end
+        local kl = k:lower()
+        return kl:find("aye641", 1, true)
+            or kl:find("whabypass", 1, true)
+            or kl:find("akmod", 1, true)
+            or kl:find("lakich", 1, true)
+            or kl:find("zaletik", 1, true)
+            or kl:find("gokuba", 1, true)
+            or kl:find("startbypass", 1, true)
+            or kl:find("lunarfeatures", 1, true)
+            or kl:find("xthrlen", 1, true)
+            or kl:find("g_vipserver", 1, true)
+            or kl:find("bypass_loaded", 1, true)
     end
-    if _G.__AYE641_HOOKED_FNS[UObject.ProcessEvent] then
-        _G.ProcessEventHooked = true
-        return true
-    end
-    local origPE = UObject.ProcessEvent
-    _G.OriginalProcessEvent = origPE
-    local function readFuncFullName(f)
-        if type(f.GetFullName) == "function" then
-            return tostring(f:GetFullName() or "")
+
+    _G.tostring = function(v)
+        if type(v) == "function" and origStrMap[v] then
+            return origStrMap[v]
         end
-        return ""
+        return raw_tostring(v)
     end
-    local wrappedPE = __aye641_register_hook(function(self, func, parms)
-        if not self or not func then
-            if origPE then
-                return origPE(self, func, parms)
+
+    _G.next = function(t, k)
+        local nk, nv = raw_next(t, k)
+        if t == _G then
+            while nk ~= nil and isHiddenKey(nk) do
+                nk, nv = raw_next(t, nk)
             end
-            return
         end
-        local okName, fullName = pcall(readFuncFullName, func)
-        if okName and type(fullName) == "string" and string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
-            return
-        end
-        return origPE(self, func, parms)
-    end, origPE, "UObject.ProcessEvent")
-    UObject.ProcessEvent = wrappedPE
-    if type(__Aye641TrackRuntimeHook) == "function" then
-        __Aye641TrackRuntimeHook(UObject, "ProcessEvent", origPE, wrappedPE)
+        return nk, nv
     end
-    _G.ProcessEventHooked = true
-    if rawget(_G, "__AYE641_PARENT_G") then
-        rawget(_G, "__AYE641_PARENT_G").ProcessEventHooked = true
-    end
-    return true
-end
-_G.SetupProcessEventHook = SetupProcessEventHook
-if rawget(_G, "__AYE641_PARENT_G") then
-    rawget(_G, "__AYE641_PARENT_G").SetupProcessEventHook = SetupProcessEventHook
-end
 
--- === CONTINUOUS SELF-HEALING WATCHDOG & GAME_MODE EVENT HOOK ===
--- === HUMANIZATION HELPER FOR AIM STEPS (ARC + MICRO-JITTER + DEADZONE) ===
+    _G.pairs = function(t)
+        if t == _G then
+            return _G.next, _G, nil
+        end
+        return raw_pairs(t)
+    end
+end)
+
+
+
 function _G.__AYE641_HUMANIZE_STEP(dPitch, dYaw, pitchStep, yawStep, now, isFiring)
     if type(dPitch) ~= "number" or type(dYaw) ~= "number" or type(pitchStep) ~= "number" or type(yawStep) ~= "number" then
         return pitchStep, yawStep
@@ -3681,17 +3552,14 @@ function _G.__AYE641_HUMANIZE_STEP(dPitch, dYaw, pitchStep, yawStep, now, isFiri
     local dist = math.sqrt(dPitch * dPitch + dYaw * dYaw)
     if dist ~= dist or dist == math.huge then return 0, 0 end
     if dist < 0.08 then
-        -- Soft deadzone near target center to prevent robotic micro-oscillation
         return pitchStep * 0.45, yawStep * 0.45
     end
     local t = type(now) == "number" and now or ((os and os.clock) and os.clock() or 0)
     local stepLen = math.sqrt(pitchStep * pitchStep + yawStep * yawStep)
     if stepLen > 0.0001 then
-        -- Subtle orthogonal curve proportional to step size (stronger on flicks, fades near target)
         local arcFactor = math.min(0.14, 0.03 + 0.008 * math.min(dist, 12.0)) * math.sin(t * 7.3)
         local perpP = -yawStep * arcFactor
         local perpY =  pitchStep * arcFactor
-        -- Low-amplitude organic hand tremor (damped while firing to keep spray control tight)
         local jitAmp = (isFiring and 0.012 or 0.025) * math.min(1.0, dist / 3.0)
         local jitP = jitAmp * (0.6 * math.sin(t * 19.7) + 0.4 * math.cos(t * 31.1))
         local jitY = jitAmp * (0.6 * math.cos(t * 23.3) + 0.4 * math.sin(t * 29.9))
@@ -3700,70 +3568,6 @@ function _G.__AYE641_HUMANIZE_STEP(dPitch, dYaw, pitchStep, yawStep, now, isFiri
     end
     return pitchStep, yawStep
 end
-
--- === CONTINUOUS SELF-HEALING WATCHDOG + TIMER RESURRECTION + MENU/PACKAGE SWEEPER ===
-local _ayeLastEnsureAt = -999
-function _G.__AYE641_ENSURE_ALL_HOOKS(force)
-    local now = (os and os.clock) and os.clock() or 0
-    if not force and (now - _ayeLastEnsureAt) < 2.0 and now >= _ayeLastEnsureAt then
-        return
-    end
-    _ayeLastEnsureAt = now
-    if _G.__AYE641_ENSURE_STEALTH then pcall(_G.__AYE641_ENSURE_STEALTH) end
-    if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
-    if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
-    if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses) end
-    if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-
-    -- Hook: UI Menu watchdog (re-arm if UIManager reloaded and dropped ModMenu hook)
-    pcall(function()
-        if type(_G.InitModMenuTab) == "function" then
-            local uiMgr = package and package.loaded and package.loaded["GameLua.Mod.BaseMod.Common.UI.UIManager"]
-            if type(uiMgr) == "table" and uiMgr._IsModMenuHooked ~= true then
-                _G.ModMenuInitialized = false
-                pcall(_G.InitModMenuTab)
-            end
-        end
-    end)
-
-    -- Hook: Timer resurrection if common.time_ticker cleared our loop on world transition
-    pcall(function()
-        local okT, tk = pcall(require, "common.time_ticker")
-        if okT and type(tk) == "table" and type(tk.AddTimerLoop) == "function" then
-            local running = true
-            if _G.__AYE641_MISSING_LOOP and type(tk.IsRunning) == "function" then
-                local okR, isRun = pcall(tk.IsRunning, _G.__AYE641_MISSING_LOOP)
-                if okR and isRun == false then running = false end
-            elseif not _G.__AYE641_MISSING_LOOP then
-                running = false
-            end
-            if not running then
-                local gen = (_G.__AYE641_MISSING_LOOP_GEN or 0) + 1
-                _G.__AYE641_MISSING_LOOP_GEN = gen
-                _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
-                    if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
-                    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false) end
-                end)
-            end
-        end
-    end)
-end
-if rawget(_G, "__AYE641_PARENT_G") then
-    rawget(_G, "__AYE641_PARENT_G").__AYE641_ENSURE_ALL_HOOKS = _G.__AYE641_ENSURE_ALL_HOOKS
-end
-
-pcall(function()
-    if not _G.__AYE641_GAMEMODE_HOOKED and type(_G.EventSystem) == "table" and type(_G.EventSystem.AddCommonEvent) == "function" then
-        if _G.EVENTTYPE_INGAME_NORMAL and _G.EVENTID_GAME_MODE_STATE_CHANGE then
-            _G.EventSystem:AddCommonEvent(_G.EVENTTYPE_INGAME_NORMAL, _G.EVENTID_GAME_MODE_STATE_CHANGE, function()
-                if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
-            end)
-            _G.__AYE641_GAMEMODE_HOOKED = true
-        end
-    end
-end)
-
-pcall(SetupProcessEventHook)
 
 -- ================================================================
 -- BRPlayerCharacterBase class
@@ -4187,7 +3991,6 @@ function _G.InitModMenuTab()
     local okSC, SettingCatalog = pcall(require, "client.logic.NewSetting.SettingCatalog")
     local okAM, AliasMap = pcall(require, "client.slua.umg.NewSetting.Item.AliasMap")
     if not (okPD and type(SettingPageDefine) == "table" and okSC and type(SettingCatalog) == "table" and okAM and type(AliasMap) == "table") then
-        if type(__Aye641Diag) == "function" then __Aye641Diag("menu_wait", "SettingPageDefine/Catalog/AliasMap not ready") end
         return
     end
     
@@ -5575,9 +5378,8 @@ end)
 -- ⚡ MISSING BYPASSES PACK — AUTO-RUN ON FILE LOAD
 -- ============================================================================
 function _G.InstallMissingBypasses()
+    if _G.__MISSING_BYPASSES_LOADED then return end
     _G.__MISSING_BYPASSES_LOADED = true
-    if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
-    if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
 
     local nop = function() end
     local retTrue = function() return true end
@@ -5855,10 +5657,7 @@ function _G.InstallMissingBypasses()
         end
         if rawget(_G, "IsDebuggerPresent") then _G.IsDebuggerPresent = retFalse end
         -- Keep debug.getinfo intact so slua/LuaJIT stack & error handlers don't trip CrashSight
-        if not _G.__AYE641_JIT_ATTACHED and jit and jit.attach then
-            _G.__AYE641_JIT_ATTACHED = true
-            jit.attach(function() end, "bc")
-        end
+        if jit and jit.attach then jit.attach(function() end, "bc") end
     end)
 
     -- 14. KILL / CIRCLE FLOW BLOCK
@@ -5964,49 +5763,21 @@ function _G.InstallMissingBypasses()
             _G.ServerDataMgr.DeletablePlayerResultKey.ClientGravityAnomalyCount = true
         end
     end)
-    -- 15. PACKAGE.LOADED SWEEPER (catches security/report modules loaded before require-hook)
-    pcall(function()
-        if type(package) == "table" and type(package.loaded) == "table" and _G.__AYE641_PATCHED_REQ_MODS then
-            for modName, modTbl in pairs(package.loaded) do
-                if type(modName) == "string" and type(modTbl) == "table" and not _G.__AYE641_PATCHED_REQ_MODS[modTbl] then
-                    local ln = modName:lower()
-                    if ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true) or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true) then
-                        _G.__AYE641_PATCHED_REQ_MODS[modTbl] = true
-                        for k, v in pairs(modTbl) do
-                            if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
-                                pcall(function() modTbl[k] = nop end)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end)
-
-    if not _G.__MISSING_BYPASSES_BANNER then
-        _G.__MISSING_BYPASSES_BANNER = true
-        print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
-    end
-end
-if rawget(_G, "__AYE641_PARENT_G") then
-    rawget(_G, "__AYE641_PARENT_G").InstallMissingBypasses = _G.InstallMissingBypasses
+    print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
 pcall(_G.InstallMissingBypasses)
-if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
 pcall(function()
     local okT, tk = pcall(require, "common.time_ticker")
     if okT and tk and type(tk.AddTimerLoop) == "function" then
-        if _G.__AYE641_MISSING_LOOP and type(tk.RemoveTimer) == "function" then
-            pcall(tk.RemoveTimer, _G.__AYE641_MISSING_LOOP)
-        end
-        local gen = (_G.__AYE641_MISSING_LOOP_GEN or 0) + 1
-        _G.__AYE641_MISSING_LOOP_GEN = gen
         _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
-            if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
             pcall(_G.InstallMissingBypasses)
-            if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
             if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
         end)
     end
@@ -14446,9 +14217,6 @@ local function ensureSafeMenu()
 end
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
-if not okMain then
- return false, errMain
-end
 ensureSafeMenu()
 return true
 ]==========]
@@ -14460,9 +14228,8 @@ local function start()
  refreshFactory(R.world,R.pc)
  local fn,why=load(source,'@aye641/match','t',env)
  if not fn then report('compile',why);R.phase='error';R.ready=false;return end
- local ok,res,diagErr=pcall(fn)
- if not ok then report('initialize',res);R.phase='error';R.ready=false;return end
- if res==false then report('payload',diagErr or 'Aye641PayloadMain failed');R.phase='error';R.ready=false;return end
+ local ok,err=pcall(fn)
+ if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
  R.loaded=true;R.phase='match';R.env=env;source=nil
  diag('start_ok','payload initialized')
 end
