@@ -10308,6 +10308,17 @@ do
         if key ~= "magic" and v3Active then
             local fovVal = tonumber(v3.AimFOV)
             if finite(fovVal) and fovVal > 0 then
+                local isADS = false
+                pcall(function()
+                    local pc = F.PC and F.PC()
+                    local player = pc and (pc.K2_GetPawn and pc:K2_GetPawn() or pc.Pawn)
+                    if player then
+                        isADS = (player.bIsGunADS == true) or (player.bIsWeaponAiming == true) or (player.bIsScope == true)
+                    end
+                end)
+                local scopeMult = (isADS and tonumber(v3.ScopeFOVMult)) or 1
+                if not finite(scopeMult) or scopeMult < 1 then scopeMult = 1 end
+                if scopeMult > 4 then scopeMult = 4 end
                 local vpX, vpScale = 1920, 1
                 pcall(function()
                     local ui = require("client.common.ui_util")
@@ -10320,8 +10331,8 @@ do
                         if finite(sc) and sc > 0 then vpScale = sc end
                     end
                 end)
-                local diam = (fovVal / 100.0) * (vpX / vpScale)
-                return math.max(20, math.min((vpX / vpScale) * 1.5, diam))
+                local diam = ((fovVal * scopeMult) / 100.0) * (vpX / vpScale)
+                return math.max(20, math.min((vpX / vpScale) * 4.5, diam))
             end
         end
         local n=tonumber(F.Settings.AimCircle)
@@ -10434,7 +10445,7 @@ do
                             r.Widget:SetRenderScale(g_vipserver_ESPV2(diameter/120,diameter/120));r.Diameter=diameter
                         end
                         if not r.Visible then r.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible);r.Visible=true end
-                        C.Status="ready"
+                        C.Status="ready";C.Due=now+0.05
                     end
                 elseif r and r.Visible then r.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed);r.Visible=false end
             end
@@ -11606,9 +11617,27 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- Bounded peek origins (max 5) to keep close-fight raycasting fast while supporting leaning/peeking
+    -- Bounded peek origins using target-aligned lateral vectors so ADS/FPP/TPP leaning behind cover never flips backwards
     local eyeOrigins = { toVec(camLoc) }
     pcall(function()
+        local refAim = headPos or prefPos
+        local crx, cry = 1.0, 0.0
+        if refAim then
+            local tdx, tdy = refAim.X - camLoc.X, refAim.Y - camLoc.Y
+            local thor = math.sqrt(tdx * tdx + tdy * tdy)
+            if thor > 1e-3 then
+                crx, cry = -tdy / thor, tdx / thor
+            end
+        end
+        if player and type(player.GetPawnViewLocation) == "function" then
+            local okV, pv = pcall(player.GetPawnViewLocation, player)
+            if okV and pv and (pv.X ~= 0 or pv.Y ~= 0 or pv.Z ~= 0) then
+                local dv = (pv.X - camLoc.X)^2 + (pv.Y - camLoc.Y)^2 + (pv.Z - camLoc.Z)^2
+                if dv > 25.0 then
+                    eyeOrigins[#eyeOrigins + 1] = toVec(pv)
+                end
+            end
+        end
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
         if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
             pHead = _G.Aye641GetBonePos(player, "Head", 1)
@@ -11616,14 +11645,11 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
             local eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
             eyeOrigins[#eyeOrigins + 1] = toVec(eyeHead)
-            local cdx, cdy = pHead.X - camLoc.X, pHead.Y - camLoc.Y
-            local chor = math.sqrt(cdx * cdx + cdy * cdy)
-            if chor > 1e-3 then
-                local crx, cry = -cdy / chor, cdx / chor
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 22.0, Y = eyeHead.Y + cry * 22.0, Z = eyeHead.Z })
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 22.0, Y = eyeHead.Y - cry * 22.0, Z = eyeHead.Z })
-            end
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 40.0, Y = eyeHead.Y + cry * 40.0, Z = eyeHead.Z })
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 40.0, Y = eyeHead.Y - cry * 40.0, Z = eyeHead.Z })
         end
+        eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 35.0, Y = camLoc.Y + cry * 35.0, Z = camLoc.Z })
+        eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X - crx * 35.0, Y = camLoc.Y - cry * 35.0, Z = camLoc.Z })
         local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
         if not w and player and type(player.GetCurrentShootWeapon) == "function" then
             w = player:GetCurrentShootWeapon()
@@ -12092,7 +12118,8 @@ _G.AimTouch = function()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 _G.AimTouchVisCache = _G.AimTouchVisCache or {}
                 local entry = _G.AimTouchVisCache[tId]
-                if not entry or curTime < entry.time or (curTime - entry.time) > 0.06 then
+                local visTTL = (entry and entry.hidden) and 0.02 or 0.06
+                if not entry or curTime < entry.time or (curTime - entry.time) > visTTL then
                     local visOk, visPt, visBone = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
                     entry = { hidden = not visOk, pos = visPt, bone = visBone, time = curTime }
                     _G.AimTouchVisCache[tId] = entry
