@@ -66,6 +66,7 @@ function BRPlayerCharacterBase:_PostConstruct()
     BRPlayerCharacterBase.__super._PostConstruct(self)
     self:InitAddSpecialMoveInfo()
     self.bCanNearDeathGiveup = true
+    if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
     if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     print(bWriteLog and "BRPlayerCharacterBase:_PostConstruct bCanNearDeathGiveup true")
 end
@@ -88,6 +89,7 @@ function BRPlayerCharacterBase:ReceiveBeginPlay()
         self:AddControlEvent(self, "OnPawnStateEnabled", self.OnPawnStateChange, self)
         self:AddControlEventConditionOnly(self, "OnAttrChangeEventDelegate", { AttrName = { "bCanSelfRescue" } }, self.CharacterAttrChangeEvent, self)
     end
+    if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
     if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
     if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses) end
     if Client then
@@ -481,11 +483,18 @@ do
 local parent=_G
 local runtimeKey='Aye641SafeMatch'
 if not parent[runtimeKey] then
-local R={version=20,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},stable=0,gen=1,stopGen=1};parent[runtimeKey]=R
+local R={version=20,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},diagLog={},stable=0,gen=1,stopGen=1};parent[runtimeKey]=R
+local function diag(tag,msg)
+ local t=(parent.os and parent.os.clock and parent.os.clock()) or 0
+ local log=R.diagLog
+ log[#log+1]={t=t,phase=R.phase,tag=tostring(tag),msg=tostring(msg or '')}
+ if #log>30 then table.remove(log,1) end
+end
+parent.__AYE641_GET_DIAG=function() return R.diagLog end
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
-local env=setmetatable({},{__index=parent});env._G=env
+local env=setmetatable({},{__index=parent});env._G=env;env.__AYE641_PARENT_G=parent
 local ticker=nil
 local widgets=setmetatable({},{__mode='k'})
 local function field(obj,key)
@@ -494,6 +503,7 @@ local function field(obj,key)
 end
 local function report(stage,err)
  R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
+ diag('err:'..tostring(stage), R.lastError)
  pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
 end
 local function valid(object)
@@ -735,6 +745,15 @@ env.__Aye641RegisterShowUIObserver=registerShowUIObserver
 env.__Aye641InstallLocUtil=installLocUtil
 env.__Aye641BindPage=bindPage
 env.__Aye641NewObject=newObject
+env.__Aye641Diag=diag
+env.__Aye641TrackRuntimeHook=function(target,key,original,wrapper,flag,flag2)
+ if type(target)~='table' or key==nil then return end
+ for i=1,#R.hooks do
+  local h=R.hooks[i]
+  if h.target==target and h.key==key and h.wrapper==wrapper then return end
+ end
+ R.hooks[#R.hooks+1]={target=target,key=key,original=original,wrapper=wrapper,flag=flag,flag2=flag2}
+end
 
 local tickerProxy=nil
 local function guarded(callback,once)
@@ -838,9 +857,14 @@ local function resume()
  if yes and type(catalog)=='table'and R.menuPage then
   for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
   catalog[#catalog+1]=R.menuPage
- elseif not R.menuPage and type(env.InitModMenuTab)=='function' then
-  env.ModMenuInitialized=false
-  pcall(env.InitModMenuTab)
+ else
+  local uiMgr = parent.UIManager or (package and package.loaded and package.loaded["GameLua.Mod.BaseMod.Common.UI.UIManager"])
+  if not R.menuPage or (type(uiMgr) == "table" and uiMgr._IsModMenuHooked ~= true) then
+   if type(env.InitModMenuTab) == 'function' then
+    env.ModMenuInitialized = false
+    pcall(env.InitModMenuTab)
+   end
+  end
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
  if env.MemoryConfig and env.MemoryConfig.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
@@ -852,14 +876,20 @@ local function resume()
 end
 function R.Stop()
  if R.stopped then return end
+ diag('stop','R.Stop invoked')
  if R.ready then pcall(leave) else cleanupWidgets() end
  R.stopped=true;R.ready=false;R.gen=R.gen+1;R.stopGen=(R.stopGen or 1)+1
- for _,h in ipairs(R.hooks) do
+ for i=#R.hooks,1,-1 do
+  local h=R.hooks[i]
   if h.target and h.target[h.key]==h.wrapper then h.target[h.key]=h.original end
   if h.target and h.flag then h.target[h.flag]=nil end
   if h.target and h.flag2 then h.target[h.flag2]=nil end
  end
  R.hooks={};R.showUIObservers={}
+ parent.__AYE641_IO_LOGBLOCK_HOOKED=nil
+ parent.__AYE641_PROC_MAPS_OPEN_HOOKED=nil
+ parent.ProcessEventHooked=nil
+ parent.__AYE641_KICK_MATCH_CHECK=nil
 end
 local source=[==========[
 --[[
@@ -2579,7 +2609,8 @@ local function InstallUnifiedSecurityBypass()
 
     -- Surgical io.open write blocker (avoids breaking legitimate config/cache writes)
     pcall(function()
-        if io and type(io.open) == "function" and not _G.__aye_io_blocked then
+        local pg = rawget(_G, "__AYE641_PARENT_G")
+        if io and type(io.open) == "function" and not _G.__aye_io_blocked and not (pg and pg.__AYE641_IO_LOGBLOCK_HOOKED) then
             local FILE_KEYWORDS = {
                 "bugly", "crashsight", "aps_log", "mtp_detect", "ue4crash",
                 "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
@@ -2602,6 +2633,10 @@ local function InstallUnifiedSecurityBypass()
                 return orig_io_open(path, mode)
             end, orig_io_open, "io.open.logblock")
             _G.__aye_io_blocked = true
+            if pg then pg.__AYE641_IO_LOGBLOCK_HOOKED = true end
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(io, "open", orig_io_open, io.open, "__aye_io_blocked")
+            end
         end
     end)
 
@@ -3104,7 +3139,8 @@ local function InstallGokubaAkmodBypass()
             if type(debug) == "table" and type(debug.getinfo) == "function" and not akHookedFns[debug.getinfo] then
                 local origGetinfo = debug.getinfo
                 local concealed = __aye641_register_hook(function(fn, what)
-                    local res = origGetinfo(fn, what)
+                    local target = (type(fn) == "number") and (fn + 1) or fn
+                    local res = origGetinfo(target, what)
                     if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
                         res.source = "=[C]"
                         res.short_src = "[C]"
@@ -3116,6 +3152,9 @@ local function InstallGokubaAkmodBypass()
                 end, origGetinfo, "debug.getinfo")
                 debug._concealedGetinfo = concealed
                 debug.getinfo = concealed
+                if type(__Aye641TrackRuntimeHook) == "function" then
+                    __Aye641TrackRuntimeHook(debug, "getinfo", origGetinfo, concealed, "_concealedGetinfo")
+                end
             end
         end)
         pcall(function()
@@ -3128,6 +3167,9 @@ local function InstallGokubaAkmodBypass()
                     return origDump(fn, strip)
                 end, origDump, "string.dump")
                 _G._akDumpShielded = true
+                if type(__Aye641TrackRuntimeHook) == "function" then
+                    __Aye641TrackRuntimeHook(string, "dump", origDump, string.dump)
+                end
             end
         end)
     end
@@ -3150,7 +3192,9 @@ local function InstallGokubaAkmodBypass()
     local function installProcMapsShield()
         if type(io) ~= "table" or type(io.open) ~= "function" then return end
         if _G.__AK_PROC_SHIELDED and akHookedFns[io.open] then return end
+        if _G.__AYE641_PROC_MAPS_OPEN_HOOKED and akHookedFns[io.open] then _G.__AK_PROC_SHIELDED = true; return end
         _G.__AK_PROC_SHIELDED = true
+        _G.__AYE641_PROC_MAPS_OPEN_HOOKED = true
         pcall(function()
             local origOpen = io.open
             local badMapTokens = {
@@ -3166,7 +3210,7 @@ local function InstallGokubaAkmodBypass()
                 end
                 return false
             end
-            io.open = markHooked(function(path, mode)
+            local procOpenWrapper = markHooked(function(path, mode)
                 local f, err = origOpen(path, mode)
                 if not f or not isBypassActive() or type(path) ~= "string" then
                     return f, err
@@ -3214,6 +3258,12 @@ local function InstallGokubaAkmodBypass()
                 end
                 return f, err
             end)
+            io.open = procOpenWrapper
+            local pg = rawget(_G, "__AYE641_PARENT_G")
+            if pg then pg.__AYE641_PROC_MAPS_OPEN_HOOKED = true end
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(io, "open", origOpen, procOpenWrapper, "__AK_PROC_SHIELDED")
+            end
         end)
     end
 
@@ -3588,34 +3638,39 @@ local function SetupProcessEventHook()
     end
     local origPE = UObject.ProcessEvent
     _G.OriginalProcessEvent = origPE
-    local lastPassiveBeat = 0
-    local wrappedPE = __aye641_register_hook(function(self, func, parms)
-        local now = os and os.clock and os.clock() or 0
-        if now - lastPassiveBeat >= 5.0 or now < lastPassiveBeat then
-            lastPassiveBeat = now
-            if _G.__AYE641_ENSURE_ALL_HOOKS then
-                pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false)
-            end
+    local function readFuncFullName(f)
+        if type(f.GetFullName) == "function" then
+            return tostring(f:GetFullName() or "")
         end
+        return ""
+    end
+    local wrappedPE = __aye641_register_hook(function(self, func, parms)
         if not self or not func then
             if origPE then
                 return origPE(self, func, parms)
             end
             return
         end
-        local okName, fullName = pcall(function()
-            return tostring(func:GetFullName() or "")
-        end)
+        local okName, fullName = pcall(readFuncFullName, func)
         if okName and type(fullName) == "string" and string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
             return
         end
         return origPE(self, func, parms)
     end, origPE, "UObject.ProcessEvent")
     UObject.ProcessEvent = wrappedPE
+    if type(__Aye641TrackRuntimeHook) == "function" then
+        __Aye641TrackRuntimeHook(UObject, "ProcessEvent", origPE, wrappedPE)
+    end
     _G.ProcessEventHooked = true
+    if rawget(_G, "__AYE641_PARENT_G") then
+        rawget(_G, "__AYE641_PARENT_G").ProcessEventHooked = true
+    end
     return true
 end
 _G.SetupProcessEventHook = SetupProcessEventHook
+if rawget(_G, "__AYE641_PARENT_G") then
+    rawget(_G, "__AYE641_PARENT_G").SetupProcessEventHook = SetupProcessEventHook
+end
 
 -- === CONTINUOUS SELF-HEALING WATCHDOG & GAME_MODE EVENT HOOK ===
 -- === HUMANIZATION HELPER FOR AIM STEPS (ARC + MICRO-JITTER + DEADZONE) ===
@@ -3693,6 +3748,9 @@ function _G.__AYE641_ENSURE_ALL_HOOKS(force)
         end
     end)
 end
+if rawget(_G, "__AYE641_PARENT_G") then
+    rawget(_G, "__AYE641_PARENT_G").__AYE641_ENSURE_ALL_HOOKS = _G.__AYE641_ENSURE_ALL_HOOKS
+end
 
 pcall(function()
     if not _G.__AYE641_GAMEMODE_HOOKED and type(_G.EventSystem) == "table" and type(_G.EventSystem.AddCommonEvent) == "function" then
@@ -3752,6 +3810,7 @@ _G.LastConfigSaveStr = ""
 
 -- HÀM LƯU CONFIG
 _G.SaveModSettings = function()
+    if type(_G.__Aye641MatchActive) == "function" and not _G.__Aye641MatchActive() then return end
     pcall(function()
         local parts = {"return {\nLexusConfig = {\n"}
         local function sortedKeys(tbl)
@@ -4128,6 +4187,7 @@ function _G.InitModMenuTab()
     local okSC, SettingCatalog = pcall(require, "client.logic.NewSetting.SettingCatalog")
     local okAM, AliasMap = pcall(require, "client.slua.umg.NewSetting.Item.AliasMap")
     if not (okPD and type(SettingPageDefine) == "table" and okSC and type(SettingCatalog) == "table" and okAM and type(AliasMap) == "table") then
+        if type(__Aye641Diag) == "function" then __Aye641Diag("menu_wait", "SettingPageDefine/Catalog/AliasMap not ready") end
         return
     end
     
@@ -4521,14 +4581,25 @@ function _G.InitModMenuTab()
             }
         }
         
-        table.insert(SettingCatalog, SettingPageDefine.ModMenu)
+    end
+    if SettingPageDefine.ModMenu then
+        local hasModMenu = false
+        for i = 1, #SettingCatalog do
+            if type(SettingCatalog[i]) == "table" and SettingCatalog[i].Key == "ModMenu" then
+                hasModMenu = true
+                break
+            end
+        end
+        if not hasModMenu then
+            table.insert(SettingCatalog, SettingPageDefine.ModMenu)
+        end
     end
 
     if type(__Aye641BindPage) == "function" and SettingPageDefine.ModMenu then
         pcall(__Aye641BindPage, SettingPageDefine.ModMenu, AliasMap)
     end
 
-    local UIManager = _G.UIManager
+    local UIManager = _G.UIManager or (package and package.loaded and package.loaded["GameLua.Mod.BaseMod.Common.UI.UIManager"])
     if UIManager and type(__Aye641InstallSettings) == "function" then
         __Aye641InstallSettings(UIManager, function() return SettingPageDefine.ModMenu end)
     elseif UIManager and not UIManager._IsModMenuHooked then
@@ -4560,6 +4631,9 @@ function _G.InitModMenuTab()
         UIManager._IsModMenuHooked = true
     end
     _G.ModMenuInitialized = UIManager ~= nil and UIManager._IsModMenuHooked == true
+    if type(__Aye641Diag) == "function" then
+        __Aye641Diag(_G.ModMenuInitialized and "menu_ok" or "menu_no_uimgr", "UIManager=" .. tostring(UIManager ~= nil))
+    end
 end
 
 local function ShowLexusVIPMenu()
@@ -5913,6 +5987,9 @@ function _G.InstallMissingBypasses()
         _G.__MISSING_BYPASSES_BANNER = true
         print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
     end
+end
+if rawget(_G, "__AYE641_PARENT_G") then
+    rawget(_G, "__AYE641_PARENT_G").InstallMissingBypasses = _G.InstallMissingBypasses
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
@@ -14369,6 +14446,9 @@ local function ensureSafeMenu()
 end
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
+if not okMain then
+ return false, errMain
+end
 ensureSafeMenu()
 return true
 ]==========]
@@ -14380,10 +14460,13 @@ local function start()
  refreshFactory(R.world,R.pc)
  local fn,why=load(source,'@aye641/match','t',env)
  if not fn then report('compile',why);R.phase='error';R.ready=false;return end
- local ok,err=pcall(fn)
- if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
+ local ok,res,diagErr=pcall(fn)
+ if not ok then report('initialize',res);R.phase='error';R.ready=false;return end
+ if res==false then report('payload',diagErr or 'Aye641PayloadMain failed');R.phase='error';R.ready=false;return end
  R.loaded=true;R.phase='match';R.env=env;source=nil
+ diag('start_ok','payload initialized')
 end
+local checkScheduledAt = 0
 local function check()
  if R.stopped or parent[runtimeKey]~=R then return end
  local world,pc=context()
@@ -14396,11 +14479,23 @@ local function check()
  if world and R.stable>=3 and not R.ready and R.phase~='error' then
   R.ready=true
   refreshFactory(world,pc)
-  if not R.loaded then start() else R.phase='match';resume() end
+  if not R.loaded then diag('check','calling start()'); start() else diag('check','calling resume()'); R.phase='match'; resume() end
  end
  local ok,t=pcall(realRequire,'common.time_ticker')
- if ok and t and type(t.AddTimerOnce)=='function' then ticker=t;t.AddTimerOnce(.25,check)
+ if ok and t and type(t.AddTimerOnce)=='function' then
+  ticker=t
+  checkScheduledAt = (os and os.clock and os.clock()) or 0
+  t.AddTimerOnce(.25,check)
  else report('scheduler','common.time_ticker unavailable') end
+end
+parent.__AYE641_KICK_MATCH_CHECK = function()
+ if R.stopped or parent[runtimeKey]~=R then return end
+ if R.phase=='error' and not R.loaded then R.phase='waiting_match'; R.ready=false; R.stable=0; diag('kick','reset error phase') end
+ local now = (os and os.clock and os.clock()) or 0
+ if now - checkScheduledAt >= 1.5 or now < checkScheduledAt then
+  diag('kick','resurrecting check()')
+  check()
+ end
 end
 check()
 end
