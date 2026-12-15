@@ -850,7 +850,7 @@ local function resume()
   pcall(_G.__Aye641ResumeCVar.Apply)
  end
  if _G.__Aye641ForceResolveUE then pcall(_G.__Aye641ForceResolveUE) end
- if _G.__Aye641StripModMenu and yes and type(catalog)=='table' then
+ if false then -- [V10] StripModMenu disabled: removes what resume just added
   pcall(_G.__Aye641StripModMenu, catalog)
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
@@ -894,7 +894,7 @@ local source=[==========[
 local function Aye641PayloadMain()
 local function _aye641_log(msg)
     pcall(function()
-        local paths = {"ShadowTrackerExtra/Saved/SaveGames/aye641_rt.log", "/sdcard/Download/aye641_rt.log", "/sdcard/aye641_rt.log"}
+        local paths = {"ShadowTrackerExtra/Saved/SaveGames/aye641_rt.log", "/sdcard/Android/data/com.tencent.ig/files/aye641_rt.log", "/sdcard/Download/aye641_rt.log", "/sdcard/aye641_rt.log", "aye641_rt.log"}
         for _, p in ipairs(paths) do
             local f = io.open(p, "a")
             if f then
