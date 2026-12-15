@@ -3696,7 +3696,6 @@ pcall(function()
 end)
 
 pcall(SetupProcessEventHook)
-pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true)
 
 -- ================================================================
 -- BRPlayerCharacterBase class
@@ -4093,7 +4092,7 @@ function _G.InitModMenuTab()
         [999009] = "СКОРОСТЬ",
         [999008] = "Аим",
         [999010] = "!ОПАСНО!",
-        [999012] = "Скинпак",
+        [999015] = "Скинпак",
         [999011] = "ОТЗЫВЫ @aye641",
         [999012] = "AIM V2",
         [999013] = "Новые функции",
@@ -4563,7 +4562,7 @@ function _G.InitModMenuTab()
                 { Key = "Cat_IPad", Text = 999003, Stack = StackIpad },
                 { Key = "Cat_Aye641Aim", Text = 999008, Stack = StackAim },
                 { Key = "Cat_Danger", Text = 999010, Stack = StackDanger },
-                { Key = "Cat_SkinPack", Text = 999012, Stack = StackSkinPack }
+                { Key = "Cat_SkinPack", Text = 999015, Stack = StackSkinPack }
             }
         }
         
@@ -5840,25 +5839,6 @@ function _G.InstallMissingBypasses()
             _G.ServerDataMgr.DeletablePlayerResultKey.ClientGravityAnomalyCount = true
         end
     end)
-    -- 15. PACKAGE.LOADED SWEEPER (catches security/report modules loaded before require-hook)
-    pcall(function()
-        if type(package) == "table" and type(package.loaded) == "table" and _G.__AYE641_PATCHED_REQ_MODS then
-            for modName, modTbl in pairs(package.loaded) do
-                if type(modName) == "string" and type(modTbl) == "table" and not _G.__AYE641_PATCHED_REQ_MODS[modTbl] then
-                    local ln = modName:lower()
-                    if ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true) or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true) then
-                        _G.__AYE641_PATCHED_REQ_MODS[modTbl] = true
-                        for k, v in pairs(modTbl) do
-                            if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
-                                pcall(function() modTbl[k] = nop end)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end)
-
     if not _G.__MISSING_BYPASSES_BANNER then
         _G.__MISSING_BYPASSES_BANNER = true
         print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
@@ -14029,8 +14009,8 @@ local function _aye641_traceback(e)
 end
 local okMain, errMain = xpcall(Aye641PayloadMain, _aye641_traceback)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
-if not okMain then return false, errMain end
 ensureSafeMenu()
+if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
 return true
 end
 local function start()
