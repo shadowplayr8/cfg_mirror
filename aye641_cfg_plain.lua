@@ -829,6 +829,7 @@ local function leave()
  hideCredits();clearMenu();cleanupWidgets()
 end
 local function resume()
+ if _G._aye641_log then _G._aye641_log("=== resume called ===") end
  R.gen=R.gen+1
  R.cachedEnums=nil
  resolveUE()
@@ -891,6 +892,21 @@ local source=[==========[
 ================================================================================
 ]]
 local function Aye641PayloadMain()
+local function _aye641_log(msg)
+    pcall(function()
+        local paths = {"/sdcard/Download/aye641_rt.log", "/sdcard/aye641_rt.log"}
+        for _, p in ipairs(paths) do
+            local f = io.open(p, "a")
+            if f then
+                f:write(tostring(msg) .. "\n")
+                f:close()
+                return
+            end
+        end
+    end)
+end
+rawset(rawget(_G, "_REAL_G") or _G, "_aye641_log", _aye641_log)
+_aye641_log("=== payload_start ===")
 ENetRole = import("ENetRole")
 EPawnState = import("EPawnState")
 ESpecialMovementType = import("ESpecialMovementType")
@@ -2658,10 +2674,10 @@ local function InstallUnifiedSecurityBypass()
     end)
 
     _G.__UNIFIED_SEC_BYPASS_LOADED = true
-    _REAL_G.silenceTable = silenceTable
-    _REAL_G.patchBanAndShootModule = patchBanAndShootModule
-    _REAL_G.isPacketBlocked = isPacketBlocked
-    _REAL_G.isBlacklisted = isBlacklisted
+    _REAL_REAL_G.silenceTable = silenceTable
+    _REAL_REAL_G.patchBanAndShootModule = patchBanAndShootModule
+    _REAL_REAL_G.isPacketBlocked = isPacketBlocked
+    _REAL_REAL_G.isBlacklisted = isBlacklisted
 end
 
 -- ========================================================================
@@ -14371,9 +14387,55 @@ _REAL_G.__Aye641_deps = {
 _G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
 _G.__AYE641_LOG_SINK_LOADED = nil
 if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
+-- [V6b] Export payload locals to _REAL_G (real _G, not env)
+_REAL_G.safe_require = safe_require
+_REAL_G.hookMethod = hookMethod
+_REAL_G.isBypassActive = isBypassActive
+_REAL_G.registerStealthHook = registerStealthHook
+_REAL_G.tryImport = tryImport
+_REAL_G._hookedMethods = _hookedMethods
+_REAL_G._patchedTables = _patchedTables
+_REAL_G._raw_tostring = _raw_tostring
+_REAL_G._REAL_G = _REAL_G
+_REAL_G.InstallUltimateWallhackBypass = InstallUltimateWallhackBypass
+_REAL_G.InstallAimbotRecoilBypass = InstallAimbotRecoilBypass
+_REAL_G.InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass
+_REAL_G.InstallDeviceBanBypass = InstallDeviceBanBypass
+_REAL_G.InstallMD5Bypass = InstallMD5Bypass
+_REAL_G.InstallHiggsBypass = InstallHiggsBypass
+_REAL_G.InstallXeryExtendedBypass = InstallXeryExtendedBypass
+_REAL_G.InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass
+_REAL_G.InstallZaletikMagicBypass = InstallZaletikMagicBypass
+_REAL_G.InstallLakichMergedWatcher = InstallLakichMergedWatcher
+_REAL_G.__Aye641_deps = {
+    safe_require = safe_require,
+    hookMethod = hookMethod,
+    isBypassActive = isBypassActive,
+    registerStealthHook = registerStealthHook,
+    tryImport = tryImport,
+    _hookedMethods = _hookedMethods,
+    _patchedTables = _patchedTables,
+    _REAL_G = _REAL_G,
+    _raw_tostring = _raw_tostring,
+    InstallUltimateWallhackBypass = InstallUltimateWallhackBypass,
+    InstallAimbotRecoilBypass = InstallAimbotRecoilBypass,
+    InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass,
+    InstallDeviceBanBypass = InstallDeviceBanBypass,
+    InstallMD5Bypass = InstallMD5Bypass,
+    InstallHiggsBypass = InstallHiggsBypass,
+    InstallXeryExtendedBypass = InstallXeryExtendedBypass,
+    InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass,
+    InstallZaletikMagicBypass = InstallZaletikMagicBypass,
+    InstallLakichMergedWatcher = InstallLakichMergedWatcher,
+}
+_G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
+_G.__AYE641_LOG_SINK_LOADED = nil
+if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
+_aye641_log("=== payload_end === safe_require=" .. type(_G.safe_require) .. " hookMethod=" .. type(_G.hookMethod) .. " deps=" .. type(_G.__Aye641_deps))
 end
 local safeMenuTries = 0
 local function ensureSafeMenu()
+ if _G._aye641_log then _G._aye641_log("ensureSafeMenu #" .. tostring(safeMenuTries) .. " ModMenuInitialized=" .. tostring(_G.ModMenuInitialized)) end
  if not _G.ModMenuInitialized then pcall(_G.InitModMenuTab) end
  pcall(_G.__Aye641ShowCredits)
  safeMenuTries = safeMenuTries + 1
@@ -14509,7 +14571,7 @@ local function InstallRuntimeMetaGuard()
     pcall(function()
         math.randomseed((os.time and os.time() or 0) + (os.clock and math.floor(os.clock()*1000) or 0))
     end)
-    _REAL_G.__Aye641MetaGuard = { Reset = resetFlags }
+    _REAL_REAL_G.__Aye641MetaGuard = { Reset = resetFlags }
     _G.__AYE641_RUNTIME_META_LOADED = true
 end
 
@@ -14536,7 +14598,7 @@ local function InstallHookRegistryGuard()
             for k in pairs(_G._hookedMethods) do _G._hookedMethods[k] = nil end
         end
     end
-    _REAL_G.__Aye641HookGuard = { Register = registerRef, StopAll = StopAll }
+    _REAL_REAL_G.__Aye641HookGuard = { Register = registerRef, StopAll = StopAll }
     _G.__AYE641_HOOK_REGISTRY_LOADED = true
 end
 
@@ -14599,10 +14661,10 @@ local function InstallImportWrap()
 end
 
 -- [V3] экспорт Install* в _G (вызовы перенесены в Aye641PayloadMain)
-_REAL_G.InstallSettingsDeepGuard = InstallSettingsDeepGuard
-_REAL_G.InstallRuntimeMetaGuard = InstallRuntimeMetaGuard
-_REAL_G.InstallHookRegistryGuard = InstallHookRegistryGuard
-_REAL_G.InstallImportWrap = InstallImportWrap
+_REAL_REAL_G.InstallSettingsDeepGuard = InstallSettingsDeepGuard
+_REAL_REAL_G.InstallRuntimeMetaGuard = InstallRuntimeMetaGuard
+_REAL_REAL_G.InstallHookRegistryGuard = InstallHookRegistryGuard
+_REAL_REAL_G.InstallImportWrap = InstallImportWrap
 
 -- ========================================================================
 -- ⚡ 12. DEVICE ID — рандом каждый запуск (убираем .sys_hw_cache persistence)
@@ -14708,7 +14770,7 @@ local function InstallResumeCVarRefresh()
             end
         end)
     end
-    _REAL_G.__Aye641ResumeCVar = { Apply = applyCVars }
+    _REAL_REAL_G.__Aye641ResumeCVar = { Apply = applyCVars }
     _G.__AYE641_RESUME_CVAR_LOADED = true
 end
 
@@ -14797,14 +14859,14 @@ local function InstallUEnumInvalidateGuard()
 end
 
 -- [V3] экспорт V2 Install* в _G
-_REAL_G.InstallAimTrackerLeakGuard = InstallAimTrackerLeakGuard
-_REAL_G.InstallResumeCVarRefresh = InstallResumeCVarRefresh
-_REAL_G.InstallAvatarLazyGuard = InstallAvatarLazyGuard
-_REAL_G.InstallSettingCatalogResumeGuard = InstallSettingCatalogResumeGuard
-_REAL_G.InstallUEnumInvalidateGuard = InstallUEnumInvalidateGuard
+_REAL_REAL_G.InstallAimTrackerLeakGuard = InstallAimTrackerLeakGuard
+_REAL_REAL_G.InstallResumeCVarRefresh = InstallResumeCVarRefresh
+_REAL_REAL_G.InstallAvatarLazyGuard = InstallAvatarLazyGuard
+_REAL_REAL_G.InstallSettingCatalogResumeGuard = InstallSettingCatalogResumeGuard
+_REAL_REAL_G.InstallUEnumInvalidateGuard = InstallUEnumInvalidateGuard
 
 -- [V3] Переустановка всех подсистем (для Stop→Start регресса)
-_REAL_G.__Aye641ReinstallAll = function()
+_REAL_REAL_G.__Aye641ReinstallAll = function()
     local d = _G.__Aye641_deps
     if d and d._patchedTables then
         for k in pairs(d._patchedTables) do d._patchedTables[k] = nil end
@@ -14872,13 +14934,14 @@ local function InstallLogSinkGuard()
     _G.__AYE641_LOG_SINK_LOADED = true
 end
 
-_REAL_G.InstallScreenshotDeepGuard = InstallScreenshotDeepGuard
-_REAL_G.InstallLogSinkGuard = InstallLogSinkGuard
+_REAL_REAL_G.InstallScreenshotDeepGuard = InstallScreenshotDeepGuard
+_REAL_REAL_G.InstallLogSinkGuard = InstallLogSinkGuard
 pcall(_G.InstallScreenshotDeepGuard)
 pcall(_G.InstallLogSinkGuard)
 
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
+if _G._aye641_log then _G._aye641_log("xpcall: ok=" .. tostring(okMain) .. " err=" .. tostring(errMain)) end
 ensureSafeMenu()
 return true
 ]==========]
@@ -14895,6 +14958,8 @@ local function start()
  R.loaded=true;R.phase='match';R.env=env;source=nil
 end
 local function check()
+ R._checkTick=(R._checkTick or 0)+1
+ if (R._checkTick<=10 or R._checkTick % 40 == 0) and _G._aye641_log then _G._aye641_log("check #" .. R._checkTick .. " phase=" .. tostring(R.phase) .. " ready=" .. tostring(R.ready) .. " loaded=" .. tostring(R.loaded)) end
  if R.stopped or parent[runtimeKey]~=R then return end
  local world,pc=context()
  if not world or world~=R.world or pc~=R.pc then
