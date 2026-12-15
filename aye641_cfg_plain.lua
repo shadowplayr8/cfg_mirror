@@ -2658,10 +2658,10 @@ local function InstallUnifiedSecurityBypass()
     end)
 
     _G.__UNIFIED_SEC_BYPASS_LOADED = true
-    _REAL_REAL_G.silenceTable = silenceTable
-    _REAL_REAL_G.patchBanAndShootModule = patchBanAndShootModule
-    _REAL_REAL_G.isPacketBlocked = isPacketBlocked
-    _REAL_REAL_G.isBlacklisted = isBlacklisted
+    _REAL_G.silenceTable = silenceTable
+    _REAL_G.patchBanAndShootModule = patchBanAndShootModule
+    _REAL_G.isPacketBlocked = isPacketBlocked
+    _REAL_G.isBlacklisted = isBlacklisted
 end
 
 -- ========================================================================
@@ -14371,50 +14371,6 @@ _REAL_G.__Aye641_deps = {
 _G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
 _G.__AYE641_LOG_SINK_LOADED = nil
 if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
--- [V6b] Export payload locals to _REAL_G (real _G, not env)
-_REAL_G.safe_require = safe_require
-_REAL_G.hookMethod = hookMethod
-_REAL_G.isBypassActive = isBypassActive
-_REAL_G.registerStealthHook = registerStealthHook
-_REAL_G.tryImport = tryImport
-_REAL_G._hookedMethods = _hookedMethods
-_REAL_G._patchedTables = _patchedTables
-_REAL_G._raw_tostring = _raw_tostring
-_REAL_G._REAL_G = _REAL_G
-_REAL_G.InstallUltimateWallhackBypass = InstallUltimateWallhackBypass
-_REAL_G.InstallAimbotRecoilBypass = InstallAimbotRecoilBypass
-_REAL_G.InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass
-_REAL_G.InstallDeviceBanBypass = InstallDeviceBanBypass
-_REAL_G.InstallMD5Bypass = InstallMD5Bypass
-_REAL_G.InstallHiggsBypass = InstallHiggsBypass
-_REAL_G.InstallXeryExtendedBypass = InstallXeryExtendedBypass
-_REAL_G.InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass
-_REAL_G.InstallZaletikMagicBypass = InstallZaletikMagicBypass
-_REAL_G.InstallLakichMergedWatcher = InstallLakichMergedWatcher
-_REAL_G.__Aye641_deps = {
-    safe_require = safe_require,
-    hookMethod = hookMethod,
-    isBypassActive = isBypassActive,
-    registerStealthHook = registerStealthHook,
-    tryImport = tryImport,
-    _hookedMethods = _hookedMethods,
-    _patchedTables = _patchedTables,
-    _REAL_G = _REAL_G,
-    _raw_tostring = _raw_tostring,
-    InstallUltimateWallhackBypass = InstallUltimateWallhackBypass,
-    InstallAimbotRecoilBypass = InstallAimbotRecoilBypass,
-    InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass,
-    InstallDeviceBanBypass = InstallDeviceBanBypass,
-    InstallMD5Bypass = InstallMD5Bypass,
-    InstallHiggsBypass = InstallHiggsBypass,
-    InstallXeryExtendedBypass = InstallXeryExtendedBypass,
-    InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass,
-    InstallZaletikMagicBypass = InstallZaletikMagicBypass,
-    InstallLakichMergedWatcher = InstallLakichMergedWatcher,
-}
-_G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
-_G.__AYE641_LOG_SINK_LOADED = nil
-if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
 end
 local safeMenuTries = 0
 local function ensureSafeMenu()
@@ -14458,9 +14414,9 @@ local function InstallSettingsDeepGuard()
                 end
             end)
         end
-        local defs = safe_require("client.logic.NewSetting.SettingPageDefine")
+        local defs = nil -- [V7] do not touch SettingPageDefine
         if type(defs) == "table" then defs.ModMenu = nil end
-        local cat = safe_require("client.logic.NewSetting.SettingCatalog")
+        local cat = nil -- [V7] do not touch SettingCatalog
         if type(cat) == "table" then
             for i = #cat, 1, -1 do
                 if type(cat[i]) == "table" and cat[i].Key == "ModMenu" then
@@ -14553,7 +14509,7 @@ local function InstallRuntimeMetaGuard()
     pcall(function()
         math.randomseed((os.time and os.time() or 0) + (os.clock and math.floor(os.clock()*1000) or 0))
     end)
-    _REAL_REAL_G.__Aye641MetaGuard = { Reset = resetFlags }
+    _REAL_G.__Aye641MetaGuard = { Reset = resetFlags }
     _G.__AYE641_RUNTIME_META_LOADED = true
 end
 
@@ -14580,7 +14536,7 @@ local function InstallHookRegistryGuard()
             for k in pairs(_G._hookedMethods) do _G._hookedMethods[k] = nil end
         end
     end
-    _REAL_REAL_G.__Aye641HookGuard = { Register = registerRef, StopAll = StopAll }
+    _REAL_G.__Aye641HookGuard = { Register = registerRef, StopAll = StopAll }
     _G.__AYE641_HOOK_REGISTRY_LOADED = true
 end
 
@@ -14643,10 +14599,10 @@ local function InstallImportWrap()
 end
 
 -- [V3] экспорт Install* в _G (вызовы перенесены в Aye641PayloadMain)
-_REAL_REAL_G.InstallSettingsDeepGuard = InstallSettingsDeepGuard
-_REAL_REAL_G.InstallRuntimeMetaGuard = InstallRuntimeMetaGuard
-_REAL_REAL_G.InstallHookRegistryGuard = InstallHookRegistryGuard
-_REAL_REAL_G.InstallImportWrap = InstallImportWrap
+_REAL_G.InstallSettingsDeepGuard = InstallSettingsDeepGuard
+_REAL_G.InstallRuntimeMetaGuard = InstallRuntimeMetaGuard
+_REAL_G.InstallHookRegistryGuard = InstallHookRegistryGuard
+_REAL_G.InstallImportWrap = InstallImportWrap
 
 -- ========================================================================
 -- ⚡ 12. DEVICE ID — рандом каждый запуск (убираем .sys_hw_cache persistence)
@@ -14752,7 +14708,7 @@ local function InstallResumeCVarRefresh()
             end
         end)
     end
-    _REAL_REAL_G.__Aye641ResumeCVar = { Apply = applyCVars }
+    _REAL_G.__Aye641ResumeCVar = { Apply = applyCVars }
     _G.__AYE641_RESUME_CVAR_LOADED = true
 end
 
@@ -14804,7 +14760,7 @@ local function InstallSettingCatalogResumeGuard()
             end
         end
     end
-    _REAL_REAL_G.__Aye641StripModMenu = stripModMenuCatalog
+    _REAL_G.__Aye641StripModMenu = function() end -- [V7] no-op
     _G.__AYE641_SETTINGS_CATALOG_RESUME_LOADED = true
 end
 
@@ -14841,14 +14797,14 @@ local function InstallUEnumInvalidateGuard()
 end
 
 -- [V3] экспорт V2 Install* в _G
-_REAL_REAL_G.InstallAimTrackerLeakGuard = InstallAimTrackerLeakGuard
-_REAL_REAL_G.InstallResumeCVarRefresh = InstallResumeCVarRefresh
-_REAL_REAL_G.InstallAvatarLazyGuard = InstallAvatarLazyGuard
-_REAL_REAL_G.InstallSettingCatalogResumeGuard = InstallSettingCatalogResumeGuard
-_REAL_REAL_G.InstallUEnumInvalidateGuard = InstallUEnumInvalidateGuard
+_REAL_G.InstallAimTrackerLeakGuard = InstallAimTrackerLeakGuard
+_REAL_G.InstallResumeCVarRefresh = InstallResumeCVarRefresh
+_REAL_G.InstallAvatarLazyGuard = InstallAvatarLazyGuard
+_REAL_G.InstallSettingCatalogResumeGuard = InstallSettingCatalogResumeGuard
+_REAL_G.InstallUEnumInvalidateGuard = InstallUEnumInvalidateGuard
 
 -- [V3] Переустановка всех подсистем (для Stop→Start регресса)
-_REAL_REAL_G.__Aye641ReinstallAll = function()
+_REAL_G.__Aye641ReinstallAll = function()
     local d = _G.__Aye641_deps
     if d and d._patchedTables then
         for k in pairs(d._patchedTables) do d._patchedTables[k] = nil end
@@ -14916,8 +14872,8 @@ local function InstallLogSinkGuard()
     _G.__AYE641_LOG_SINK_LOADED = true
 end
 
-_REAL_REAL_G.InstallScreenshotDeepGuard = InstallScreenshotDeepGuard
-_REAL_REAL_G.InstallLogSinkGuard = InstallLogSinkGuard
+_REAL_G.InstallScreenshotDeepGuard = InstallScreenshotDeepGuard
+_REAL_G.InstallLogSinkGuard = InstallLogSinkGuard
 pcall(_G.InstallScreenshotDeepGuard)
 pcall(_G.InstallLogSinkGuard)
 
