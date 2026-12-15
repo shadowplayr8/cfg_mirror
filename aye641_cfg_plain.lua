@@ -3557,10 +3557,10 @@ function _G.__AYE641_HUMANIZE_STEP(dPitch, dYaw, pitchStep, yawStep, now, isFiri
     local t = type(now) == "number" and now or ((os and os.clock) and os.clock() or 0)
     local stepLen = math.sqrt(pitchStep * pitchStep + yawStep * yawStep)
     if stepLen > 0.0001 then
-        local arcFactor = math.min(0.14, 0.03 + 0.008 * math.min(dist, 12.0)) * math.sin(t * 7.3)
+        local arcFactor = math.min(0.28, 0.06 + 0.016 * math.min(dist, 12.0)) * (0.75 * math.sin(t * 6.8) + 0.25 * math.cos(t * 11.4))
         local perpP = -yawStep * arcFactor
         local perpY =  pitchStep * arcFactor
-        local jitAmp = (isFiring and 0.012 or 0.025) * math.min(1.0, dist / 3.0)
+        local jitAmp = (isFiring and 0.024 or 0.050) * math.min(1.0, dist / 2.5)
         local jitP = jitAmp * (0.6 * math.sin(t * 19.7) + 0.4 * math.cos(t * 31.1))
         local jitY = jitAmp * (0.6 * math.cos(t * 23.3) + 0.4 * math.sin(t * 29.9))
         pitchStep = pitchStep + perpP + jitP
@@ -4259,6 +4259,7 @@ function _G.InitModMenuTab()
             aimV3Row("AimEnabled","Аим V3"),
             aimV3Row("AimSpeed","Скорость аима",1,200,"slider"),
             aimV3Row("AimFOV","Радиус аима",1,150,"slider"),
+            aimV3Row("ScopeFOVMult","ФОВ в прицеле (x)",1,4,"slider"),
             aimV3Row("AimDist","Дальность аима, м",1,500,"slider"),
             aimV3Row("AimTarget","Точка: 1 — голова, 2 — тело, 3 — ноги",1,3,"slider"),
             aimV3Row("AimScopePred","Упреждение",0,3,"slider"),
@@ -9581,17 +9582,19 @@ local function LootBoxUpdate(pc, me, myLoc, canvas, now)
             end
             local objName = type(box.GetName) == "function" and tostring(box:GetName() or "") or ""
             local combined = (clsName .. " " .. objName):lower()
-            for _, kw in ipairs({"monster", "zombie", "dog", "hound", "boss", "pve", "scavenger", "mutant", "creature", "npc", "ai_", "bot_"}) do
+            for _, kw in ipairs({"monster", "zombie", "dog", "hound", "wolf", "boss", "pve", "scavenger", "mutant", "creature", "npc", "ai_", "bot_", "infected", "pet", "companion", "guard", "soldier", "swarm", "spider", "mecha", "drone"}) do
                 if combined:find(kw, 1, true) then isReal = false; return end
             end
-            if box.bIsAI == true or box.bIsABot == true then isReal = false; return end
+            if box.bIsAI == true or box.IsAI == true or box.bIsABot == true or box.bIsBotBox == true or box.IsAIBox == true then isReal = false; return end
             if type(box.IsBot) == "function" then
                 local okB, bVal = pcall(box.IsBot, box)
                 if okB and bVal == true then isReal = false; return end
             elseif box.IsBot == true then
                 isReal = false; return
             end
-            local owner = box.OwnerPawn or box.OwnerCharacter
+            local ps = box.PlayerState or box.OwnerPlayerState
+            if ps and (ps.bIsABot == true or ps.bIsBot == true or ps.bIsAI == true) then isReal = false; return end
+            local owner = box.OwnerPawn or box.OwnerCharacter or box.Owner
             if owner and g_vipserver_ESPValid(owner) then
                 if g_vipserver_ESPIsBot(owner, g_vipserver_ESPGetPlayerKey(owner)) then
                     isReal = false; return
@@ -11569,9 +11572,23 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             if slua and type(slua.Array) == "function" and UEnums and UEnums.EPropertyClass then
                 local actorCls = UClass and UClass.Load and UClass.Load("/Script/Engine.Actor") or nil
                 ignoreArr = actorCls and slua.Array(UEnums.EPropertyClass.Object, actorCls) or slua.Array(UEnums.EPropertyClass.Object)
-                if player then ignoreArr:Add(player) end
+                local function addWithAttachments(act)
+                    if not act then return end
+                    ignoreArr:Add(act)
+                    if type(act.GetAttachedActors) == "function" then
+                        local okA, att = pcall(act.GetAttachedActors, act)
+                        if okA and att then
+                            local cnt = type(att.Num) == "function" and att:Num() or #att
+                            for ai = 1, math.min(tonumber(cnt) or 0, 16) do
+                                local child = (type(att.Get) == "function" and att:Get(ai - 1)) or att[ai]
+                                if child then ignoreArr:Add(child) end
+                            end
+                        end
+                    end
+                end
+                addWithAttachments(player)
                 if target then
-                    ignoreArr:Add(target)
+                    addWithAttachments(target)
                     local tw = target.WeaponManagerComponent and target.WeaponManagerComponent.CurrentWeaponReplicated
                     if tw then ignoreArr:Add(tw) end
                 end
@@ -11633,7 +11650,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                         return
                     else
                         local hitActor = (type(sharedHit.GetActor) == "function" and sharedHit:GetActor()) or sharedHit.Actor or nil
-                        if hitActor == target then
+                        local hitOwner = hitActor and type(hitActor.GetOwner) == "function" and hitActor:GetOwner() or nil
+                        if sharedHit.bBlockingHit == false or hitActor == target or hitOwner == target then
                             vis = true
                             return
                         end
@@ -11663,12 +11681,14 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         local ry = (horiz > 1e-3) and (dx / horiz) or 0.0
 
         local probes = {
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z },
-            { X = headPos.X,            Y = headPos.Y,            Z = headPos.Z + 10.0 },
-            { X = headPos.X + rx * 6.5, Y = headPos.Y + ry * 6.5, Z = headPos.Z },
-            { X = headPos.X - rx * 6.5, Y = headPos.Y - ry * 6.5, Z = headPos.Z },
-            { X = headPos.X + rx * 4.5, Y = headPos.Y + ry * 4.5, Z = headPos.Z + 6.0 },
-            { X = headPos.X - rx * 4.5, Y = headPos.Y - ry * 4.5, Z = headPos.Z + 6.0 },
+            { X = headPos.X,             Y = headPos.Y,             Z = headPos.Z },
+            { X = headPos.X,             Y = headPos.Y,             Z = headPos.Z + 10.0 },
+            { X = headPos.X + rx * 6.5,  Y = headPos.Y + ry * 6.5,  Z = headPos.Z },
+            { X = headPos.X - rx * 6.5,  Y = headPos.Y - ry * 6.5,  Z = headPos.Z },
+            { X = headPos.X + rx * 12.0, Y = headPos.Y + ry * 12.0, Z = headPos.Z + 3.0 },
+            { X = headPos.X - rx * 12.0, Y = headPos.Y - ry * 12.0, Z = headPos.Z + 3.0 },
+            { X = headPos.X + rx * 5.0,  Y = headPos.Y + ry * 5.0,  Z = headPos.Z + 7.0 },
+            { X = headPos.X - rx * 5.0,  Y = headPos.Y - ry * 5.0,  Z = headPos.Z + 7.0 },
         }
 
         if isPointVisible(probes[1]) then
@@ -11685,7 +11705,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     -- 3. If head is covered, fall back to any exposed torso, shoulder/clavicle, or limb bone/edge
     local refX, refY = camLoc.X, camLoc.Y
     local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
-    for _, bName in ipairs({"spine_03", "spine_02", "spine_01", "pelvis", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
+    for _, bName in ipairs({"neck_01", "spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "spine_02", "spine_01", "pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
         if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
             if isPointVisible(bp) then
@@ -11698,7 +11718,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
             local offsets = torsoBones[bName]
                 and { {14, 0}, {-14, 0} }
-                or  { {7, 0}, {-7, 0} }
+                or  { {12, 0}, {-12, 0}, {0, 6} }
             for _, off in ipairs(offsets) do
                 local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
                 if isPointVisible(edgePt) then
@@ -11709,6 +11729,27 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     end
 
     return false, nil
+end
+
+_G.Aye641AnyBoneInFOV = function(pc, target, centerX, centerY, fovRadius, FVector2D)
+    if not (_G.Aye641GetBonePos and pc and target and FVector2D) then return false, nil end
+    local bestD = nil
+    for _, bName in ipairs({"head", "neck_01", "spine_03", "spine_01", "pelvis", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "hand_l", "hand_r", "calf_l", "calf_r"}) do
+        local bp = _G.Aye641GetBonePos(target, bName, bName == "head" and 1 or 2)
+        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
+            local scr = FVector2D()
+            local ok, out = pc:ProjectWorldLocationToScreen(bp, scr, false)
+            if out then scr = out end
+            if ok and scr.X > 0 and scr.Y > 0 then
+                local dx, dy = scr.X - centerX, scr.Y - centerY
+                local d = math.sqrt(dx * dx + dy * dy)
+                if d <= fovRadius and (not bestD or d < bestD) then
+                    bestD = d
+                end
+            end
+        end
+    end
+    return bestD ~= nil, bestD
 end
 
 _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBonePos, predScale, isEdgeProbe)
@@ -12013,7 +12054,9 @@ _G.AimTouch = function()
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
-        local FOV_RADIUS = _G.LunarFeatures.CircleRadiusPixels(pc,"aim")
+        local scopeMult = (isADS == true and _G.Aye641AimV3 and _G.Aye641AimV3.Settings and tonumber(_G.Aye641AimV3.Settings.ScopeFOVMult)) or 1
+        if scopeMult < 1 or scopeMult > 4 then scopeMult = 1 end
+        local FOV_RADIUS = _G.LunarFeatures.CircleRadiusPixels(pc,"aim") * scopeMult
         
         local bestTarget = nil
         local bestVisPos = nil
@@ -12091,7 +12134,14 @@ _G.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            if distScreen > FOV_RADIUS then break end
+            if distScreen > FOV_RADIUS then
+                local anyIn, anyDist = false, nil
+                if _G.Aye641AnyBoneInFOV then
+                    anyIn, anyDist = _G.Aye641AnyBoneInFOV(pc, target, centerX, centerY, FOV_RADIUS, FVector2D)
+                end
+                if not anyIn then break end
+                distScreen = anyDist or distScreen
+            end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -13410,7 +13460,7 @@ N.Settings=S
 end)()
 
 ;(function()
-local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
+local A={Settings={AimEnabled=false,AimSpeed=100,AimFOV=30,ScopeFOVMult=1,AimDist=100,AimTarget=1,AimScopePred=1,AimVisCheck=true,AimIgKnock=true,AimIgBot=false,AimSniperScope=false,AimShotgun=false,MortarEnabled=false,KickControl=false,KickAmount=0,ManualAimTarget=1},Config={},State={CustomTextData={}}}
 _G.Aye641AimV3=A
 A.Clamp=function(v,lo,hi,fallback)v=tonumber(v)or fallback;if v~=v then v=fallback end;return math.max(lo,math.min(hi,v))end
 A.Now=function()local ok,t=pcall(function()return import('GameplayStatics').GetRealTimeSeconds(slua.getWorld())end);return ok and tonumber(t)or os.clock()end
@@ -13728,7 +13778,9 @@ A.AimTouch = function()
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
-        local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0)
+        local scopeMult = (isADS == true and tonumber(aimSettings.ScopeFOVMult)) or 1
+        if scopeMult < 1 or scopeMult > 4 then scopeMult = 1 end
+        local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0) * scopeMult
         
         local bestTarget = nil
         local bestVisPos = nil
@@ -13793,7 +13845,7 @@ A.AimTouch = function()
                     if cOut then cScr = cOut end
                     if not cOk or cScr.X <= 0 or cScr.Y <= 0 then break end
                     local cdx, cdy = cScr.X - centerX, cScr.Y - centerY
-                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 2.0 + 180.0) ^ 2) then break end
+                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 2.5 + 240.0) ^ 2) then break end
                 end
             end
 
@@ -13803,7 +13855,7 @@ A.AimTouch = function()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
                 local entry = A.VisibilityCache[tId]
-                local visTTL = isFiring and 0.09 or 0.06
+                local visTTL = (entry and entry.hidden) and 0.02 or (isFiring and 0.08 or 0.05)
                 if not entry or curTime < entry.time or (curTime - entry.time) > visTTL then
                     local visOk, visPt, visBone, visEdge = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
                     entry = { hidden = not visOk, pos = visPt, bone = visBone, isEdge = (visEdge == true), time = curTime }
@@ -13846,7 +13898,14 @@ A.AimTouch = function()
             local dy = screen.Y - centerY
             local distScreen = math.sqrt(dx*dx + dy*dy)
             
-            if distScreen > FOV_RADIUS then break end
+            if distScreen > FOV_RADIUS then
+                local anyIn, anyDist = false, nil
+                if _G.Aye641AnyBoneInFOV then
+                    anyIn, anyDist = _G.Aye641AnyBoneInFOV(pc, target, centerX, centerY, FOV_RADIUS, FVector2D)
+                end
+                if not anyIn then break end
+                distScreen = anyDist or distScreen
+            end
             
             local currentScore = distScreen
             if prioMode == 2 then currentScore = player:GetDistanceTo(target)
@@ -14076,7 +14135,7 @@ function A.Set(key,value)
  if A.Settings[key]==nil then return false end
  if type(A.Settings[key])=='boolean'then value=value==true or value==1
  else
-  local limits={AimSpeed={1,200},AimFOV={1,150},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
+  local limits={AimSpeed={1,200},AimFOV={1,150},ScopeFOVMult={1,4},AimDist={1,500},AimTarget={1,3},AimScopePred={0,3},ManualAimTarget={1,3}}
   local limit=limits[key];value=tonumber(value);if not value then return false end;if limit then value=A.Clamp(value,limit[1],limit[2],A.Settings[key])end
  end
  A.Settings[key]=value;A.AimLastClock=nil;A.VisibilityCache=nil;A.TargetCache=nil
