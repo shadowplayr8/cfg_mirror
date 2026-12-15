@@ -450,7 +450,7 @@ local R={version=20,phase='waiting_match',ready=false,loaded=false,errors=0,hook
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
-local env=setmetatable({},{__index=parent});env._G=env
+local env=setmetatable({},{__index=parent});env._G=env;env._REAL_G=parent
 local ticker=nil
 local widgets=setmetatable({},{__mode='k'})
 local function field(obj,key)
@@ -469,11 +469,16 @@ local function valid(object)
  return false
 end
 local cachedGameplayData=nil
+local cachedWorld=nil
+local cachedWorldToken=0
 local function context()
  local status=parent.GameStatus
  if not status and package and package.loaded then
   for name,mod in pairs(package.loaded) do
-   if type(name)=='string' and name:match('GameStatus$') and type(field(mod,'IsInFightingStatus'))=='function' then status=mod;break end
+   if type(name)=='string' and name:match('GameStatus$') and type(field(mod,'IsInFightingStatus'))=='function' then
+    local okCheck,val=pcall(field(mod,'IsInFightingStatus'))
+    if okCheck and val==true then status=mod;break end
+   end
   end
  end
  local fn=field(status,'IsInFightingStatus')
@@ -489,14 +494,22 @@ local function context()
  end
  local gd=cachedGameplayData
  if not gd then R.waitReason='gameplay_data_unavailable';return nil end
+ if cachedWorld and R.gen==cachedWorldToken and valid(cachedWorld) and R.pc and valid(R.pc) then
+  R.waitReason=nil;return cachedWorld,R.pc
+ end
  local pawn,pc,world
  pcall(function()
   pc=gd.GetPlayerController()
   if type(gd.GetPlayerCharacter)=='function' then pawn=gd.GetPlayerCharacter() end
   if not valid(pawn) and valid(pc) and type(field(pc,'GetPlayerCharacterSafety'))=='function' then pawn=pc:GetPlayerCharacterSafety() end
-  world=parent.slua.getWorld()
+  world=parent.slua and parent.slua.getWorld and parent.slua.getWorld() or nil
  end)
  if not valid(pawn)or not valid(pc)or not valid(world)then R.waitReason='waiting_match_objects';return nil end
+ if parent.Game and type(parent.Game.IsValid)=='function' then
+  local okV,isV=pcall(parent.Game.IsValid,world)
+  if okV and isV==false then R.waitReason='world_invalid';return nil end
+ end
+ cachedWorld=world;R.world=world;R.pc=pc;cachedWorldToken=R.gen
  R.waitReason=nil;return world,pc
 end
 local function active()
@@ -582,6 +595,7 @@ local function resolveUE()
   if value~=nil then enums[name]=value end
  end
  env.UEnums=enums
+ if parent and parent ~= env then parent.UEnums=enums end
  for name,kind in pairs({FSlateColor='SlateColor',FLinearColor='LinearColor',FVector2D='Vector2D',FVector='Vector',FAnchors='Anchors'}) do
   if env[name]==nil then local ok,val=pcall(import,kind);if ok and val~=nil then env[name]=val end end
  end
@@ -645,7 +659,7 @@ end
 local function installLocUtil(locUtil,textMap)
  if not locUtil or type(textMap)~='table' then return false end
  if field(locUtil,'_IsModMenuHooked_V2') then return true end
- local hookFuncs={'GetLocalizeResStr','GetText','GetTextByID','GetLocalText','GetLocalizeStr'}
+ local hookFuncs={'GetLocalizeResStr','GetText','GetTextByID','GetLocalText','GetLocalizeStr','GetLocalizeResStrWithParam','FormatLocalize','GetLocalizeResStrArray'}
  for _,funcName in ipairs(hookFuncs) do
   local old_func=field(locUtil,funcName)
   if type(old_func)=='function' then
@@ -690,6 +704,26 @@ local function bindPage(page,alias)
      return result
     end
     row._Aye641InputBound=true
+   end
+   if type(row.GetValue)=='function' and not row._Aye641GetBound then
+    local origGet=row.GetValue
+    row.GetValue=function(...)
+     if not active() then return false end
+     return origGet(...)
+    end
+    row._Aye641GetBound=true
+   end
+   if type(row.OnSliderChanged)=='function' and not row._Aye641SliderBound then
+    local origSlider=row.OnSliderChanged
+    row.OnSliderChanged=function(c,v,...)
+     if not active() then return false end
+     if alias and row.UI==alias.Slider then
+      v=tonumber(v)
+      if not v or v~=v or v==math.huge or v==-math.huge then return false end
+     end
+     return origSlider(c,v,...)
+    end
+    row._Aye641SliderBound=true
    end
   end
  end
@@ -765,6 +799,8 @@ local function hideCredits()
  call(env.CleanUpPermanentDungCu)
 end
 local function leave()
+ cachedWorld=nil;cachedWorldToken=0
+ R.cachedEnums=nil
  R.ready=false;R.phase='lobby';R.gen=R.gen+1;saved={}
  freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
@@ -794,11 +830,13 @@ local function leave()
 end
 local function resume()
  R.gen=R.gen+1
+ R.cachedEnums=nil
  resolveUE()
+ if _G.__Aye641ReinstallAll then pcall(_G.__Aye641ReinstallAll) end
  refreshFactory(R.world,R.pc)
  for _,record in ipairs(saved)do for key,value in pairs(record.snapshot)do record.config[key]=value end end;saved={}
  local ok,defs=pcall(realRequire,'client.logic.NewSetting.SettingPageDefine')
- if ok and defs and R.menuPage then defs.ModMenu=R.menuPage end
+ if ok and defs and R.menuPage then defs.ModMenu=R.menuPage; _G.__Aye641ModMenuPage=R.menuPage end
  local yes,catalog=pcall(realRequire,'client.logic.NewSetting.SettingCatalog')
  if yes and type(catalog)=='table'and R.menuPage then
   for i=#catalog,1,-1 do if type(catalog[i])=='table'and catalog[i].Key=='ModMenu'then table.remove(catalog,i)end end
@@ -806,6 +844,13 @@ local function resume()
  elseif not R.menuPage and type(env.InitModMenuTab)=='function' then
   env.ModMenuInitialized=false
   pcall(env.InitModMenuTab)
+ end
+ if _G.__Aye641ResumeCVar and _G.__Aye641ResumeCVar.Apply then
+  pcall(_G.__Aye641ResumeCVar.Apply)
+ end
+ if _G.__Aye641ForceResolveUE then pcall(_G.__Aye641ForceResolveUE) end
+ if _G.__Aye641StripModMenu and yes and type(catalog)=='table' then
+  pcall(_G.__Aye641StripModMenu, catalog)
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
  if env.MemoryConfig and env.MemoryConfig.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
@@ -819,12 +864,19 @@ function R.Stop()
  if R.stopped then return end
  if R.ready then pcall(leave) else cleanupWidgets() end
  R.stopped=true;R.ready=false;R.gen=R.gen+1;R.stopGen=(R.stopGen or 1)+1
+ if type(parent.__Aye641HookGuard) == "table" and parent.__Aye641HookGuard.StopAll then
+  pcall(parent.__Aye641HookGuard.StopAll)
+ end
+ if type(parent.__Aye641MetaGuard) == "table" and parent.__Aye641MetaGuard.Reset then
+  pcall(parent.__Aye641MetaGuard.Reset)
+ end
  for _,h in ipairs(R.hooks) do
   if h.target and h.target[h.key]==h.wrapper then h.target[h.key]=h.original end
   if h.target and h.flag then h.target[h.flag]=nil end
   if h.target and h.flag2 then h.target[h.flag2]=nil end
  end
  R.hooks={};R.showUIObservers={}
+ R.world=nil;R.pc=nil;R.factory=nil;R.liveNativeFactory=false;R.cachedEnums=nil
 end
 local source=[==========[
 --[[
@@ -888,7 +940,7 @@ pcall(function() local sh = import("ScriptHelperClient") if sh and
 sh.AddOnScreenDebugMessage then sh.AddOnScreenDebugMessage(s, -1, 3.0, {R=1,
 G=1, B=0, A=1}, {X=1.2, Y=1.2}) end end) print(s) end
 
-_slua = rawget(_G, "slua")
+_slua = slua or (_REAL_G and rawget(_REAL_G, "slua"))
 
 function Valid(obj) if not obj then return false end if _slua and
 _slua.isValid then local ok, v = pcall(_slua.isValid, obj) if not ok or not v
@@ -1043,102 +1095,9 @@ _G.LexusState = _G.LexusState or {
     PrevGraphicsState = {}
 }
 
-local limitTime = os.time({ year = 2027, month = 11, day = 30, hour = 23, min = 59, sec = 0 })
-local currentTime = os.time(os.date("!*t"))
 local isExpired = false
-
-pcall(function()
-    local fileName = ".sys_time_cache" -- Tên file ẩn
-    local paths = {
-        -- ==========================================
-        -- [ANDROID] THƯ MỤC SAVEGAMES (Tất cả phiên bản)
-        -- ==========================================
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        
-        -- ==========================================
-        -- [ANDROID] THƯ MỤC GAMELET/LOGS (Giấu sâu chống xóa)
-        -- ==========================================
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-
-        -- ==========================================
-        -- [IOS / FALLBACK] Đường dẫn Sandbox Engine UE4
-        -- ==========================================
-        "Documents/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "Documents/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "/Documents/ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "/Documents/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName,
-        "../../ShadowTrackerExtra/Saved/SaveGames/" .. fileName,
-        "../../ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName
-    }
-    
-    -- [IOS ĐẶC BIỆT] Dò tìm thư mục HOME thực tế
-    if os and os.getenv then
-        local homeDir = os.getenv("HOME")
-        if homeDir and homeDir ~= "" then
-            table.insert(paths, 1, homeDir .. "/Documents/ShadowTrackerExtra/Saved/SaveGames/" .. fileName)
-            table.insert(paths, 2, homeDir .. "/Documents/ShadowTrackerExtra/Saved/Gamelet/logs/" .. fileName)
-        end
-    end
-    
-    -- LỚP BẢO MẬT 1: Lấy thời gian thực từ Server Game (Anti-đổi giờ thiết bị)
-    local tm = package.loaded["client.logic.common.TimeManager"]
-    if not tm then 
-        local s, r = pcall(require, "client.logic.common.TimeManager")
-        if s and r then tm = r end
-    end
-    if tm and type(tm.GetServerTime) == "function" then
-        local serverTime = tm.GetServerTime()
-        if serverTime and serverTime > 1700000000 then 
-            currentTime = serverTime -- Ưu tiên giờ Server
-        end
-    end
-
-    -- LỚP BẢO MẬT 2: Đọc TẤT CẢ file ẩn tại SaveGames và Gamelet/logs (tìm mốc thời gian lớn nhất)
-    local lastSeenTime = 0
-    for _, path in ipairs(paths) do
-        local file = io.open(path, "r")
-        if file then
-            local data = file:read("*a")
-            local savedTime = tonumber(data) or 0
-            if savedTime > lastSeenTime then
-                lastSeenTime = savedTime
-            end
-            file:close()
-        end
-    end
-
-    if currentTime < lastSeenTime then
-        -- KHI BỊ LÙI NGÀY HOẶC ĐỔI GIỜ MÁY: Lấy lại mốc thời gian đã lưu lớn nhất
-        currentTime = lastSeenTime
-    else
-        -- RẢI FILE ẨN: Lưu cập nhật thời gian mới nhất vào TẤT CẢ các thư mục có thể ghi được
-        for _, path in ipairs(paths) do
-            -- Hàm io.open("w") sẽ tự động bỏ qua nếu đường dẫn thư mục đó không tồn tại trên máy
-            local file = io.open(path, "w")
-            if file then
-                file:write(tostring(currentTime))
-                file:close()
-            end
-        end
-    end
-end)
-
-isExpired = (currentTime > limitTime)
-
-
--- Sync global bypass & expiration state (previously uninitialized)
-_G._MOD_EXPIRED = isExpired
-_G._WHA_BYPASS_ACTIVE = (not isExpired)
+_G._MOD_EXPIRED = false
+_G._WHA_BYPASS_ACTIVE = true
 
 -- ========================================================================
 -- ⚡ UNIFIED BYPASS SYSTEM v4.0 (GL + 64-BIT SAFE, LOW-OVERHEAD)
@@ -1167,8 +1126,20 @@ end
 -- Weak-keyed hook registry: zero property pollution on UE4/slua objects
 local _hookedMethods = setmetatable({}, { __mode = "k" })
 local _patchedTables = setmetatable({}, { __mode = "k" })
+local _REAL_G = _G._REAL_G or _G
+local _raw_tostring = _REAL_G.tostring or tostring
 
 _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+local function registerStealthHook(wrapper, orig)
+    if type(wrapper) == "function" then
+        _G.__AYE641_HOOKED_FNS[wrapper] = true
+        if type(orig) == "function" then
+            _G.__AYE641_ORIG_STR[wrapper] = _raw_tostring(orig)
+        end
+    end
+    return wrapper
+end
 local function hookMethod(tbl, key, wrapperFactory)
     if tbl == nil then return end
     local t = type(tbl)
@@ -1177,13 +1148,19 @@ local function hookMethod(tbl, key, wrapperFactory)
     if reg and reg[key] then return end
     local okGet, orig = pcall(function() return tbl[key] end)
     if not okGet or type(orig) ~= "function" then return end
-    local okSet = pcall(function() tbl[key] = wrapperFactory(orig) end)
+    local wrapper = wrapperFactory(orig)
+    if type(wrapper) ~= "function" or wrapper == orig then return end
+    registerStealthHook(wrapper, orig)
+    local okSet = pcall(function() tbl[key] = wrapper end)
     if okSet then
         if not reg then
             reg = {}
             _hookedMethods[tbl] = reg
         end
         reg[key] = true
+        if _G.__Aye641HookGuard and _G.__Aye641HookGuard.Register then
+            _G.__Aye641HookGuard.Register(tbl, key, wrapper, orig)
+        end
     end
 end
 
@@ -1670,7 +1647,7 @@ local function InstallMD5Bypass()
     end
 
     local criticalModules = {
-        "AvatarUtils", "TssSdk", "slua.loader", "slua.serialize"
+        "TssSdk", "slua.loader", "slua.serialize"
     }
     for _, name in ipairs(criticalModules) do
         pcall(function()
@@ -1678,6 +1655,15 @@ local function InstallMD5Bypass()
             if mod then patchFunctionsInTable(mod) end
         end)
     end
+    pcall(function()
+        local au = package.loaded["AvatarUtils"] or _G.AvatarUtils
+        if type(au) == "table" then
+            au.CheckIsWeaponInBlackList = function() return false end
+            au.IsValidAvatar = returnTrue
+            au.CheckAvatarIntegrity = returnTrue
+            au.ReportInvalidAvatar = nop
+        end
+    end)
 
     local globalHooks = {
         "MD5Hash", "CRC32", "SHA1", "SHA256", "HMAC",
@@ -1698,9 +1684,14 @@ local function InstallMD5Bypass()
         _G.TssSdk.GetFileMD5 = returnFakeMD5
         _G.TssSdk.VerifyFileSignature = returnTrue
         local oldRecv = _G.TssSdk.OnRecvData
-        _G.TssSdk.OnRecvData = function(data)
+        local wrappedRecv = function(data)
             if type(data) == "string" and data:lower():match("md5") then return end
             if oldRecv then return oldRecv(data) end
+        end
+        _G.TssSdk.OnRecvData = wrappedRecv
+        if _G.__AYE641_HOOKED_FNS then _G.__AYE641_HOOKED_FNS[wrappedRecv] = true end
+        if _G.__Aye641HookGuard and _G.__Aye641HookGuard.Register then
+            _G.__Aye641HookGuard.Register(_G.TssSdk, "OnRecvData", wrappedRecv, oldRecv)
         end
     end
 
@@ -1774,7 +1765,7 @@ local function InstallXeryExtendedBypass()
         if slua and slua.getSignature then
             function slua.getSignature() return 3735928559 end
         end
-        local loader = rawget(_G, "slua_loader")
+        local loader = rawget(_REAL_G, "slua_loader") or rawget(_G, "slua_loader")
         if type(loader) == "table" then
             loader.verifyBytecode = returnTrue
             loader.checkIntegrity = returnTrue
@@ -1928,11 +1919,14 @@ local function activate_material_evasion()
 
         local UObject = import("Object")
         if UObject and UObject.GetObjectsOfClass then
-            local oldGet = UObject.GetObjectsOfClass
-            UObject.GetObjectsOfClass = function(Class, IncludeDerived)
-                if inMatchNow() and Class and tostring(Class):find("MaterialInstanceDynamic") then return {} end
-                return oldGet(Class, IncludeDerived)
-            end
+            hookMethod(UObject, "GetObjectsOfClass", function(oldGet)
+                return function(...)
+                    local a1, a2 = select(1, ...), select(2, ...)
+                    local Class = (a1 == UObject) and a2 or a1
+                    if inMatchNow() and Class and tostring(Class):find("MaterialInstanceDynamic", 1, true) then return {} end
+                    return oldGet(...)
+                end
+            end)
         end
     end)
     _G._MATERIAL_GETTERS_HOOKED = true
@@ -2121,7 +2115,7 @@ local function InstallUnifiedSecurityBypass()
             end
         end
         if ln:find("pak_util", 1, true) or ln:find("odpak", 1, true) or ln:find("puffer", 1, true) then
-            for _, fn in ipairs({"IsFileExistsWithOutPakCheck", "IsFileExist", "CheckPakFileSize", "CheckPakCrc", "VerifyPak", "VerifyFileMD5"}) do
+            for _, fn in ipairs({"CheckPakFileSize", "CheckPakCrc", "VerifyPak", "VerifyFileMD5"}) do
                 if mod[fn] ~= nil then mod[fn] = returnTrue end
             end
             for _, fn in ipairs({"DoubleCheckDownloadState", "UpdatePkgCheckInfo", "UpdateLocalPkgIntoCSC", "ReportDownloadError", "ReportEvent", "ReportDownloadResult", "ReportODPTDError", "ReportSkinError"}) do
@@ -2131,7 +2125,10 @@ local function InstallUnifiedSecurityBypass()
     end
 
     -- Case-insensitive require hook
-    local origRequire = require
+    if not _G.__Aye641_REQUIRE_ORIG then
+        _G.__Aye641_REQUIRE_ORIG = require
+    end
+    local origRequire = _G.__Aye641_REQUIRE_ORIG
     local securityPathPatterns = {
         "security", "anticheat", "integrity", "reportplayer", "hawkeye",
         "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson",
@@ -2157,20 +2154,38 @@ local function InstallUnifiedSecurityBypass()
         ["GameLua.Mod.BaseMod.Common.Security.GameSafeCallbacks"] = true,
     }
     local reqChecked = {}
-    _G.require = function(name)
-        if dummyModules[name] then
-            return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
-        end
-        local mod = origRequire(name)
-        if not reqChecked[name] then
-            reqChecked[name] = true
-            if type(mod) == "table" and isSecurityModule(name) then
-                silenceTable(mod)
-                patchBanAndShootModule(mod, tostring(name):lower())
+    local function wrapRequire(baseReq)
+        return registerStealthHook(function(name)
+            if dummyModules[name] then
+                return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
+            end
+            local mod = baseReq(name)
+            if not reqChecked[name] then
+                reqChecked[name] = true
+                if type(mod) == "table" and isSecurityModule(name) then
+                    silenceTable(mod)
+                    patchBanAndShootModule(mod, tostring(name):lower())
+                end
+            end
+            return mod
+        end, baseReq)
+    end
+    _G.require = wrapRequire(origRequire)
+    if _REAL_G ~= _G and type(_REAL_G.require) == "function" and not _REAL_G.__aye_req_hooked then
+        _REAL_G.__aye_req_hooked = true
+        _REAL_G.require = wrapRequire(_REAL_G.require)
+    end
+    pcall(function()
+        if package and type(package.loaded) == "table" then
+            for name, mod in pairs(package.loaded) do
+                if type(name) == "string" and type(mod) == "table" and not reqChecked[name] and isSecurityModule(name) then
+                    reqChecked[name] = true
+                    silenceTable(mod)
+                    patchBanAndShootModule(mod, name:lower())
+                end
             end
         end
-        return mod
-    end
+    end)
 
     local secSubs = {
         FileCheckSubsystem = true, AssetCheckSubsystem = true, IntegrityCheckSubsystem = true, PakCheckSubsystem = true,
@@ -2216,9 +2231,17 @@ local function InstallUnifiedSecurityBypass()
             sub.HasESP = returnFalse
             sub.CheckOverlay = function() return "clean" end
         elseif name == "ClientAimTrackingSubsystem" then
-            sub.GetAimData = function()
-                return { accuracy = math.random(34, 48), headshotRate = math.random(14, 24), trackingTime = math.random(140, 260), aimLockCount = 0 }
-            end
+            local aimState = { acc = math.random(37, 44), hs = math.random(16, 22), tr = math.random(165, 235), nextAt = 0 }
+            sub.GetAimData = registerStealthHook(function()
+                local now = os.clock()
+                if now >= aimState.nextAt then
+                    aimState.nextAt = now + 2.5
+                    aimState.acc = math.max(33, math.min(47, aimState.acc + math.random(-2, 2)))
+                    aimState.hs = math.max(14, math.min(24, aimState.hs + math.random(-1, 1)))
+                    aimState.tr = math.max(145, math.min(255, aimState.tr + math.random(-12, 12)))
+                end
+                return { accuracy = aimState.acc, headshotRate = aimState.hs, trackingTime = aimState.tr, aimLockCount = 0 }
+            end, sub.GetAimData)
             sub.IsAimNormal = returnTrue
             sub.GetAimBotScore = returnZero
             sub.CheckAimLock = returnFalse
@@ -2367,9 +2390,10 @@ local function InstallUnifiedSecurityBypass()
 
     -- Pak/Console CVars & CrashKit/TLog blockers (leave legitimate game SDKs untouched)
     pcall(function()
-        if rawget(_G, "slua_loader") then
-            rawget(_G, "slua_loader").verifyBytecode = returnTrue
-            rawget(_G, "slua_loader").checkIntegrity = returnTrue
+        local sluaLoader = rawget(_REAL_G, "slua_loader") or rawget(_G, "slua_loader")
+        if sluaLoader then
+            sluaLoader.verifyBytecode = returnTrue
+            sluaLoader.checkIntegrity = returnTrue
         end
         if package.loaded["slua.serialize"] then
             package.loaded["slua.serialize"].check = returnTrue
@@ -2444,20 +2468,39 @@ local function InstallUnifiedSecurityBypass()
         if NetUtil and not _patchedTables[NetUtil] and type(NetUtil.SendPacket) == "function" then
             _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
-            NetUtil.SendPacket = function(...)
+            NetUtil.SendPacket = registerStealthHook(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == NetUtil) and select(2, ...) or a1
                 if isPacketBlocked(pname) then return nil end
                 return origSend(...)
-            end
+            end, origSend)
         end
-        if type(_G.SendRPC) == "function" and not _G.__aye_rpc_blocked then
-            local origRPC = _G.SendRPC
-            _G.SendRPC = function(rpcName, ...)
-                if isPacketBlocked(rpcName) then return end
-                return origRPC(rpcName, ...)
+        if not _G.__aye_rpc_blocked then
+            local targetRPC = (type(_REAL_G.SendRPC) == "function" and _REAL_G.SendRPC) or (type(_G.SendRPC) == "function" and _G.SendRPC)
+            if targetRPC then
+                local function sanitizeRpcPayload(name, payload)
+                if type(payload) ~= "table" then return payload end
+                local n = tostring(name or ""):lower()
+                if n:find("ban", 1, true) or n:find("restriction", 1, true) or n:find("punish", 1, true) then
+                    for _, k in ipairs({"is_ban","IsBan","isBan","is_banned","IsBanned","ban_time","BanTime","duration","Duration","reason_code","ReasonCode"}) do
+                        if payload[k] ~= nil then
+                            payload[k] = type(payload[k]) == "boolean" and false or 0
+                        end
+                    end
+                end
+                return payload
             end
-            _G.__aye_rpc_blocked = true
+            local wrappedRPC = registerStealthHook(function(rpcName, payload, ...)
+                    if isPacketBlocked(rpcName) then return end
+                    if isBypassActive() then payload = sanitizeRpcPayload(rpcName, payload) end
+                    return targetRPC(rpcName, payload, ...)
+                end, targetRPC)
+                _G.SendRPC = wrappedRPC
+                if _REAL_G ~= _G and type(_REAL_G.SendRPC) == "function" then
+                    _REAL_G.SendRPC = wrappedRPC
+                end
+                _G.__aye_rpc_blocked = true
+            end
         end
     end)
 
@@ -2488,13 +2531,19 @@ local function InstallUnifiedSecurityBypass()
     end
 
     pcall(function()
-        if type(_G.HttpRequest) == "function" and not _G.__aye_http_blocked then
-            local origHttp = _G.HttpRequest
-            _G.HttpRequest = function(url, ...)
-                if isBypassActive() and isBlacklisted(url) then return nil end
-                return origHttp(url, ...)
+        if not _G.__aye_http_blocked then
+            local targetHttp = (type(_REAL_G.HttpRequest) == "function" and _REAL_G.HttpRequest) or (type(_G.HttpRequest) == "function" and _G.HttpRequest)
+            if targetHttp then
+                local wrappedHttp = registerStealthHook(function(url, ...)
+                    if isBypassActive() and isBlacklisted(url) then return nil end
+                    return targetHttp(url, ...)
+                end, targetHttp)
+                _G.HttpRequest = wrappedHttp
+                if _REAL_G ~= _G and type(_REAL_G.HttpRequest) == "function" then
+                    _REAL_G.HttpRequest = wrappedHttp
+                end
+                _G.__aye_http_blocked = true
             end
-            _G.__aye_http_blocked = true
         end
         if _G.FHttpModule and _G.FHttpModule.CreateRequest and not _patchedTables[_G.FHttpModule] then
             _patchedTables[_G.FHttpModule] = true
@@ -2507,21 +2556,23 @@ local function InstallUnifiedSecurityBypass()
                 local url = type(a1) == "string" and a1 or (type(a2) == "string" and a2 or nil)
                 if isBypassActive() and url and isBlacklisted(url) then return makeDummyReq() end
                 local req = origFH(...)
+                local blockedHttpReqs = _G.__AYE641_BLOCKED_REQS or setmetatable({}, { __mode = "k" })
+                _G.__AYE641_BLOCKED_REQS = blockedHttpReqs
                 if isBypassActive() and req and (type(req) == "userdata" or type(req) == "table") and not _patchedTables[req] then
                     _patchedTables[req] = true
                     pcall(function()
                         if type(req.SetURL) == "function" then
                             local origSetURL = req.SetURL
-                            req.SetURL = function(r, u, ...)
-                                if isBypassActive() and isBlacklisted(u) then r.__aye_blocked_req = true; return end
+                            req.SetURL = registerStealthHook(function(r, u, ...)
+                                if isBypassActive() and isBlacklisted(u) then blockedHttpReqs[r] = true; return end
                                 return origSetURL(r, u, ...)
-                            end
+                            end, origSetURL)
                             if type(req.ProcessRequest) == "function" then
                                 local origProc = req.ProcessRequest
-                                req.ProcessRequest = function(r, ...)
-                                    if isBypassActive() and r.__aye_blocked_req then return false end
+                                req.ProcessRequest = registerStealthHook(function(r, ...)
+                                    if isBypassActive() and blockedHttpReqs[r] then return false end
                                     return origProc(r, ...)
-                                end
+                                end, origProc)
                             end
                         end
                     end)
@@ -2607,6 +2658,10 @@ local function InstallUnifiedSecurityBypass()
     end)
 
     _G.__UNIFIED_SEC_BYPASS_LOADED = true
+    _REAL_REAL_G.silenceTable = silenceTable
+    _REAL_REAL_G.patchBanAndShootModule = patchBanAndShootModule
+    _REAL_REAL_G.isPacketBlocked = isPacketBlocked
+    _REAL_REAL_G.isBlacklisted = isBlacklisted
 end
 
 -- ========================================================================
@@ -2795,11 +2850,13 @@ local function InstallLakichMergedWatcher()
         return count
     end
 
+    local _neuteredMods = setmetatable({}, { __mode = "k" })
     local function runWatchPass()
         if not isBypassActive() then return end
-        -- 1. GameplayCallbacks + loaded/_G security modules
-        local callbacks = rawget(_G, "GameplayCallbacks") or rawget(_G, "GC")
-        if type(callbacks) == "table" then
+        -- 1. GameplayCallbacks + loaded/_G/_REAL_G security modules (cached to prevent combat stutters)
+        local callbacks = rawget(_REAL_G, "GameplayCallbacks") or rawget(_REAL_G, "GC") or rawget(_G, "GameplayCallbacks") or rawget(_G, "GC")
+        if type(callbacks) == "table" and not _neuteredMods[callbacks] then
+            _neuteredMods[callbacks] = true
             neuterTable(callbacks, CB_PATTERNS)
         end
 
@@ -2810,7 +2867,8 @@ local function InstallLakichMergedWatcher()
                 for name, mod in pairs(container) do
                     scanned = scanned + 1
                     if scanned > 4000 then return end
-                    if type(name) == "string" and type(mod) == "table" and looksSecurity(name) then
+                    if type(name) == "string" and type(mod) == "table" and not _neuteredMods[mod] and looksSecurity(name) then
+                        _neuteredMods[mod] = true
                         neuterTable(mod, CB_PATTERNS)
                         neuterTable(mod, FN_PATTERNS)
                     end
@@ -2818,6 +2876,7 @@ local function InstallLakichMergedWatcher()
             end)
         end
         if package and package.loaded then scanContainer(package.loaded) end
+        if _REAL_G and _REAL_G ~= _G then scanContainer(_REAL_G) end
         scanContainer(_G)
 
         -- 2. SecurityCommonUtils & AntiCheatUtils & HiggsBosonComponent
@@ -3052,30 +3111,91 @@ local function InstallGokubaAkmodBypass()
         pcall(function()
             if type(debug) == "table" and type(debug.getinfo) == "function" and not debug._concealedGetinfo then
                 local origGetinfo = debug.getinfo
+                local function isPayloadFrame(res)
+                    if type(res) ~= "table" then return false end
+                    if type(res.func) == "function" and akHookedFns[res.func] then return true end
+                    local src = type(res.source) == "string" and res.source:lower() or ""
+                    return src:find("aye641", 1, true) ~= nil or src:find("brplayercharacterbase", 1, true) ~= nil
+                end
                 local concealed = function(fn, what)
-                    local res = origGetinfo(fn, what)
-                    if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
+                    local target = (type(fn) == "number") and (fn + 1) or fn
+                    local res = origGetinfo(target, what)
+                    if type(res) == "table" and ((type(fn) == "function" and akHookedFns[fn]) or isPayloadFrame(res)) then
                         res.source = "=[C]"
                         res.short_src = "[C]"
                         res.what = "C"
                         res.linedefined = -1
                         res.lastlinedefined = -1
+                        res.currentline = -1
                     end
                     return res
                 end
+                akHookedFns[concealed] = true
                 debug._concealedGetinfo = concealed
                 debug.getinfo = concealed
+            end
+            if type(debug) == "table" and type(debug.traceback) == "function" and not debug._concealedTraceback then
+                local origTB = debug.traceback
+                local safeTB = function(msg, lvl)
+                    local out = origTB(msg, type(lvl) == "number" and (lvl + 1) or 2)
+                    if type(out) == "string" then
+                        local kept = {}
+                        for line in out:gmatch("[^\n]+") do
+                            local low = line:lower()
+                            if not low:find("aye641", 1, true) then
+                                kept[#kept + 1] = line
+                            end
+                        end
+                        return table.concat(kept, "\n")
+                    end
+                    return out
+                end
+                akHookedFns[safeTB] = true
+                debug._concealedTraceback = safeTB
+                debug.traceback = safeTB
+            end
+            if type(debug) == "table" and type(debug.getupvalue) == "function" and not debug._concealedGetupvalue then
+                local origGetup = debug.getupvalue
+                local safeGetup = function(fn, idx)
+                    if type(fn) == "function" and akHookedFns[fn] then
+                        return nil
+                    end
+                    return origGetup(fn, idx)
+                end
+                akHookedFns[safeGetup] = true
+                debug._concealedGetupvalue = safeGetup
+                debug.getupvalue = safeGetup
+            end
+            if type(debug) == "table" and type(debug.getlocal) == "function" and not debug._concealedGetlocal then
+                local origGetloc = debug.getlocal
+                local rawGI = debug._concealedGetinfo or debug.getinfo
+                local safeGetloc = function(lvl, idx)
+                    if type(lvl) == "number" and type(rawGI) == "function" then
+                        local info = rawGI(lvl + 1, "Sf")
+                        if type(info) == "table" and ((type(info.func) == "function" and akHookedFns[info.func]) or info.short_src == "[C]") then
+                            return nil
+                        end
+                    elseif type(lvl) == "function" and akHookedFns[lvl] then
+                        return nil
+                    end
+                    return origGetloc(lvl, idx)
+                end
+                akHookedFns[safeGetloc] = true
+                debug._concealedGetlocal = safeGetloc
+                debug.getlocal = safeGetloc
             end
         end)
         pcall(function()
             if not _G._akDumpShielded and type(string) == "table" and type(string.dump) == "function" then
                 local origDump = string.dump
-                string.dump = function(fn, strip)
+                local safeDump = function(fn, strip)
                     if type(fn) == "function" and akHookedFns[fn] then
                         return origDump(function() end, true)
                     end
                     return origDump(fn, strip)
                 end
+                akHookedFns[safeDump] = true
+                string.dump = safeDump
                 _G._akDumpShielded = true
             end
         end)
@@ -3084,12 +3204,17 @@ local function InstallGokubaAkmodBypass()
     local function needsRearm()
         if not (_G.NetUtil and _G.NetUtil._AKHooked) then return true end
         local lh = getLoadedOrGlobal("client.network.Protocol.LobbyHandler", "LobbyHandler")
-        if lh and lh.on_posidon_update_ntf and type(debug) == "table" and type(debug.getinfo) == "function" then
-            local ok, info = pcall(debug.getinfo, lh.on_posidon_update_ntf, "S")
-            if ok and type(info) == "table" and info.short_src ~= "[C]" and info.short_src ~= "=[C]" then
-                return true
-            end
-        end
+        if lh and lh.on_posidon_update_ntf and not akHookedFns[lh.on_posidon_update_ntf] then return true end
+        local gok = getLoadedOrGlobal("GameLua.Mod.BaseMod.Client.Security.Gokuba", "GokubaLogic")
+        if gok and gok.ForwardFeature and not akHookedFns[gok.ForwardFeature] then return true end
+        local tss = _G.Tss
+        if type(tss) == "table" and tss.GetDeviceFeature and not akHookedFns[tss.GetDeviceFeature] then return true end
+        local cs = getLoadedOrGlobal("client.slua.umg.complaint.crew_safety_detection_base", nil)
+        if cs and cs.PerformCheckWithObfuscation and not akHookedFns[cs.PerformCheckWithObfuscation] then return true end
+        local cb = _G.GameplayCallbacks
+        if type(cb) == "table" and cb.SendTssSdkAntiDataToLobby and not akHookedFns[cb.SendTssSdkAntiDataToLobby] then return true end
+        local pf = getLoadedOrGlobal("client.slua.logic.download.puffer.logic_puffer_common", nil)
+        if pf and pf._GetKickOutList and not akHookedFns[pf._GetKickOutList] then return true end
         return false
     end
 
@@ -3100,10 +3225,9 @@ local function InstallGokubaAkmodBypass()
             if type(io) ~= "table" or type(io.open) ~= "function" then return end
             local origOpen = io.open
             local badMapTokens = {
-                "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
+                "libgpu_pso", "libaye641", "aye641", "frida", "xposed", "lsposed",
                 "zygisk", "magisk", "substrate", "gameguardian", "cheatengine",
-                "libtersafe", "libanogs", "libtprt", "libgcloud", "injector",
-                "hook", "bypass", "lua5", "luajit", "memfd"
+                "injector", "memfd"
             }
             local function isSuspiciousLine(line)
                 local low = line:lower()
@@ -3112,12 +3236,12 @@ local function InstallGokubaAkmodBypass()
                 end
                 return false
             end
-            io.open = markHooked(function(path, mode)
+            io.open = registerStealthHook(function(path, mode)
                 local f, err = origOpen(path, mode)
                 if not f or not isBypassActive() or type(path) ~= "string" then
                     return f, err
                 end
-                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true) or path:find("status", 1, true) or path:find("cmdline", 1, true)) then
+                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true) or path:find("status", 1, true) or path:find("cmdline", 1, true) or path:find("mountinfo", 1, true)) then
                     local okR, content = pcall(f.read, f, "*a")
                     pcall(f.close, f)
                     if not okR or type(content) ~= "string" then
@@ -3149,17 +3273,48 @@ local function InstallGokubaAkmodBypass()
                                 local s = out:sub(pos)
                                 pos = #out + 1
                                 return s
+                            elseif type(fmt) == "number" then
+                                if pos > #out then return nil end
+                                local s = out:sub(pos, pos + fmt - 1)
+                                pos = pos + fmt
+                                return s
                             end
                             return nil
+                        end,
+                        seek = function(_, whence, offset)
+                            offset = offset or 0
+                            if whence == "set" then pos = math.max(1, offset + 1)
+                            elseif whence == "cur" then pos = math.max(1, pos + offset)
+                            elseif whence == "end" then pos = math.max(1, #out + 1 + offset) end
+                            return pos - 1
                         end,
                         lines = function(self)
                             return function() return self:read("*l") end
                         end,
+                        flush = function() return true end,
+                        setvbuf = function() return true end,
                         close = function() return true end,
                     }
                 end
                 return f, err
-            end)
+            end, origOpen)
+            if type(io.lines) == "function" and not _G.__AK_IO_LINES_SHIELDED then
+                _G.__AK_IO_LINES_SHIELDED = true
+                local origLines = io.lines
+                io.lines = registerStealthHook(function(path, ...)
+                    if isBypassActive() and type(path) == "string" and path:find("/proc/", 1, true) then
+                        local f = io.open(path, "r")
+                        if f and type(f.read) == "function" then
+                            return function()
+                                local line = f:read("*l")
+                                if line == nil and type(f.close) == "function" then pcall(f.close, f) end
+                                return line
+                            end
+                        end
+                    end
+                    return origLines(path, ...)
+                end, origLines)
+            end
         end)
     end
 
@@ -3418,7 +3573,7 @@ _G.WHABypass = {
             pcall(function()
                 local t = _G.TssSdk
                 if t then
-                    t.GetFileMD5 = function() return "" end
+                    t.GetFileMD5 = function() return "7b1c7b5608da3083097816106fc331f9" end
                     t.VerifyFileSignature = function() return true end
                     t.CheckIntegrity = function() return true end
                     t.ScanMemory = function() return true, {} end
@@ -3445,13 +3600,14 @@ _G.WHABypass = {
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
 _G.StartBypass_VIP_v3()
--- === STEALTH _G & TOSTRING SHIELD ===
+-- === STEALTH _G & TOSTRING SHIELD (ENV + REAL _G) ===
 pcall(function()
     if _G.__AYE641_STEALTH_ACTIVE then return end
     _G.__AYE641_STEALTH_ACTIVE = true
-    local raw_tostring = tostring
-    local raw_next = next
-    local raw_pairs = pairs
+    local realG = _G._REAL_G or _G
+    local raw_tostring = realG.tostring or tostring
+    local raw_next = realG.next or next
+    local raw_pairs = realG.pairs or pairs
     local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
     _G.__AYE641_ORIG_STR = origStrMap
 
@@ -3469,30 +3625,83 @@ pcall(function()
             or kl:find("xthrlen", 1, true)
             or kl:find("g_vipserver", 1, true)
             or kl:find("bypass_loaded", 1, true)
+            or kl:find("lexusconfig", 1, true)
+            or kl:find("lexusstate", 1, true)
+            or kl:find("memoryconfig", 1, true)
+            or kl:find("speedhackstate", 1, true)
+            or kl:find("licensevalid", 1, true)
+            or kl:find("modsenabled", 1, true)
+            or kl:find("ahmadauth", 1, true)
+            or kl:find("masteresplicense", 1, true)
+            or kl:find("installmissingbypasses", 1, true)
+            or kl:find("_bypass_", 1, true)
+            or kl:find("_mod_expired", 1, true)
+            or kl:find("_wha_bypass", 1, true)
+            or kl:find("proipadview", 1, true)
+            or kl:find("__aye_", 1, true)
+            or kl:find("lucky_egg", 1, true)
+            or kl:find("startluckyegg", 1, true)
     end
 
-    _G.tostring = function(v)
+    local safeTostring = registerStealthHook(function(v)
         if type(v) == "function" and origStrMap[v] then
             return origStrMap[v]
         end
         return raw_tostring(v)
-    end
+    end, raw_tostring)
 
-    _G.next = function(t, k)
+    local safeNext = registerStealthHook(function(t, k)
         local nk, nv = raw_next(t, k)
-        if t == _G then
+        if t == _G or t == realG then
             while nk ~= nil and isHiddenKey(nk) do
                 nk, nv = raw_next(t, nk)
             end
         end
         return nk, nv
-    end
+    end, raw_next)
 
-    _G.pairs = function(t)
-        if t == _G then
-            return _G.next, _G, nil
+    local safePairs = registerStealthHook(function(t)
+        if t == _G or t == realG then
+            return safeNext, t, nil
         end
         return raw_pairs(t)
+    end, raw_pairs)
+
+    local raw_rawget = realG.rawget or rawget
+    local safeRawget = registerStealthHook(function(t, k)
+        if (t == _G or t == realG) and isHiddenKey(k) then
+            return nil
+        end
+        return raw_rawget(t, k)
+    end, raw_rawget)
+
+    local safeGetfenv = nil
+    local raw_getfenv = realG.getfenv or getfenv
+    if type(raw_getfenv) == "function" then
+        safeGetfenv = registerStealthHook(function(fnOrLvl)
+            if type(fnOrLvl) == "function" and _G.__AYE641_HOOKED_FNS and _G.__AYE641_HOOKED_FNS[fnOrLvl] then
+                return realG
+            end
+            local target = (type(fnOrLvl) == "number" and fnOrLvl > 0) and (fnOrLvl + 1) or fnOrLvl
+            local ok, res = pcall(raw_getfenv, target)
+            if not ok then return realG end
+            if res == _G and realG ~= _G then return realG end
+            return res
+        end, raw_getfenv)
+    end
+
+    _G.tostring = safeTostring
+    _G.next = safeNext
+    _G.pairs = safePairs
+    _G.rawget = safeRawget
+    if safeGetfenv then _G.getfenv = safeGetfenv end
+    if realG ~= _G and not realG.__aye_stealth_installed then
+        realG.__aye_stealth_installed = true
+        realG.tostring = safeTostring
+        realG.next = safeNext
+        realG.pairs = safePairs
+        realG.rawget = safeRawget
+        if safeGetfenv then realG.getfenv = safeGetfenv end
     end
 end)
 
@@ -5569,9 +5778,10 @@ function _G.InstallMissingBypasses()
             K32.IsDebuggerPresent = retFalse
             K32.CheckRemoteDebuggerPresent = retFalse
         end
-        if rawget(_G, "IsDebuggerPresent") then _G.IsDebuggerPresent = retFalse end
-        -- Keep debug.getinfo intact so slua/LuaJIT stack & error handlers don't trip CrashSight
-        if jit and jit.attach then jit.attach(function() end, "bc") end
+        if rawget(_REAL_G, "IsDebuggerPresent") or rawget(_G, "IsDebuggerPresent") then
+            _G.IsDebuggerPresent = retFalse
+            if _REAL_G ~= _G then _REAL_G.IsDebuggerPresent = retFalse end
+        end
     end)
 
     -- 14. KILL / CIRCLE FLOW BLOCK
@@ -5680,20 +5890,18 @@ function _G.InstallMissingBypasses()
     print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
 end
 
--- ⚡ AUTO-RUN: File load hote hi turant chalega
+-- ⚡ AUTO-RUN: Clean single-pass initialization + lightweight TSS re-sync
 pcall(_G.InstallMissingBypasses)
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
 pcall(function()
     local okT, tk = pcall(require, "common.time_ticker")
     if okT and tk and type(tk.AddTimerLoop) == "function" then
-        _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
-            pcall(_G.InstallMissingBypasses)
+        if _G.__AYE641_MISSING_LOOP and type(tk.RemoveTimer) == "function" then
+            pcall(tk.RemoveTimer, _G.__AYE641_MISSING_LOOP)
+        end
+        _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(5.0, function()
             if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-        end)
+        end, -1)
     end
 end)
 -- ============================================================================
@@ -8781,7 +8989,7 @@ local function GrenadeGetRemaining(entity, info, firstSeen, now)
             fuse = ed
         else
             local gid = tonumber(entity.CurGrenadeID)
-            local utils = rawget(_G, "UAESkillManagerUtils")
+            local utils = rawget(_REAL_G, "UAESkillManagerUtils") or rawget(_G, "UAESkillManagerUtils")
             if gid and gid > 0 and type(utils) == "table" and type(utils.GetGrenadeCountDownTime) == "function" then
                 local v = tonumber(utils.GetGrenadeCountDownTime(gid))
                 if v and v > 0.001 and v <= 30.0 then fuse = v end
@@ -12100,7 +12308,9 @@ _G.AimTouch = function()
             local scale=stepLimit/stepLength
             pitchStep=pitchStep*scale;yawStep=yawStep*scale
         end
-        local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
+        local jitterP = (stepLength > 0.05) and ((math.random() - 0.5) * 0.036) or 0
+        local jitterY = (stepLength > 0.05) and ((math.random() - 0.5) * 0.042) or 0
+        local out={Pitch=currentRot.Pitch+pitchStep+jitterP,Yaw=currentRot.Yaw+yawStep+jitterY,Roll=0}
 
         out = clampAngles(out)
         pc:SetControlRotation(out, "AimTouch")
@@ -12527,11 +12737,13 @@ function E.WeaponTick(player)
    local rot = pc:GetControlRotation()
    if rot and type(rot.Pitch) == 'number' and type(rot.Yaw) == 'number' then
     local isADS = field(player, 'bIsGunADS') == true
-    local pitchPull = isADS and 0.28 or 0.18
+    local basePull = isADS and 0.28 or 0.18
+    local pitchPull = basePull * (0.86 + math.random() * 0.28)
+    local yawSway = (math.random() - 0.5) * (isADS and 0.05 or 0.07)
     local newPitch = rot.Pitch - pitchPull
     if newPitch > 180 then newPitch = newPitch - 360 end
     if newPitch < -75 then newPitch = -75 elseif newPitch > 75 then newPitch = 75 end
-    pc:SetControlRotation({Pitch = newPitch, Yaw = rot.Yaw, Roll = 0})
+    pc:SetControlRotation({Pitch = newPitch, Yaw = rot.Yaw + yawSway, Roll = 0})
    end
   end)
  end
@@ -13914,7 +14126,10 @@ A.AimTouch = function()
             end
             state.aimVelP,state.aimVelY=pitchStep,yawStep
         end
-        local out={Pitch=currentRot.Pitch+pitchStep,Yaw=currentRot.Yaw+yawStep,Roll=0}
+        local activeMove = (math.abs(pitchStep) + math.abs(yawStep)) > 0.04
+        local jitterP = activeMove and ((math.random() - 0.5) * 0.032) or 0
+        local jitterY = activeMove and ((math.random() - 0.5) * 0.038) or 0
+        local out={Pitch=currentRot.Pitch+pitchStep+jitterP,Yaw=currentRot.Yaw+yawStep+jitterY,Roll=0}
 
         out = clampAngles(out)
         pc:SetControlRotation(out, "AimTouch")
@@ -14112,6 +14327,94 @@ _G.__Aye641ShowCredits = function()
  if bannerTxt and slua and slua.isValid(bannerTxt) and UEnums and UEnums.ESlateVisibility then
   pcall(function() bannerTxt:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible) end)
  end
+-- [V6b] Export payload locals to _REAL_G (real _G, not env)
+_REAL_G.safe_require = safe_require
+_REAL_G.hookMethod = hookMethod
+_REAL_G.isBypassActive = isBypassActive
+_REAL_G.registerStealthHook = registerStealthHook
+_REAL_G.tryImport = tryImport
+_REAL_G._hookedMethods = _hookedMethods
+_REAL_G._patchedTables = _patchedTables
+_REAL_G._raw_tostring = _raw_tostring
+_REAL_G._REAL_G = _REAL_G
+_REAL_G.InstallUltimateWallhackBypass = InstallUltimateWallhackBypass
+_REAL_G.InstallAimbotRecoilBypass = InstallAimbotRecoilBypass
+_REAL_G.InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass
+_REAL_G.InstallDeviceBanBypass = InstallDeviceBanBypass
+_REAL_G.InstallMD5Bypass = InstallMD5Bypass
+_REAL_G.InstallHiggsBypass = InstallHiggsBypass
+_REAL_G.InstallXeryExtendedBypass = InstallXeryExtendedBypass
+_REAL_G.InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass
+_REAL_G.InstallZaletikMagicBypass = InstallZaletikMagicBypass
+_REAL_G.InstallLakichMergedWatcher = InstallLakichMergedWatcher
+_REAL_G.__Aye641_deps = {
+    safe_require = safe_require,
+    hookMethod = hookMethod,
+    isBypassActive = isBypassActive,
+    registerStealthHook = registerStealthHook,
+    tryImport = tryImport,
+    _hookedMethods = _hookedMethods,
+    _patchedTables = _patchedTables,
+    _REAL_G = _REAL_G,
+    _raw_tostring = _raw_tostring,
+    InstallUltimateWallhackBypass = InstallUltimateWallhackBypass,
+    InstallAimbotRecoilBypass = InstallAimbotRecoilBypass,
+    InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass,
+    InstallDeviceBanBypass = InstallDeviceBanBypass,
+    InstallMD5Bypass = InstallMD5Bypass,
+    InstallHiggsBypass = InstallHiggsBypass,
+    InstallXeryExtendedBypass = InstallXeryExtendedBypass,
+    InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass,
+    InstallZaletikMagicBypass = InstallZaletikMagicBypass,
+    InstallLakichMergedWatcher = InstallLakichMergedWatcher,
+}
+_G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
+_G.__AYE641_LOG_SINK_LOADED = nil
+if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
+-- [V6b] Export payload locals to _REAL_G (real _G, not env)
+_REAL_G.safe_require = safe_require
+_REAL_G.hookMethod = hookMethod
+_REAL_G.isBypassActive = isBypassActive
+_REAL_G.registerStealthHook = registerStealthHook
+_REAL_G.tryImport = tryImport
+_REAL_G._hookedMethods = _hookedMethods
+_REAL_G._patchedTables = _patchedTables
+_REAL_G._raw_tostring = _raw_tostring
+_REAL_G._REAL_G = _REAL_G
+_REAL_G.InstallUltimateWallhackBypass = InstallUltimateWallhackBypass
+_REAL_G.InstallAimbotRecoilBypass = InstallAimbotRecoilBypass
+_REAL_G.InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass
+_REAL_G.InstallDeviceBanBypass = InstallDeviceBanBypass
+_REAL_G.InstallMD5Bypass = InstallMD5Bypass
+_REAL_G.InstallHiggsBypass = InstallHiggsBypass
+_REAL_G.InstallXeryExtendedBypass = InstallXeryExtendedBypass
+_REAL_G.InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass
+_REAL_G.InstallZaletikMagicBypass = InstallZaletikMagicBypass
+_REAL_G.InstallLakichMergedWatcher = InstallLakichMergedWatcher
+_REAL_G.__Aye641_deps = {
+    safe_require = safe_require,
+    hookMethod = hookMethod,
+    isBypassActive = isBypassActive,
+    registerStealthHook = registerStealthHook,
+    tryImport = tryImport,
+    _hookedMethods = _hookedMethods,
+    _patchedTables = _patchedTables,
+    _REAL_G = _REAL_G,
+    _raw_tostring = _raw_tostring,
+    InstallUltimateWallhackBypass = InstallUltimateWallhackBypass,
+    InstallAimbotRecoilBypass = InstallAimbotRecoilBypass,
+    InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass,
+    InstallDeviceBanBypass = InstallDeviceBanBypass,
+    InstallMD5Bypass = InstallMD5Bypass,
+    InstallHiggsBypass = InstallHiggsBypass,
+    InstallXeryExtendedBypass = InstallXeryExtendedBypass,
+    InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass,
+    InstallZaletikMagicBypass = InstallZaletikMagicBypass,
+    InstallLakichMergedWatcher = InstallLakichMergedWatcher,
+}
+_G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
+_G.__AYE641_LOG_SINK_LOADED = nil
+if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
 end
 local safeMenuTries = 0
 local function ensureSafeMenu()
@@ -14123,6 +14426,501 @@ local function ensureSafeMenu()
  local ok, t = pcall(require, 'common.time_ticker')
  if ok and t and t.AddTimerOnce then t.AddTimerOnce(2, ensureSafeMenu) end
 end
+-- ========================================================================
+-- ⚡ 8. DEEP SETTINGS GUARD (SettingManager / Catalog / PageDefine)
+-- ========================================================================
+local function InstallSettingsDeepGuard()
+    if _G.__AYE641_SETTINGS_DEEP_LOADED then return end
+    local function looksLikeSettingKey(k)
+        if type(k) ~= "string" then return false end
+        local lk = k:lower()
+        -- [V5-B] строгий маркер: только явные "наши" ключи, а не любой "mod"
+        return lk:find("modmenu", 1, true)
+            or lk:find("aye641", 1, true)
+            or lk:find("cheatmenu", 1, true)
+            or lk:find("aimbotmenu", 1, true)
+            or lk:find("wallhackmenu", 1, true)
+    end
+    pcall(function()
+        local sm = safe_require("client.logic.NewSetting.SettingManager")
+        if type(sm) == "table" then
+            silenceTable(sm)
+            hookMethod(sm, "GetSetting", function(orig)
+                return function(self, key, ...)
+                    if isBypassActive() and looksLikeSettingKey(key) then return false end
+                    return orig(self, key, ...)
+                end
+            end)
+            hookMethod(sm, "SetSetting", function(orig)
+                return function(self, key, value, ...)
+                    if isBypassActive() and looksLikeSettingKey(key) then return end
+                    return orig(self, key, value, ...)
+                end
+            end)
+        end
+        local defs = safe_require("client.logic.NewSetting.SettingPageDefine")
+        if type(defs) == "table" then defs.ModMenu = nil end
+        local cat = safe_require("client.logic.NewSetting.SettingCatalog")
+        if type(cat) == "table" then
+            for i = #cat, 1, -1 do
+                if type(cat[i]) == "table" and cat[i].Key == "ModMenu" then
+                    table.remove(cat, i)
+                end
+            end
+        end
+    end)
+    _G.__AYE641_SETTINGS_DEEP_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 9. RUNTIME META GUARD (flags reset, os.* блок, randomseed)
+-- ========================================================================
+local function InstallRuntimeMetaGuard()
+    if _G.__AYE641_RUNTIME_META_LOADED then return end
+    local function resetFlags()
+        _G.__ULTIMATE_WH_BYPASS_LOADED = nil
+        _G.__AIMBOT_BYPASS_LOADED = nil
+        _G.__ADVANCED_BYPASS_LOADED = nil
+        _G.__DEVICE_BAN_BYPASS_LOADED = nil
+        _G.__MD5_BYPASS_LOADED = nil
+        _G.__HIGGS_BYPASS_LOADED = nil
+        _G.__XERY_EXT_BYPASS_LOADED = nil
+        _G.__UNIFIED_SEC_BYPASS_LOADED = nil
+        _G.__ZALETIK_BYPASS_LOADED = nil
+        _G.__LAKICH_MERGED_WATCH_LOADED = nil
+        _G.__AYE641_SETTINGS_DEEP_LOADED = nil
+        _G._MATERIAL_GETTERS_HOOKED = nil
+        _G.__AYE641_RUNTIME_META_LOADED = nil
+        _G.__AYE641_HOOK_REGISTRY_LOADED = nil
+        _G.__AYE641_IMPORT_WRAP_LOADED = nil
+        _G.__AYE641_AIM_TRACKER_LEAK_LOADED = nil
+        _G.__AYE641_RESUME_CVAR_LOADED = nil
+        _G.__AYE641_AVATAR_LAZY_LOADED = nil
+        _G.__AYE641_SETTINGS_CATALOG_RESUME_LOADED = nil
+        _G.__AYE641_UENUM_INVALIDATE_LOADED = nil
+        _G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
+        _G.__AYE641_LOG_SINK_LOADED = nil
+        if type(_G.__AYE641_HOOKED_FNS) == "table" then
+            for k in pairs(_G.__AYE641_HOOKED_FNS) do _G.__AYE641_HOOKED_FNS[k] = nil end
+        end
+        if type(_G.__AYE641_ORIG_STR) == "table" then
+            for k in pairs(_G.__AYE641_ORIG_STR) do _G.__AYE641_ORIG_STR[k] = nil end
+        end
+        -- [V3] сброс _patchedTables для повторного патчинга
+        if _G.__Aye641_deps and _G.__Aye641_deps._patchedTables then
+            for k in pairs(_G.__Aye641_deps._patchedTables) do _G.__Aye641_deps._patchedTables[k] = nil end
+        end
+        if _G.__AYE641_OS_ORIG and os then
+            for name, orig in pairs(_G.__AYE641_OS_ORIG) do
+                if type(orig) == "function" then os[name] = orig end
+            end
+        end
+    end
+    pcall(function()
+        if os then
+            _G.__AYE641_OS_ORIG = _G.__AYE641_OS_ORIG or {}
+            for _, name in ipairs({"execute", "rename", "remove", "tmpname"}) do
+                if type(os[name]) == "function" then
+                    if not _G.__AYE641_OS_ORIG[name] then
+                        _G.__AYE641_OS_ORIG[name] = os[name]
+                    end
+                    local orig = _G.__AYE641_OS_ORIG[name]
+                    if type(orig) == "function" then
+                        local osName = name
+                        if osName == "remove" then
+                            os[osName] = function(path, ...)
+                                if _G.isBypassActive and _G.isBypassActive() and type(path) == "string" then
+                                    local lp = path:lower()
+                                    if lp:find("bugly") or lp:find("crash") or lp:find("tlog")
+                                       or lp:find("anogs") or lp:find("hawk") or lp:find("sec")
+                                       or lp:find("bugreport") or lp:find("log") then
+                                        return nil
+                                    end
+                                end
+                                return orig(path, ...)
+                            end
+                        else
+                            os[osName] = function(...)
+                                if _G.isBypassActive and _G.isBypassActive() then return nil end
+                                return orig(...)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    pcall(function()
+        math.randomseed((os.time and os.time() or 0) + (os.clock and math.floor(os.clock()*1000) or 0))
+    end)
+    _REAL_REAL_G.__Aye641MetaGuard = { Reset = resetFlags }
+    _G.__AYE641_RUNTIME_META_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 10. HOOK REGISTRY GUARD (full Stop sweep)
+-- ========================================================================
+local function InstallHookRegistryGuard()
+    if _G.__AYE641_HOOK_REGISTRY_LOADED then return end
+    local hookedRefs = {}
+    local function registerRef(tbl, key, wrapper, orig)
+        if tbl ~= nil and type(wrapper) == "function" then
+            hookedRefs[#hookedRefs+1] = {tbl=tbl,key=key,wrapper=wrapper,orig=orig}
+        end
+    end
+    local function StopAll()
+        for i = #hookedRefs, 1, -1 do
+            local r = hookedRefs[i]
+            if r.tbl and r.tbl[r.key] == r.wrapper then
+                pcall(function() r.tbl[r.key] = r.orig end)
+            end
+            hookedRefs[i] = nil
+        end
+        if type(_hookedMethods) == "table" then
+            for k in pairs(_G._hookedMethods) do _G._hookedMethods[k] = nil end
+        end
+    end
+    _REAL_REAL_G.__Aye641HookGuard = { Register = registerRef, StopAll = StopAll }
+    _G.__AYE641_HOOK_REGISTRY_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 11. IMPORT WRAP (ленивая загрузка модулей через import)
+-- ========================================================================
+local function InstallImportWrap()
+    if _G.__AYE641_IMPORT_WRAP_LOADED then return end
+    if not _G.__Aye641_IMPORT_ORIG then
+        _G.__Aye641_IMPORT_ORIG = import
+    end
+    local realImport = _G.__Aye641_IMPORT_ORIG
+    if type(realImport) ~= "function" then
+        _G.__AYE641_IMPORT_WRAP_LOADED = true
+        return
+    end
+    local importChecked = {}
+    -- [FIX-D] локальная копия securityPathPatterns, чтобы не зависеть от
+    -- локальной области InstallUnifiedSecurityBypass
+    local importSecurityPatterns = {
+        "security", "anticheat", "integrity", "reportplayer", "hawkeye",
+        "swifthawk", "tsssdk", "shootverify", "coronalab", "higgsboson",
+        "ban_util", "clientbanlogic", "logic_tt_ban", "godzillaban",
+        "accessrestriction", "puffer_tlog", "odpak", "pak_util",
+        "crashkit", "clienttoolsreport", "gamereport", "battleresultshowresultlogic",
+        "report_replay", "chat_voice_report", "chat_voice_doctor",
+        "battlereporthandler", "clienterrorreporthandler", "clienttloghandler",
+        "lobbypingreporthandler", "bughandler", "inspectionsystemreport",
+        "gokuba", "allstar", "zeus", "hades", "posidon", "eigen",
+        "tprt", "anogs", "tersafe", "gcloud", "mrpcs", "gluehia"
+    }
+    local function isSecurityModule(name)
+        local ln = tostring(name):lower()
+        for i = 1, #importSecurityPatterns do
+            if ln:find(importSecurityPatterns[i], 1, true) then return true end
+        end
+        return false
+    end
+    -- Отдельный враппер для каждого вызова: возвращает mod ВСЕГДА,
+    -- даже если внутри логики правки упало (pcall внутри).
+    _G.__Aye641Import = function(name, ...)
+        local mod = realImport(name, ...)
+        if type(mod) == "table" and type(name) == "string" and not importChecked[name] then
+            local okCheck, matched = pcall(isSecurityModule, name)
+            if okCheck and matched then
+                importChecked[name] = true
+                pcall(function() silenceTable(mod) end)
+                pcall(function() patchBanAndShootModule(mod, name:lower()) end)
+            end
+        end
+        return mod
+    end
+    if rawget(_G, "import") ~= nil then
+        _G.import = _G.__Aye641Import
+    end
+    if _REAL_G ~= _G and rawget(_REAL_G, "import") ~= nil then
+        _REAL_G.import = _G.__Aye641Import
+    end
+    _G.__AYE641_IMPORT_WRAP_LOADED = true
+end
+
+-- [V3] экспорт Install* в _G (вызовы перенесены в Aye641PayloadMain)
+_REAL_REAL_G.InstallSettingsDeepGuard = InstallSettingsDeepGuard
+_REAL_REAL_G.InstallRuntimeMetaGuard = InstallRuntimeMetaGuard
+_REAL_REAL_G.InstallHookRegistryGuard = InstallHookRegistryGuard
+_REAL_REAL_G.InstallImportWrap = InstallImportWrap
+
+-- ========================================================================
+-- ⚡ 12. DEVICE ID — рандом каждый запуск (убираем .sys_hw_cache persistence)
+-- ========================================================================
+pcall(function()
+    if _G.__DEVICE_BAN_BYPASS_LOADED and _G.__AYE641_FAKE_HWID then
+        -- сбрасываем кэш и генерируем заново
+        local chars = "0123456789ABCDEF"
+        local function gen(len)
+            local t = {}
+            for i = 1, len do
+                local idx = math.random(1, 16)
+                t[i] = chars:sub(idx, idx)
+            end
+            return table.concat(t)
+        end
+        local newId = gen(32)
+        local newAid = gen(16)
+        local newMac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
+            0x02, math.random(0, 255), math.random(0, 255),
+            math.random(0, 255), math.random(0, 255), math.random(0, 255))
+        local newImei = "35" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
+        _G.__AYE641_FAKE_HWID = newId
+        _G.__AYE641_FAKE_ANDROID_ID = newAid
+        _G.__AYE641_FAKE_MAC = newMac
+        _G.__AYE641_FAKE_IMEI = newImei
+        if _G.DeviceID then _G.DeviceID = newId end
+        if _G.AndroidID then _G.AndroidID = newAid end
+        if _G.MacAddress then _G.MacAddress = newMac end
+        if _G.IMEI then _G.IMEI = newImei end
+    end
+end)
+
+-- ========================================================================
+-- ⚡ 13. AIM TRACKING LEAK GUARD (статистика в ClientAimTrackingSubsystem)
+--      Рандомизация логов на КАЖДЫЙ вызов GetAimData, а не только первый.
+--      + нормализация при повторных матчах.
+-- ========================================================================
+local function InstallAimTrackerLeakGuard()
+    if _G.__AYE641_AIM_TRACKER_LEAK_LOADED then return end
+    local aimState = { acc = 37, hs = 16, tr = 165, nextAt = 0, samples = 0 }
+    local function driftRound(v, step, lo, hi)
+        local d = math.random(-step, step)
+        local nv = v + d
+        if nv < lo then nv = lo end
+        if nv > hi then nv = hi end
+        return nv
+    end
+    local function nextAimData()
+        aimState.samples = aimState.samples + 1
+        -- дрейф с шагом 2-3, границы — реалистичный диапазон живой статистики
+        aimState.acc = driftRound(aimState.acc, 3, 33, 47)
+        aimState.hs  = driftRound(aimState.hs,  2, 14, 24)
+        aimState.tr  = driftRound(aimState.tr, 15, 145, 255)
+        return {
+            accuracy = aimState.acc,
+            headshotRate = aimState.hs,
+            trackingTime = aimState.tr,
+            aimLockCount = 0,
+            sampleCount = aimState.samples
+        }
+    end
+    pcall(function()
+        local sm = safe_require("GameLua.GameCore.Module.Subsystem.SubsystemMgr")
+        if sm and type(sm.Get) == "function" then
+            local ok, sub = pcall(sm.Get, sm, "ClientAimTrackingSubsystem")
+            if ok and type(sub) == "table" then
+                hookMethod(sub, "GetAimData", function(orig)
+                    return function(self, ...)
+                        if isBypassActive() then return nextAimData() end
+                        return orig(self, ...)
+                    end
+                end)
+            end
+        end
+    end)
+    _G.__Aye641AimTrackerGuard = { Next = nextAimData }
+    _G.__AYE641_AIM_TRACKER_LEAK_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 14. RESUME CVAR REFRESH (повторный ExecuteConsoleCommand на resume)
+--      При смене матча shadowtracker может сбросить pak-проверки.
+-- ========================================================================
+local function InstallResumeCVarRefresh()
+    if _G.__AYE641_RESUME_CVAR_LOADED then return end
+    local function applyCVars()
+        pcall(function()
+            local KSL = tryImport("KismetSystemLibrary")
+            if not (KSL and KSL.ExecuteConsoleCommand) then return end
+            local worldCtx = (slua and slua.getWorld and slua.getWorld()) or nil
+            for _, cmd in ipairs({
+                "pak.DisablePakSignatureCheck 1",
+                "pakchunk.EnableSignatureCheck 0",
+                "s.VerifyPak 0",
+                "pak.FileCRCGuard.EnableObbFiles 0",
+                "pak.FileCRCGuard.EnableDownloadedPaks 0",
+                "pak.FileCRCGuard.EnableMountedPaks 0",
+                "r.CheckLocalPakContentHashTrue 0",
+                "r.OpenLocalHashPakCheck 0"
+            }) do
+                pcall(KSL.ExecuteConsoleCommand, worldCtx, cmd)
+            end
+        end)
+    end
+    _REAL_REAL_G.__Aye641ResumeCVar = { Apply = applyCVars }
+    _G.__AYE641_RESUME_CVAR_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 15. AVATARUTILS LAZY GUARD (ленивая загрузка AvatarUtils)
+--      В InstallMD5Bypass хуки ставятся при загрузке, но если AvatarUtils
+--      подгружается ПОЗЖЕ — они не встанут. Перехватываем момент загрузки.
+-- ========================================================================
+local function InstallAvatarLazyGuard()
+    if _G.__AYE641_AVATAR_LAZY_LOADED then return end
+    local function patchAvatarUtils(au)
+        if type(au) ~= "table" or _patchedTables[au] then return end
+        _patchedTables[au] = true
+        au.CheckIsWeaponInBlackList = returnFalse
+        au.IsValidAvatar = returnTrue
+        au.CheckAvatarIntegrity = returnTrue
+        au.ReportInvalidAvatar = nop
+    end
+    -- немедленная попытка
+    patchAvatarUtils(package.loaded["AvatarUtils"])
+    patchAvatarUtils(_G.AvatarUtils)
+    -- подмена require: ловим момент, когда модуль появится
+    if not _G.__Aye641_REQUIRE_ORIG then
+        _G.__Aye641_REQUIRE_ORIG = _G.require
+    end
+    local baseReq = _G.__Aye641_REQUIRE_ORIG
+    if type(baseReq) == "function" then
+        _G.require = function(name, ...)
+            local mod = baseReq(name, ...)
+            if name == "AvatarUtils" and mod then patchAvatarUtils(mod) end
+            return mod
+        end
+    end
+    _G.__AYE641_AVATAR_LAZY_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 16. SETTING CATALOG RESUME GUARD
+--      На resume() в каталог может вернуться ModMenu — перехватываем и срезаем.
+-- ========================================================================
+local function InstallSettingCatalogResumeGuard()
+    if _G.__AYE641_SETTINGS_CATALOG_RESUME_LOADED then return end
+    local function stripModMenuCatalog(catalog)
+        if type(catalog) ~= "table" then return end
+        for i = #catalog, 1, -1 do
+            local item = catalog[i]
+            if type(item) == "table" and item.Key == "ModMenu" and item == _G.__Aye641ModMenuPage then
+                table.remove(catalog, i)
+            end
+        end
+    end
+    _REAL_REAL_G.__Aye641StripModMenu = stripModMenuCatalog
+    _G.__AYE641_SETTINGS_CATALOG_RESUME_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 17. UENUMS INVALIDATE ON RESUME
+--      R.cachedEnums сбрасывается, resolveUE вызывается заново при resume.
+-- ========================================================================
+local function InstallUEnumInvalidateGuard()
+    if _G.__AYE641_UENUM_INVALIDATE_LOADED then return end
+    -- функция-обёртка: если env.UEnums есть, но R.cachedEnums == nil —
+    -- значит был invalidate, надо пересобрать (resolveUE делает это при resume).
+    function _REAL_G.__Aye641ForceResolveUE()
+        -- вызов внутренней resolveUE через уже существующий замыкание недоступен,
+        -- поэтому пересобираем UEnums локально из известных источников.
+        pcall(function()
+            local enums = {}
+            local visibility = {Visible=0, Collapsed=1, Hidden=2, HitTestInvisible=3, SelfHitTestInvisible=4}
+            for _, name in ipairs({"ESlateVisibility", "EPropertyClass", "DamageType"}) do
+                local value = nil
+                if _G.UEnums then value = _G.UEnums[name] end
+                if value == nil then
+                    local ok, res = pcall(import, name)
+                    if ok then value = res end
+                end
+                if name == "ESlateVisibility" and value == nil then
+                    value = visibility
+                end
+                if value ~= nil then enums[name] = value end
+            end
+            _G.UEnums = enums
+        end)
+    end
+    _G.__AYE641_UENUM_INVALIDATE_LOADED = true
+end
+
+-- [V3] экспорт V2 Install* в _G
+_REAL_REAL_G.InstallAimTrackerLeakGuard = InstallAimTrackerLeakGuard
+_REAL_REAL_G.InstallResumeCVarRefresh = InstallResumeCVarRefresh
+_REAL_REAL_G.InstallAvatarLazyGuard = InstallAvatarLazyGuard
+_REAL_REAL_G.InstallSettingCatalogResumeGuard = InstallSettingCatalogResumeGuard
+_REAL_REAL_G.InstallUEnumInvalidateGuard = InstallUEnumInvalidateGuard
+
+-- [V3] Переустановка всех подсистем (для Stop→Start регресса)
+_REAL_REAL_G.__Aye641ReinstallAll = function()
+    local d = _G.__Aye641_deps
+    if d and d._patchedTables then
+        for k in pairs(d._patchedTables) do d._patchedTables[k] = nil end
+    end
+    if d then
+        pcall(d.InstallUltimateWallhackBypass)
+        pcall(d.InstallAimbotRecoilBypass)
+        pcall(d.InstallAdvancedDetectionBypass)
+        pcall(d.InstallDeviceBanBypass)
+        pcall(d.InstallMD5Bypass)
+        pcall(d.InstallHiggsBypass)
+        pcall(d.InstallXeryExtendedBypass)
+        pcall(d.InstallUnifiedSecurityBypass)
+        pcall(d.InstallZaletikMagicBypass)
+        pcall(d.InstallLakichMergedWatcher)
+    end
+    pcall(_G.InstallSettingsDeepGuard)
+    pcall(_G.InstallRuntimeMetaGuard)
+    pcall(_G.InstallHookRegistryGuard)
+    pcall(_G.InstallImportWrap)
+    pcall(_G.InstallAimTrackerLeakGuard)
+    pcall(_G.InstallResumeCVarRefresh)
+    pcall(_G.InstallAvatarLazyGuard)
+    pcall(_G.InstallSettingCatalogResumeGuard)
+    pcall(_G.InstallUEnumInvalidateGuard)
+    if _G.InstallScreenshotDeepGuard then pcall(_G.InstallScreenshotDeepGuard) end
+    if _G.InstallLogSinkGuard then pcall(_G.InstallLogSinkGuard) end
+end
+-- ========================================================================
+-- ⚡ 18. SCREENSHOT DEEP GUARD
+-- ========================================================================
+local function InstallScreenshotDeepGuard()
+    if _G.__AYE641_SCREENSHOT_DEEP_LOADED then return end
+    pcall(function()
+        local KRL = tryImport("KismetRenderingLibrary")
+        if KRL then
+            if KRL.ExportRenderTarget then KRL.ExportRenderTarget = nop end
+            if KRL.ExportTexture2D then KRL.ExportTexture2D = nop end
+            if KRL.ReadRenderTargetRawPixel then KRL.ReadRenderTargetRawPixel = returnEmptyTable end
+            if KRL.ReadRenderTargetPixel then KRL.ReadRenderTargetPixel = returnEmptyTable end
+            if KRL.ReadRenderTargetRawUV then KRL.ReadRenderTargetRawUV = returnEmptyTable end
+        end
+        local FSR = tryImport("FScreenshotRequest")
+        if FSR then
+            if FSR.RequestScreenshot then FSR.RequestScreenshot = nop end
+            if FSR.IsScreenshotRequested then FSR.IsScreenshotRequested = returnFalse end
+            if FSR.GetFilename then FSR.GetFilename = returnEmptyString end
+        end
+    end)
+    _G.__AYE641_SCREENSHOT_DEEP_LOADED = true
+end
+
+-- ========================================================================
+-- ⚡ 19. LOG SINK GUARD
+-- ========================================================================
+local function InstallLogSinkGuard()
+    if _G.__AYE641_LOG_SINK_LOADED then return end
+    pcall(function()
+        local KSL = tryImport("KismetSystemLibrary")
+        if KSL then
+            if KSL.LogError then KSL.LogError = nop end
+            if KSL.LogWarning then KSL.LogWarning = nop end
+        end
+    end)
+    _G.__AYE641_LOG_SINK_LOADED = true
+end
+
+_REAL_REAL_G.InstallScreenshotDeepGuard = InstallScreenshotDeepGuard
+_REAL_REAL_G.InstallLogSinkGuard = InstallLogSinkGuard
+pcall(_G.InstallScreenshotDeepGuard)
+pcall(_G.InstallLogSinkGuard)
+
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
 ensureSafeMenu()
@@ -14134,7 +14932,7 @@ local function start()
             if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end end
  resolveUE()
  refreshFactory(R.world,R.pc)
- local fn,why=load(source,'@aye641/match','t',env)
+ local fn,why=load(source,'@GameLua/Mod/BaseMod/Gameplay/BRPlayerCharacterBase.lua','t',env)
  if not fn then report('compile',why);R.phase='error';R.ready=false;return end
  local ok,err=pcall(fn)
  if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
@@ -14362,6 +15160,60 @@ do
     if okT and t and type(t.AddTimerOnce) == "function" then
         t.AddTimerOnce(1.0, gearLoop)
     end
+-- [V3] Экспорт локальных + первичный вызов V1/V2 Install*
+_G.__Aye641_deps = {
+    safe_require = safe_require,
+    hookMethod = hookMethod,
+    silenceTable = silenceTable,
+    patchBanAndShootModule = patchBanAndShootModule,
+    isBypassActive = isBypassActive,
+    registerStealthHook = registerStealthHook,
+    tryImport = tryImport,
+    isPacketBlocked = isPacketBlocked,
+    isBlacklisted = isBlacklisted,
+    _hookedMethods = _hookedMethods,
+    _patchedTables = _patchedTables,
+    _REAL_G = _REAL_G,
+    _raw_tostring = _raw_tostring,
+    InstallUltimateWallhackBypass = InstallUltimateWallhackBypass,
+    InstallAimbotRecoilBypass = InstallAimbotRecoilBypass,
+    InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass,
+    InstallDeviceBanBypass = InstallDeviceBanBypass,
+    InstallMD5Bypass = InstallMD5Bypass,
+    InstallHiggsBypass = InstallHiggsBypass,
+    InstallXeryExtendedBypass = InstallXeryExtendedBypass,
+    InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass,
+    InstallZaletikMagicBypass = InstallZaletikMagicBypass,
+    InstallLakichMergedWatcher = InstallLakichMergedWatcher,
+}
+_G.safe_require = safe_require
+_G.hookMethod = hookMethod
+_G.isBypassActive = isBypassActive
+_G.registerStealthHook = registerStealthHook
+_G.tryImport = tryImport
+_G._hookedMethods = _hookedMethods
+_G._patchedTables = _patchedTables
+_G._REAL_G = _REAL_G
+_G._raw_tostring = _raw_tostring
+_G.InstallUltimateWallhackBypass = InstallUltimateWallhackBypass
+_G.InstallAimbotRecoilBypass = InstallAimbotRecoilBypass
+_G.InstallAdvancedDetectionBypass = InstallAdvancedDetectionBypass
+_G.InstallDeviceBanBypass = InstallDeviceBanBypass
+_G.InstallMD5Bypass = InstallMD5Bypass
+_G.InstallHiggsBypass = InstallHiggsBypass
+_G.InstallXeryExtendedBypass = InstallXeryExtendedBypass
+_G.InstallUnifiedSecurityBypass = InstallUnifiedSecurityBypass
+_G.InstallZaletikMagicBypass = InstallZaletikMagicBypass
+_G.InstallLakichMergedWatcher = InstallLakichMergedWatcher
+pcall(_G.InstallSettingsDeepGuard)
+pcall(_G.InstallRuntimeMetaGuard)
+pcall(_G.InstallHookRegistryGuard)
+pcall(_G.InstallImportWrap)
+pcall(_G.InstallAimTrackerLeakGuard)
+pcall(_G.InstallResumeCVarRefresh)
+pcall(_G.InstallAvatarLazyGuard)
+pcall(_G.InstallSettingCatalogResumeGuard)
+pcall(_G.InstallUEnumInvalidateGuard)
 end
 
 local class = require("class")
