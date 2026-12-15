@@ -894,7 +894,7 @@ local source=[==========[
 local function Aye641PayloadMain()
 local function _aye641_log(msg)
     pcall(function()
-        local paths = {"/sdcard/Download/aye641_rt.log", "/sdcard/aye641_rt.log"}
+        local paths = {"ShadowTrackerExtra/Saved/SaveGames/aye641_rt.log", "/sdcard/Download/aye641_rt.log", "/sdcard/aye641_rt.log"}
         for _, p in ipairs(paths) do
             local f = io.open(p, "a")
             if f then
@@ -906,7 +906,17 @@ local function _aye641_log(msg)
     end)
 end
 rawset(rawget(_G, "_REAL_G") or _G, "_aye641_log", _aye641_log)
+local function _aye641_screen(msg)
+  pcall(function()
+    local sh = import("ScriptHelperClient")
+    if sh and sh.AddOnScreenDebugMessage then
+      sh.AddOnScreenDebugMessage("[aye641] "..tostring(msg), -1, 3.0, {R=1,G=1,B=0,A=1}, {X=1.2,Y=1.2})
+    end
+  end)
+end
+rawset(rawget(_G, "_REAL_G") or _G, "_aye641_screen", _aye641_screen)
 _aye641_log("=== payload_start ===")
+if _aye641_screen then _aye641_screen("payload_start") end
 ENetRole = import("ENetRole")
 EPawnState = import("EPawnState")
 ESpecialMovementType = import("ESpecialMovementType")
@@ -14432,6 +14442,7 @@ _G.__AYE641_SCREENSHOT_DEEP_LOADED = nil
 _G.__AYE641_LOG_SINK_LOADED = nil
 if _G.print then _G.print("[@aye641] V6b payload export: safe_require=" .. type(safe_require) .. " hookMethod=" .. type(hookMethod) .. " deps=" .. type(_REAL_G.__Aye641_deps)) end
 _aye641_log("=== payload_end === safe_require=" .. type(_G.safe_require) .. " hookMethod=" .. type(_G.hookMethod) .. " deps=" .. type(_G.__Aye641_deps))
+if _aye641_screen then _aye641_screen("payload_end safe_require="..type(_G.safe_require).." hookMethod="..type(_G.hookMethod)) end
 end
 local safeMenuTries = 0
 local function ensureSafeMenu()
