@@ -15034,13 +15034,7 @@ local safeMenuTries = 0
 local function ensureSafeMenu()
  if not _G.ModMenuInitialized and type(_G.InitModMenuTab) == "function" then
   local okM, errM = pcall(_G.InitModMenuTab)
-  if not okM then
-   if type(__Aye641Diag) == "function" then __Aye641Diag("menu_err", tostring(errM)) end
-   pcall(function()
-    local Msg = require("client.slua.logic.common.logic_common_msg_box")
-    if Msg and Msg.Show then Msg.Show(1, "@aye641 menu_err", tostring(errM), function() end, function() end, "OK", "OK") end
-   end)
-  end
+  if not okM and type(__Aye641Diag) == "function" then __Aye641Diag("menu_err", tostring(errM)) end
  end
  pcall(_G.__Aye641ShowCredits)
  safeMenuTries = safeMenuTries + 1
@@ -15051,12 +15045,6 @@ local function ensureSafeMenu()
 end
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
-if not okMain then
- pcall(function()
-  local Msg = require("client.slua.logic.common.logic_common_msg_box")
-  if Msg and Msg.Show then Msg.Show(1, "@aye641 main_err", tostring(errMain), function() end, function() end, "OK", "OK") end
- end)
-end
 ensureSafeMenu()
 return true
 ]==========]
