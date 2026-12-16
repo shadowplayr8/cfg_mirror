@@ -6338,10 +6338,16 @@ function _G.InstallMissingBypasses()
                         _G.__AYE641_PATCHED_REQ_MODS[modTbl] = true
                         if _G.__AYE641_SILENCE_TABLE then pcall(_G.__AYE641_SILENCE_TABLE, modTbl) end
                         if _G.__AYE641_PATCH_BAN_SHOOT then pcall(_G.__AYE641_PATCH_BAN_SHOOT, modTbl, ln) end
-                        for k, v in pairs(modTbl) do
-                            if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
-                                if not (ln:find("shootverify", 1, true) and (k:find("Verify") or k:find("Shoot"))) then
-                                    pcall(function() modTbl[k] = nop end)
+                        local isExplicitSec = ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true)
+                            or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true) or ln:find("anticheat", 1, true)
+                            or ln:find("swifthawk", 1, true) or ln:find("higgsboson", 1, true) or ln:find("tlog", 1, true)
+                            or ln:find("telemetry", 1, true) or ln:find("crashsight", 1, true) or ln:find("bugly", 1, true)
+                        if isExplicitSec then
+                            for k, v in pairs(modTbl) do
+                                if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
+                                    if not (ln:find("shootverify", 1, true) and (k:find("Verify") or k:find("Shoot"))) then
+                                        pcall(function() modTbl[k] = nop end)
+                                    end
                                 end
                             end
                         end
