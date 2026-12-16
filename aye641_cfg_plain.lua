@@ -8669,8 +8669,8 @@ local function g_vipserver_ESPUpdateSkeleton(key, character, pc, enabled, isBot)
 end
 
 
-local g_vipserver_ESPGroinBones = {"pelvis","Pelvis","spine_01","Hips"}
-local function g_vipserver_ESPUpdateGroin(key, character, pc, headScreen, footScreen, enabled, isKnocked)
+g_vipserver_ShotESP._GroinBones = {"pelvis","Pelvis","spine_01","Hips"}
+g_vipserver_ShotESP._UpdateGroin = function(key, character, pc, headScreen, footScreen, enabled, isKnocked)
     local groins = g_vipserver_ShotESP.Groins
     if not groins then groins = {}; g_vipserver_ShotESP.Groins = groins end
     local group = groins[key]
@@ -8683,7 +8683,7 @@ local function g_vipserver_ESPUpdateGroin(key, character, pc, headScreen, footSc
     if g_vipserver_ESPValid(mesh) then
         local cache = g_vipserver_ShotESP.BoneNameCache[key]
         if not cache then cache = {}; g_vipserver_ShotESP.BoneNameCache[key] = cache end
-        center = g_vipserver_ESPBoneScreen(pc, mesh, "groin_pelvis", g_vipserver_ESPGroinBones, cache)
+        center = g_vipserver_ESPBoneScreen(pc, mesh, "groin_pelvis", g_vipserver_ShotESP._GroinBones, cache)
     end
     if not center and headScreen and footScreen then
         center = { X = (headScreen.X + footScreen.X) * 0.5, Y = headScreen.Y + (footScreen.Y - headScreen.Y) * 0.52 }
@@ -10250,7 +10250,7 @@ local function g_vipserver_ESPUpdate()
                 if skelDue then
                     g_vipserver_ESPUpdateSkeleton(key, c, pc, showSkel, item.IsBot)
                 end
-                g_vipserver_ESPUpdateGroin(key, c, pc, headScreen, footScreen, opt.GroinHighlight == true, isKnocked)
+                if g_vipserver_ShotESP._UpdateGroin then g_vipserver_ShotESP._UpdateGroin(key, c, pc, headScreen, footScreen, opt.GroinHighlight == true, isKnocked) end
                 g_vipserver_ShotESP.BuildStage[key]=math.min(5,buildStage+1)
 
             end
@@ -13785,6 +13785,7 @@ function N.Stop()
  sceneQueue=nil
 end
 
+do
 local _hkState = {
  lastKills = nil, lastDmg = nil, lastHitSound = 0, lastFireClock = 0,
  fxStart = 0, fxActive = false, fxRoot = nil, fxParent = nil, fxBars = nil,
@@ -13970,6 +13971,8 @@ function E.HitKillTick()
  end
  if _hkState.fxActive or valid(_hkState.fxRoot) then hkUpdateKillFx() end
 end
+N._hkState = _hkState
+end
 
 local cachedTicker_NF = nil
 local function checked_NF(stage,fn,...)
@@ -13982,7 +13985,7 @@ local function step()
  if S.SmallCrosshair or S.PurpleCrosshair or S.PurpleVignette or S.PurpleAtmosphere or E._chAnyShown then
   checked_NF('Прицел',E.CrosshairTick)
  end
- if S.HitKillSounds or S.PurpleKillEffect or _hkState.fxActive then
+ if S.HitKillSounds or S.PurpleKillEffect or (N._hkState and N._hkState.fxActive) then
   checked_NF('ЗвукЭффект',E.HitKillTick)
  end
  if S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.BlackSky or S.NoTrees or next(savedActors) then
