@@ -12083,7 +12083,8 @@ local function _visInit()
     pcall(function() _visGS = AimGameplayStatics or import("GameplayStatics") end)
 end
 
-_G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, boneIdx)
+local _visSharedHit = nil
+_G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, boneIdx, cachedBone)
     if not _G.Aye641GetBonePos or not target then return false, nil end
     _visInit()
     local headPos = _G.Aye641GetBonePos(target, "head", 1)
@@ -12110,22 +12111,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             end
             if slua and type(slua.Array) == "function" and UEnums and UEnums.EPropertyClass then
                 ignoreArr = _visActorCls and slua.Array(UEnums.EPropertyClass.Object, _visActorCls) or slua.Array(UEnums.EPropertyClass.Object)
-                local function addWithAttachments(act)
-                    if not act then return end
-                    ignoreArr:Add(act)
-                    if type(act.GetAttachedActors) == "function" then
-                        local okA, att = pcall(act.GetAttachedActors, act)
-                        if okA and att then
-                            local cnt = type(att.Num) == "function" and att:Num() or #att
-                            for ai = 1, math.min(tonumber(cnt) or 0, 12) do
-                                local child = (type(att.Get) == "function" and att:Get(ai - 1)) or att[ai]
-                                if child then ignoreArr:Add(child) end
-                            end
-                        end
-                    end
-                end
-                addWithAttachments(player)
-                addWithAttachments(target)
+                if player then ignoreArr:Add(player) end
+                if target then ignoreArr:Add(target) end
                 local tw = target.WeaponManagerComponent and target.WeaponManagerComponent.CurrentWeaponReplicated
                 if tw then ignoreArr:Add(tw) end
                 local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
@@ -12150,58 +12137,72 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- Bounded peek origins (max 4) for 60 FPS even with multiple occluded targets
-    local eyeOrigins = { toVec(camLoc) }
+    -- Build max 2 lean-aware eye origins (muzzle/head peek origin + camLoc) for zero-freeze 60 FPS
+    local eyeOrigins = {}
     pcall(function()
         local refAim = headPos or prefPos
-        local crx, cry = 1.0, 0.0
+        local fdx, fdy, crx, cry = 1.0, 0.0, 0.0, 1.0
         if refAim then
             local tdx, tdy = refAim.X - camLoc.X, refAim.Y - camLoc.Y
             local thor = math.sqrt(tdx * tdx + tdy * tdy)
-            if thor > 1e-3 then crx, cry = -tdy / thor, tdx / thor end
+            if thor > 1e-3 then
+                fdx, fdy = tdx / thor, tdy / thor
+                crx, cry = -fdy, fdx
+            end
         end
         local leanDir = 0
-        local cm = _visGS and _visGS.GetPlayerCameraManager and _visGS.GetPlayerCameraManager(pc, 0)
-        if cm and type(cm.GetCameraRotation) == "function" then
-            local rot = cm:GetCameraRotation()
-            local roll = rot and tonumber(rot.Roll)
-            if roll and roll == roll and math.abs(roll) < 1e6 then
-                while roll > 180 do roll = roll - 360 end
-                while roll < -180 do roll = roll + 360 end
-                if roll > 1.0 then leanDir = 1
-                elseif roll < -1.0 then leanDir = -1 end
+        if player then
+            if player.bIsPeekLeft == true or player.bPeekLeft == true then leanDir = -1
+            elseif player.bIsPeekRight == true or player.bPeekRight == true then leanDir = 1
+            elseif tonumber(player.PeekState) and tonumber(player.PeekState) ~= 0 then
+                leanDir = (tonumber(player.PeekState) == 1) and -1 or 1
+            elseif tonumber(player.LeanAngle) and math.abs(tonumber(player.LeanAngle)) > 2.0 then
+                leanDir = (tonumber(player.LeanAngle) > 0) and 1 or -1
+            end
+        end
+        if leanDir == 0 then
+            local cm = _visGS and _visGS.GetPlayerCameraManager and _visGS.GetPlayerCameraManager(pc, 0)
+            if cm and type(cm.GetCameraRotation) == "function" then
+                local rot = cm:GetCameraRotation()
+                local roll = rot and tonumber(rot.Roll)
+                if roll and roll == roll and math.abs(roll) < 1e6 then
+                    while roll > 180 do roll = roll - 360 end
+                    while roll < -180 do roll = roll + 360 end
+                    if roll > 1.0 then leanDir = 1
+                    elseif roll < -1.0 then leanDir = -1 end
+                end
             end
         end
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
         if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
             pHead = _G.Aye641GetBonePos(player, "Head", 1)
         end
-        local eyeHead = nil
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
-            eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
-            eyeOrigins[#eyeOrigins + 1] = toVec(eyeHead)
             if leanDir == 0 and player and type(player.K2_GetActorLocation) == "function" then
                 local okL, aLoc = pcall(player.K2_GetActorLocation, player)
                 if okL and aLoc then
                     local lat = (pHead.X - aLoc.X) * crx + (pHead.Y - aLoc.Y) * cry
-                    if lat > 10.0 then leanDir = 1
-                    elseif lat < -10.0 then leanDir = -1 end
+                    if lat > 6.0 then leanDir = 1
+                    elseif lat < -6.0 then leanDir = -1 end
                 end
             end
-        end
-        if leanDir ~= 0 then
-            local s = leanDir
-            local base = eyeHead or camLoc
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = base.X + crx * 55.0 * s, Y = base.Y + cry * 55.0 * s, Z = base.Z })
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 85.0 * s, Y = camLoc.Y + cry * 85.0 * s, Z = camLoc.Z })
-        elseif eyeHead then
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 35.0, Y = eyeHead.Y + cry * 35.0, Z = eyeHead.Z })
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 35.0, Y = eyeHead.Y - cry * 35.0, Z = eyeHead.Z })
+            local sideShift = leanDir * 16.0
+            eyeOrigins[1] = toVec({
+                X = pHead.X + fdx * 22.0 + crx * sideShift,
+                Y = pHead.Y + fdy * 22.0 + cry * sideShift,
+                Z = pHead.Z + 6.0
+            })
         end
     end)
+    eyeOrigins[#eyeOrigins + 1] = toVec(camLoc)
 
-    local okH, sharedHit = pcall(hrCtor)
-    if not okH or not sharedHit then return false, nil end
+    if not _visSharedHit then
+        local okH, hObj = pcall(hrCtor)
+        if okH and hObj then _visSharedHit = hObj end
+    end
+    local sharedHit = _visSharedHit
+    if not sharedHit then return false, nil end
+
     local function isPointVisible(pt)
         if not pt or (pt.X == 0 and pt.Y == 0 and pt.Z == 0) then return false end
         local ptVec = toVec(pt)
@@ -12226,30 +12227,39 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return vis
     end
 
+    if cachedBone and cachedBone ~= selBoneName and cachedBone ~= "head" then
+        local cbp = _G.Aye641GetBonePos(target, cachedBone, 2)
+        if cbp and (cbp.X ~= 0 or cbp.Y ~= 0 or cbp.Z ~= 0) and isPointVisible(cbp) then
+            return true, cbp, cachedBone
+        end
+    end
+
     if selBoneName ~= "head" and selBoneName ~= "Head" and isPointVisible(prefPos) then
         return true, prefPos, selBoneName
     end
 
     if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
+        if isPointVisible(headPos) then return true, headPos, "head", false end
         local dx, dy = headPos.X - camLoc.X, headPos.Y - camLoc.Y
         local horiz = math.sqrt(dx * dx + dy * dy)
         local rx = (horiz > 1e-3) and (-dy / horiz) or 1.0
         local ry = (horiz > 1e-3) and (dx / horiz) or 0.0
-        if isPointVisible(headPos) then return true, headPos, "head", false end
         for _, p in ipairs({
-            { X = headPos.X, Y = headPos.Y, Z = headPos.Z + 10.0 },
-            { X = headPos.X + rx * 10.0, Y = headPos.Y + ry * 10.0, Z = headPos.Z + 2.0 },
-            { X = headPos.X - rx * 10.0, Y = headPos.Y - ry * 10.0, Z = headPos.Z + 2.0 },
+            { X = headPos.X + rx * 14.0, Y = headPos.Y + ry * 14.0, Z = headPos.Z + 2.0 },
+            { X = headPos.X - rx * 14.0, Y = headPos.Y - ry * 14.0, Z = headPos.Z + 2.0 },
+            { X = headPos.X, Y = headPos.Y, Z = headPos.Z + 11.0 },
         }) do
             if isPointVisible(p) then return true, p, nil, true end
         end
     end
 
-    -- Fallback across exposed torso, shoulder, arm, and leg bones
-    for _, bName in ipairs({"neck_01", "spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "hand_l", "hand_r", "spine_01", "pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
-        local bp = _G.Aye641GetBonePos(target, bName, 2)
-        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
-            return true, bp, bName
+    -- Compact fallback for peeking shoulders, chest, and arms (max 6 bones instead of 14)
+    for _, bName in ipairs({"spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis"}) do
+        if bName ~= cachedBone then
+            local bp = _G.Aye641GetBonePos(target, bName, 2)
+            if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
+                return true, bp, bName
+            end
         end
     end
 
@@ -12649,6 +12659,7 @@ _G.AimTouch = function()
         boneIdx=selected==2 and 2 or (selected==3 and 5 or 1)
         local selBoneName=selected==2 and "spine_03" or (selected==3 and "calf_l" or "head")
 
+        local traceCountThisTick = 0
         for i, target in ipairs(enemies) do
             repeat
             if not slua.isValid(target) then break end
@@ -14744,7 +14755,7 @@ A.AimTouch = function()
                 if tIsBot then break end
             end
             
-            -- Fast coarse FOV pre-check with generous margin so crouched/peeking targets half-behind cover are not skipped
+            -- Fast coarse FOV pre-check with lean margin (avoids tracing far off-FOV targets)
             if useVisCheck and type(target.K2_GetActorLocation) == "function" then
                 local coarseLoc = target:K2_GetActorLocation()
                 if coarseLoc then
@@ -14754,7 +14765,7 @@ A.AimTouch = function()
                     if cOut then cScr = cOut end
                     if not cOk or cScr.X <= 0 or cScr.Y <= 0 then break end
                     local cdx, cdy = cScr.X - centerX, cScr.Y - centerY
-                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 2.5 + 240.0) ^ 2) then break end
+                    if (cdx * cdx + cdy * cdy) > ((FOV_RADIUS * 1.45 + 140.0) ^ 2) then break end
                 end
             end
 
@@ -14764,11 +14775,14 @@ A.AimTouch = function()
                 local tId = type(target.GetUniqueID) == "function" and target:GetUniqueID() or tostring(target)
                 A.VisibilityCache = A.VisibilityCache or {}
                 local entry = A.VisibilityCache[tId]
-                local visTTL = (entry and entry.hidden) and 0.02 or (isFiring and 0.08 or 0.05)
+                local visTTL = (entry and entry.hidden) and (isFiring and 0.10 or 0.14) or (isFiring and 0.08 or 0.06)
                 if not entry or curTime < entry.time or (curTime - entry.time) > visTTL then
-                    local visOk, visPt, visBone, visEdge = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx)
-                    entry = { hidden = not visOk, pos = visPt, bone = visBone, isEdge = (visEdge == true), time = curTime }
-                    A.VisibilityCache[tId] = entry
+                    if not entry or (traceCountThisTick or 0) < 2 then
+                        traceCountThisTick = (traceCountThisTick or 0) + 1
+                        local visOk, visPt, visBone, visEdge = _G.Aye641ResolveVisibleBone(pc, player, camLoc, target, selBoneName, boneIdx, entry and entry.bone)
+                        entry = { hidden = not visOk, pos = visPt, bone = visBone, isEdge = (visEdge == true), time = curTime }
+                        A.VisibilityCache[tId] = entry
+                    end
                 end
                 if entry.hidden or not entry.pos then break end
                 if entry.bone and _G.Aye641GetBonePos then
