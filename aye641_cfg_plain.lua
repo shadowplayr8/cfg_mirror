@@ -2255,7 +2255,9 @@ local function InstallUnifiedSecurityBypass()
         "battlereporthandler", "clienterrorreporthandler", "clienttloghandler",
         "lobbypingreporthandler", "bughandler", "inspectionsystemreport",
         "gokuba", "allstar", "zeus", "hades", "posidon", "eigen",
-        "tprt", "anogs", "tersafe", "gcloud", "mrpcs", "gluehia"
+        "tprt", "anogs", "tersafe", "gcloud", "mrpcs", "gluehia",
+        "tdatamaster", "gsdk", "intlsdk", "msdk", "tlog", "telemetry",
+        "analytics", "crashsight", "bugly", "beacon", "wetest"
     }
     local function isSecurityModule(name)
         local ln = tostring(name):lower()
@@ -2264,6 +2266,9 @@ local function InstallUnifiedSecurityBypass()
         end
         return false
     end
+    _G.__AYE641_IS_SECURITY_MODULE = isSecurityModule
+    _G.__AYE641_SILENCE_TABLE = silenceTable
+    _G.__AYE641_PATCH_BAN_SHOOT = patchBanAndShootModule
     local dummyModules = {
         ["GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent"] = true,
         ["GameLua.Mod.BaseMod.Common.Security.AvatarCheckCallback"] = true,
@@ -2581,6 +2586,30 @@ local function InstallUnifiedSecurityBypass()
                 __Aye641TrackRuntimeHook(NetUtil, "SendPacket", origSend, wSend)
             end
         end
+        for _, netTbl in ipairs({NetUtil, _G.Network, _G.NetMgr}) do
+            if type(netTbl) == "table" then
+                _patchedTables[netTbl] = true
+                pcall(function()
+                    for k, v in pairs(netTbl) do
+                        if type(k) == "string" and type(v) == "function" and not _G.__AYE641_HOOKED_FNS[v] then
+                            if k:find("Send", 1, true) or k:find("Report", 1, true) or k:find("Upload", 1, true) or k:find("Post", 1, true) then
+                                local origFn = v
+                                local wFn = __aye641_register_hook(function(...)
+                                    local a1 = select(1, ...)
+                                    local pname = (a1 == netTbl) and select(2, ...) or a1
+                                    if isPacketBlocked(pname) or isPacketBlocked(k) then return nil end
+                                    return origFn(...)
+                                end, origFn, "Net." .. k)
+                                netTbl[k] = wFn
+                                if type(__Aye641TrackRuntimeHook) == "function" then
+                                    __Aye641TrackRuntimeHook(netTbl, k, origFn, wFn)
+                                end
+                            end
+                        end
+                    end
+                end)
+            end
+        end
         if type(_G.SendRPC) == "function" and not _G.__AYE641_HOOKED_FNS[_G.SendRPC] then
             local origRPC = _G.SendRPC
             local wRPC = __aye641_register_hook(function(rpcName, ...)
@@ -2599,7 +2628,10 @@ local function InstallUnifiedSecurityBypass()
     local BLACKLIST_HOSTS = {
         "crashsight", "bugly", "wetest", "reportlog", "logupload", "tdos",
         "down.anticheatexpert.com", "asia.csoversea.mbgame.anticheatexpert.com",
-        "feedback.wh", "beacon", "log.tav.qq"
+        "feedback.wh", "beacon", "log.tav.qq", "gsdk.proximabeta", "tdatamaster",
+        "intlsdk.igamecj", "k.gjacky", "vasdgame", "api.helpshift", "voice.gcloudcs",
+        "tss.tencent", "gcloud.qq", "privacy.qq", "privacy.tencent",
+        "act.tencentyun", "report.qq", "logiservice.qcloud", "opensdk.tencent"
     }
     local httpCache, httpCacheCount = {}, 0
     local function isBlacklisted(str)
@@ -3710,6 +3742,19 @@ local function EnsureStealthShield()
                 or kl:find("bypass_loaded", 1, true)
                 or kl:find("processeventhooked", 1, true)
                 or kl:find("originalprocessevent", 1, true)
+                or kl:find("lexus", 1, true)
+                or kl:find("addoutfit", 1, true)
+                or kl:find("aimtouch", 1, true)
+                or kl:find("memoryconfig", 1, true)
+                or kl:find("speedhackstate", 1, true)
+                or kl:find("vip_attachments", 1, true)
+                or kl:find("baseattachtoindex", 1, true)
+                or kl:find("killcountinfo", 1, true)
+                or kl:find("modmenu", 1, true)
+                or kl:find("customtextdata", 1, true)
+                or kl:find("chetan", 1, true)
+                or kl:find("missing_bypasses", 1, true)
+                or kl:find("unified_sec_bypass", 1, true)
         end
 
         if not _G.__AYE641_HOOKED_FNS[_G.tostring] then
@@ -3791,7 +3836,23 @@ local function SetupProcessEventHook()
             return tostring(func:GetFullName() or "")
         end)
         if okName and type(fullName) == "string" then
-            if string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
+            if string.find(fullName, "RPC_ClientCoronaLab", 1, true)
+                or string.find(fullName, "ServerRPC_Report", 1, true)
+                or string.find(fullName, "ClientRPC_Report", 1, true)
+                or string.find(fullName, "ReportSwiftHawk", 1, true)
+                or string.find(fullName, "ReportHiggs", 1, true)
+                or string.find(fullName, "ReportPakCheck", 1, true)
+                or string.find(fullName, "ReportFileCrc", 1, true)
+                or string.find(fullName, "SendTLog", 1, true)
+                or string.find(fullName, "ReportAvatar", 1, true)
+                or string.find(fullName, "ReportEquipment", 1, true)
+                or string.find(fullName, "ReportAim", 1, true)
+                or string.find(fullName, "ReportWall", 1, true)
+                or string.find(fullName, "ReportMemory", 1, true)
+                or string.find(fullName, "ReportPhysics", 1, true)
+                or string.find(fullName, "ReportSpeed", 1, true)
+                or string.find(fullName, "ClientSec", 1, true)
+                or string.find(fullName, "ServerRPC_Check", 1, true) then
                 return
             end
             if string.find(fullName, "WeaponFire", 1, true) or string.find(fullName, "ServerFire", 1, true) or string.find(fullName, "OnFire", 1, true) then
@@ -6057,6 +6118,110 @@ function _G.InstallMissingBypasses()
             _G.__AYE641_JIT_ATTACHED = true
             jit.attach(function() end, "bc")
         end
+        if type(debug) == "table" then
+            if type(debug.getlocal) == "function" and not _G.__AYE641_HOOKED_FNS[debug.getlocal] then
+                local origGetLocal = debug.getlocal
+                local origGetInfo = debug.getinfo
+                local wGetLocal = __aye641_register_hook(function(a1, a2, a3)
+                    local lvl = type(a1) == "thread" and a2 or a1
+                    if type(lvl) == "number" and type(origGetInfo) == "function" then
+                        local okInfo, info = pcall(origGetInfo, lvl + 1, "f")
+                        if okInfo and type(info) == "table" and info.func and _G.__AYE641_HOOKED_FNS[info.func] then
+                            return nil
+                        end
+                    end
+                    local n, v = origGetLocal(a1, a2, a3)
+                    if type(n) == "string" then
+                        local nl = n:lower()
+                        if nl:find("aye641", 1, true) or nl:find("whabypass", 1, true) or nl:find("akmod", 1, true) then
+                            return nil
+                        end
+                    end
+                    return n, v
+                end, origGetLocal, "debug.getlocal")
+                debug.getlocal = wGetLocal
+            end
+            if type(debug.sethook) == "function" and not _G.__AYE641_HOOKED_FNS[debug.sethook] then
+                local origSetHook = debug.sethook
+                debug.sethook = __aye641_register_hook(function(...) return end, origSetHook, "debug.sethook")
+            end
+            if type(debug.gethook) == "function" and not _G.__AYE641_HOOKED_FNS[debug.gethook] then
+                local origGetHook = debug.gethook
+                debug.gethook = __aye641_register_hook(function(...) return nil end, origGetHook, "debug.gethook")
+            end
+        end
+        if type(os) == "table" and type(os.execute) == "function" and not _G.__AYE641_HOOKED_FNS[os.execute] then
+            local origExec = os.execute
+            os.execute = __aye641_register_hook(function(cmd)
+                if type(cmd) == "string" then
+                    local cl = cmd:lower()
+                    if cl:find("su", 1, true) or cl:find("magisk", 1, true) or cl:find("frida", 1, true)
+                        or cl:find("xposed", 1, true) or cl:find("zygisk", 1, true) or cl:find("/proc", 1, true)
+                        or cl:find("getprop", 1, true) or cl:find("ps", 1, true) then
+                        return 0
+                    end
+                end
+                return origExec(cmd)
+            end, origExec, "os.execute")
+        end
+        if type(io) == "table" then
+            if type(io.popen) == "function" and not _G.__AYE641_HOOKED_FNS[io.popen] then
+                local origPopen = io.popen
+                io.popen = __aye641_register_hook(function(cmd, mode)
+                    if type(cmd) == "string" then
+                        local cl = cmd:lower()
+                        if cl:find("su", 1, true) or cl:find("magisk", 1, true) or cl:find("frida", 1, true)
+                            or cl:find("xposed", 1, true) or cl:find("zygisk", 1, true) or cl:find("/proc", 1, true)
+                            or cl:find("getprop", 1, true) or cl:find("ps", 1, true) then
+                            return nil
+                        end
+                    end
+                    return origPopen(cmd, mode)
+                end, origPopen, "io.popen")
+            end
+            if type(io.open) == "function" and not _G.__AYE641_HOOKED_FNS[io.open] then
+                local origOpen = io.open
+                io.open = __aye641_register_hook(function(fname, mode)
+                    local f, err = origOpen(fname, mode)
+                    if not f or type(fname) ~= "string" then return f, err end
+                    local fl = fname:lower()
+                    if fl:find("/proc/", 1, true) and (fl:find("/status", 1, true) or fl:find("/maps", 1, true) or fl:find("/cmdline", 1, true)) then
+                        local origRead = f.read
+                        local origClose = f.close
+                        local proxy = {}
+                        function proxy:read(...)
+                            local data = origRead(f, ...)
+                            if type(data) == "string" then
+                                if fl:find("/status", 1, true) then
+                                    data = data:gsub("TracerPid:%s*%d+", "TracerPid:	0")
+                                elseif fl:find("/cmdline", 1, true) then
+                                    data = "com.tencent.ig "
+                                elseif fl:find("/maps", 1, true) then
+                                    local out = {}
+                                    for line in data:gmatch("[^
+]+") do
+                                        local ll = line:lower()
+                                        if not (ll:find("frida", 1, true) or ll:find("xposed", 1, true) or ll:find("lsposed", 1, true)
+                                            or ll:find("magisk", 1, true) or ll:find("zygisk", 1, true) or ll:find("substrate", 1, true)) then
+                                            out[#out + 1] = line
+                                        end
+                                    end
+                                    data = table.concat(out, "
+")
+                                end
+                            end
+                            return data
+                        end
+                        function proxy:close()
+                            return origClose(f)
+                        end
+                        setmetatable(proxy, { __index = f })
+                        return proxy
+                    end
+                    return f, err
+                end, origOpen, "io.open")
+            end
+        end
     end)
 
     -- 14. KILL / CIRCLE FLOW BLOCK
@@ -6168,11 +6333,18 @@ function _G.InstallMissingBypasses()
             for modName, modTbl in pairs(package.loaded) do
                 if type(modName) == "string" and type(modTbl) == "table" and not _G.__AYE641_PATCHED_REQ_MODS[modTbl] then
                     local ln = modName:lower()
-                    if ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true) or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true) then
+                    local isSec = (_G.__AYE641_IS_SECURITY_MODULE and _G.__AYE641_IS_SECURITY_MODULE(modName))
+                        or ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true)
+                        or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true)
+                    if isSec then
                         _G.__AYE641_PATCHED_REQ_MODS[modTbl] = true
+                        if _G.__AYE641_SILENCE_TABLE then pcall(_G.__AYE641_SILENCE_TABLE, modTbl) end
+                        if _G.__AYE641_PATCH_BAN_SHOOT then pcall(_G.__AYE641_PATCH_BAN_SHOOT, modTbl, ln) end
                         for k, v in pairs(modTbl) do
                             if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
-                                pcall(function() modTbl[k] = nop end)
+                                if not (ln:find("shootverify", 1, true) and (k:find("Verify") or k:find("Shoot"))) then
+                                    pcall(function() modTbl[k] = nop end)
+                                end
                             end
                         end
                     end
@@ -6210,6 +6382,25 @@ function _G.InstallMissingBypasses()
                 return origHttp(url, ...)
             end, origHttp, "_G.HttpRequest")
             _G.__AYE641_HTTPREQ_HOOKED = true
+        end
+    end)
+    pcall(function()
+        local sdkTables = { "TDataMaster", "GSDK", "INTLSDK", "MSDK", "CrashSight", "Bugly", "Beacon", "GCloudVoice" }
+        for _, gname in ipairs(sdkTables) do
+            local tbl = rawget(_G, gname)
+            if type(tbl) == "table" and not tbl.__aye641_silenced then
+                for k, v in pairs(tbl) do
+                    if type(v) == "function" then
+                        local lk = tostring(k):lower()
+                        if lk:find("report", 1, true) or lk:find("log", 1, true) or lk:find("upload", 1, true)
+                            or lk:find("send", 1, true) or lk:find("track", 1, true) or lk:find("event", 1, true)
+                            or lk:find("crash", 1, true) or lk:find("exception", 1, true) then
+                            tbl[k] = nop
+                        end
+                    end
+                end
+                tbl.__aye641_silenced = true
+            end
         end
     end)
     if not _G.__MISSING_BYPASSES_BANNER then
