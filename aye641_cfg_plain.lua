@@ -1,4 +1,35 @@
 _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+_G.__AYE641_HOOK_ORIG = _G.__AYE641_HOOK_ORIG or setmetatable({}, { __mode = "k" })
+_G.__AYE641_REQUIRE_HOOKS = _G.__AYE641_REQUIRE_HOOKS or {}
+
+local function __aye641_register_hook(wrapper, orig, tag)
+    if type(wrapper) ~= "function" then return wrapper end
+    _G.__AYE641_HOOKED_FNS[wrapper] = true
+    if type(orig) == "function" then
+        _G.__AYE641_HOOK_ORIG[wrapper] = orig
+        if not _G.__AYE641_ORIG_STR[wrapper] then
+            local rawTs = _G.__AYE641_RAW_TOSTRING or tostring
+            local ok, s = pcall(rawTs, orig)
+            if ok and type(s) == "string" then
+                _G.__AYE641_ORIG_STR[wrapper] = s
+            end
+        end
+    end
+    return wrapper
+end
+_G.__AYE641_REGISTER_HOOK = __aye641_register_hook
+
+local function __aye641_register_require_hook(modName, cb)
+    if type(modName) ~= "string" or type(cb) ~= "function" then return end
+    local list = _G.__AYE641_REQUIRE_HOOKS[modName]
+    if not list then
+        list = {}
+        _G.__AYE641_REQUIRE_HOOKS[modName] = list
+    end
+    list[#list + 1] = cb
+end
+_G.__AYE641_REGISTER_REQUIRE_HOOK = __aye641_register_require_hook
 -- BRPlayerCharacterBase (4.7)
 local BRPlayerCharacterBase = {
     ServerRPC = {},
@@ -36,6 +67,7 @@ function BRPlayerCharacterBase:_PostConstruct()
     self:InitAddSpecialMoveInfo()
     self.bCanNearDeathGiveup = true
     if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
+    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     print(bWriteLog and "BRPlayerCharacterBase:_PostConstruct bCanNearDeathGiveup true")
 end
 
@@ -58,6 +90,7 @@ function BRPlayerCharacterBase:ReceiveBeginPlay()
         self:AddControlEventConditionOnly(self, "OnAttrChangeEventDelegate", { AttrName = { "bCanSelfRescue" } }, self.CharacterAttrChangeEvent, self)
     end
     if _G.__AYE641_KICK_MATCH_CHECK then pcall(_G.__AYE641_KICK_MATCH_CHECK) end
+    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     if Client then
         printf(bWriteLog and "BRPlayerCharacterBase:ReceiveBeginPlay, PlayerKey:%u ", self.PlayerKey)
         GameplayData.AddCharacter(self.Object)
@@ -150,6 +183,7 @@ end
 
 function BRPlayerCharacterBase:ReceiveEndPlay(EndPlayReason)
     BRPlayerCharacterBase.__super.ReceiveEndPlay(self, EndPlayReason)
+    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
     if Client then
         GameplayData.RemoveCharacter(self.Object)
     end
@@ -838,6 +872,7 @@ local function resume()
  call(env.g_vipserver_VIPShotESPForceRefresh)
  call(env.Aye641GearHideTick)
  call(env.__Aye641ShowCredits)
+ if env.__AYE641_ENSURE_ALL_HOOKS then pcall(env.__AYE641_ENSURE_ALL_HOOKS, true) end
 end
 function R.Stop()
  if R.stopped then return end
@@ -854,6 +889,8 @@ function R.Stop()
  parent.__AYE641_IO_LOGBLOCK_HOOKED=nil
  parent.__AYE641_PROC_MAPS_OPEN_HOOKED=nil
  parent.__AYE641_KICK_MATCH_CHECK=nil
+ parent.__AYE641_ENSURE_ALL_HOOKS=nil
+ parent.ProcessEventHooked=nil
 end
 local source=[==========[
 --[[
@@ -1206,7 +1243,9 @@ local function hookMethod(tbl, key, wrapperFactory)
     if reg and reg[key] then return end
     local okGet, orig = pcall(function() return tbl[key] end)
     if not okGet or type(orig) ~= "function" then return end
-    local okSet = pcall(function() tbl[key] = wrapperFactory(orig) end)
+    local wrapped = wrapperFactory(orig)
+    __aye641_register_hook(wrapped, orig, tostring(key))
+    local okSet = pcall(function() tbl[key] = wrapped end)
     if okSet then
         if not reg then
             reg = {}
@@ -2185,20 +2224,33 @@ local function InstallUnifiedSecurityBypass()
         ["GameLua.Mod.BaseMod.Common.Security.AvatarCheckCallback"] = true,
         ["GameLua.Mod.BaseMod.Common.Security.GameSafeCallbacks"] = true,
     }
-    local reqChecked = {}
-    _G.require = function(name)
-        if dummyModules[name] then
-            return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
-        end
-        local mod = origRequire(name)
-        if not reqChecked[name] then
-            reqChecked[name] = true
-            if type(mod) == "table" and isSecurityModule(name) then
-                silenceTable(mod)
-                patchBanAndShootModule(mod, tostring(name):lower())
+    local patchedReqMods = setmetatable({}, { __mode = "k" })
+    _G.__AYE641_PATCHED_REQ_MODS = patchedReqMods
+    if not _G.__AYE641_HOOKED_FNS[_G.require] then
+        local wrappedReq = __aye641_register_hook(function(name)
+            if dummyModules[name] then
+                return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
             end
+            local mod = origRequire(name)
+            if type(mod) == "table" and not patchedReqMods[mod] then
+                patchedReqMods[mod] = true
+                if isSecurityModule(name) then
+                    silenceTable(mod)
+                    patchBanAndShootModule(mod, tostring(name):lower())
+                end
+            end
+            local cbs = type(name) == "string" and _G.__AYE641_REQUIRE_HOOKS and _G.__AYE641_REQUIRE_HOOKS[name]
+            if cbs then
+                for i = 1, #cbs do
+                    pcall(cbs[i], mod, name)
+                end
+            end
+            return mod
+        end, origRequire, "_G.require")
+        _G.require = wrappedReq
+        if type(__Aye641TrackRuntimeHook) == "function" then
+            __Aye641TrackRuntimeHook(_G, "require", origRequire, wrappedReq)
         end
-        return mod
     end
 
     local secSubs = {
@@ -2470,23 +2522,31 @@ local function InstallUnifiedSecurityBypass()
     end
 
     pcall(function()
-        if NetUtil and not _patchedTables[NetUtil] and type(NetUtil.SendPacket) == "function" then
+        if NetUtil and type(NetUtil.SendPacket) == "function" and not _G.__AYE641_HOOKED_FNS[NetUtil.SendPacket] then
             _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
-            NetUtil.SendPacket = function(...)
+            local wSend = __aye641_register_hook(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == NetUtil) and select(2, ...) or a1
                 if isPacketBlocked(pname) then return nil end
                 return origSend(...)
+            end, origSend, "NetUtil.SendPacket")
+            NetUtil.SendPacket = wSend
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(NetUtil, "SendPacket", origSend, wSend)
             end
         end
-        if type(_G.SendRPC) == "function" and not _G.__aye_rpc_blocked then
+        if type(_G.SendRPC) == "function" and not _G.__AYE641_HOOKED_FNS[_G.SendRPC] then
             local origRPC = _G.SendRPC
-            _G.SendRPC = function(rpcName, ...)
+            local wRPC = __aye641_register_hook(function(rpcName, ...)
                 if isPacketBlocked(rpcName) then return end
                 return origRPC(rpcName, ...)
-            end
+            end, origRPC, "_G.SendRPC")
+            _G.SendRPC = wRPC
             _G.__aye_rpc_blocked = true
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(_G, "SendRPC", origRPC, wRPC, "__aye_rpc_blocked")
+            end
         end
     end)
 
@@ -2569,7 +2629,7 @@ local function InstallUnifiedSecurityBypass()
                 "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
             }
             local orig_io_open = io.open
-            io.open = function(path, mode)
+            io.open = __aye641_register_hook(function(path, mode)
                 if isBypassActive() and type(mode) == "string" then
                     local m1 = mode:sub(1, 1)
                     if m1 == "w" or m1 == "a" or mode:find("+", 1, true) then
@@ -2584,7 +2644,7 @@ local function InstallUnifiedSecurityBypass()
                     end
                 end
                 return orig_io_open(path, mode)
-            end
+            end, orig_io_open, "io.open.logblock")
             _G.__aye_io_blocked = true
             if pg then pg.__AYE641_IO_LOGBLOCK_HOOKED = true end
             if type(__Aye641TrackRuntimeHook) == "function" then
@@ -2933,8 +2993,10 @@ local function InstallGokubaAkmodBypass()
 
     _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
         local akHookedFns = _G.__AYE641_HOOKED_FNS
-    local function markHooked(fn)
-        if type(fn) == "function" then akHookedFns[fn] = true end
+    local function markHooked(fn, orig, tag)
+        if type(fn) == "function" then
+            __aye641_register_hook(fn, orig, tag)
+        end
         return fn
     end
 
@@ -2956,24 +3018,34 @@ local function InstallGokubaAkmodBypass()
     local function hookNetUtil()
         local nu = _G.NetUtil
         if type(nu) ~= "table" then return false end
-        if nu._AKHooked then return true end
-        if type(nu.SendPacket) == "function" then
+        local spOk = (type(nu.SendPacket) ~= "function") or akHookedFns[nu.SendPacket]
+        local pkgOk = (type(nu.SendPkg) ~= "function") or akHookedFns[nu.SendPkg]
+        if spOk and pkgOk and nu._AKHooked then return true end
+        if type(nu.SendPacket) == "function" and not akHookedFns[nu.SendPacket] then
             local origSendPacket = nu.SendPacket
-            nu.SendPacket = markHooked(function(...)
+            local wSP = markHooked(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
                 return origSendPacket(...)
-            end)
+            end, origSendPacket, "NetUtil.SendPacket")
+            nu.SendPacket = wSP
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(nu, "SendPacket", origSendPacket, wSP, "_AKHooked")
+            end
         end
-        if type(nu.SendPkg) == "function" then
+        if type(nu.SendPkg) == "function" and not akHookedFns[nu.SendPkg] then
             local origSendPkg = nu.SendPkg
-            nu.SendPkg = markHooked(function(...)
+            local wPkg = markHooked(function(...)
                 local a1 = select(1, ...)
                 local pname = (a1 == nu) and select(2, ...) or a1
                 if isReportBlocked(pname) then return nil end
                 return origSendPkg(...)
-            end)
+            end, origSendPkg, "NetUtil.SendPkg")
+            nu.SendPkg = wPkg
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(nu, "SendPkg", origSendPkg, wPkg, "_AKHooked")
+            end
         end
         nu._AKHooked = true
         return true
@@ -2982,6 +3054,7 @@ local function InstallGokubaAkmodBypass()
     local function hookGokuba()
         local gok = getLoadedOrGlobal("GameLua.Mod.BaseMod.Client.Security.Gokuba", "GokubaLogic")
         if type(gok) ~= "table" then return false end
+        if akHookedFns[gok.ForwardFeature] then return true end
         gok.ForwardFeature = markHooked(function(self, ...)
             if not isBypassActive() then return end
             local nu = _G.NetUtil
@@ -3084,9 +3157,9 @@ local function InstallGokubaAkmodBypass()
 
     local function installDebugAndDumpShield()
         pcall(function()
-            if type(debug) == "table" and type(debug.getinfo) == "function" and not debug._concealedGetinfo then
+            if type(debug) == "table" and type(debug.getinfo) == "function" and not akHookedFns[debug.getinfo] then
                 local origGetinfo = debug.getinfo
-                local concealed = function(fn, what)
+                local concealed = __aye641_register_hook(function(fn, what)
                     local target = (type(fn) == "number") and (fn + 1) or fn
                     local res = origGetinfo(target, what)
                     if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
@@ -3097,7 +3170,7 @@ local function InstallGokubaAkmodBypass()
                         res.lastlinedefined = -1
                     end
                     return res
-                end
+                end, origGetinfo, "debug.getinfo")
                 debug._concealedGetinfo = concealed
                 debug.getinfo = concealed
                 if type(__Aye641TrackRuntimeHook) == "function" then
@@ -3106,14 +3179,14 @@ local function InstallGokubaAkmodBypass()
             end
         end)
         pcall(function()
-            if not _G._akDumpShielded and type(string) == "table" and type(string.dump) == "function" then
+            if type(string) == "table" and type(string.dump) == "function" and not akHookedFns[string.dump] then
                 local origDump = string.dump
-                string.dump = function(fn, strip)
+                string.dump = __aye641_register_hook(function(fn, strip)
                     if type(fn) == "function" and akHookedFns[fn] then
                         return origDump(function() end, true)
                     end
                     return origDump(fn, strip)
-                end
+                end, origDump, "string.dump")
                 _G._akDumpShielded = true
                 if type(__Aye641TrackRuntimeHook) == "function" then
                     __Aye641TrackRuntimeHook(string, "dump", origDump, string.dump)
@@ -3123,7 +3196,10 @@ local function InstallGokubaAkmodBypass()
     end
 
     local function needsRearm()
-        if not (_G.NetUtil and _G.NetUtil._AKHooked) then return true end
+        local nu = _G.NetUtil
+        if not (nu and nu._AKHooked) then return true end
+        if type(nu.SendPacket) == "function" and not akHookedFns[nu.SendPacket] then return true end
+        if type(nu.SendPkg) == "function" and not akHookedFns[nu.SendPkg] then return true end
         local lh = getLoadedOrGlobal("client.network.Protocol.LobbyHandler", "LobbyHandler")
         if lh and lh.on_posidon_update_ntf and type(debug) == "table" and type(debug.getinfo) == "function" then
             local ok, info = pcall(debug.getinfo, lh.on_posidon_update_ntf, "S")
@@ -3135,11 +3211,11 @@ local function InstallGokubaAkmodBypass()
     end
 
     local function installProcMapsShield()
+        if type(io) ~= "table" or type(io.open) ~= "function" then return end
         local pg = rawget(_G, "__AYE641_PARENT_G")
-        if _G.__AK_PROC_SHIELDED or (pg and pg.__AYE641_PROC_MAPS_OPEN_HOOKED) then return end
+        if (_G.__AK_PROC_SHIELDED or (pg and pg.__AYE641_PROC_MAPS_OPEN_HOOKED)) and akHookedFns[io.open] then return end
         _G.__AK_PROC_SHIELDED = true
         pcall(function()
-            if type(io) ~= "table" or type(io.open) ~= "function" then return end
             local origOpen = io.open
             local badMapTokens = {
                 "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
@@ -3234,6 +3310,9 @@ local function InstallGokubaAkmodBypass()
         pcall(hookPuffer)
     end
 
+    _G.__AYE641_REFRESH_AKMOD = function()
+        if needsRearm() then applyAll() end
+    end
     applyAll()
 
     -- Lazy heartbeat re-arm (10s interval) instead of per-frame scanning
@@ -3243,10 +3322,15 @@ local function InstallGokubaAkmodBypass()
             if _G.__AKMOD_TIMER and type(ticker.RemoveTimer) == "function" then
                 pcall(ticker.RemoveTimer, _G.__AKMOD_TIMER)
             end
+            local akGen = (_G.__AKMOD_TIMER_GEN or 0) + 1
+            _G.__AKMOD_TIMER_GEN = akGen
             _G.__AKMOD_TIMER = ticker.AddTimerLoop(AK_HEARTBEAT_SEC, function()
-                if AK_LAZY_REARM and needsRearm() then
-                    applyAll()
-                end
+                if _G.__AKMOD_TIMER_GEN ~= akGen then return end
+                pcall(function()
+                    if AK_LAZY_REARM and needsRearm() then
+                        applyAll()
+                    end
+                end)
             end, -1)
         end
     end)
@@ -3492,56 +3576,192 @@ _G.WHABypass = {
 }
 _G.StartBypass_VIP_v3 = _G.WHABypass.Init
 _G.StartBypass_VIP_v3()
--- === STEALTH _G & TOSTRING SHIELD ===
-pcall(function()
-    if _G.__AYE641_STEALTH_ACTIVE then return end
-    _G.__AYE641_STEALTH_ACTIVE = true
-    local raw_tostring = tostring
-    local raw_next = next
-    local raw_pairs = pairs
-    local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
-    _G.__AYE641_ORIG_STR = origStrMap
+-- === STEALTH _G & TOSTRING SHIELD (R.Stop SAFE + SELF-HEALING) ===
+local function EnsureStealthShield()
+    pcall(function()
+        local raw_tostring = _G.__AYE641_RAW_TOSTRING or tostring
+        _G.__AYE641_RAW_TOSTRING = raw_tostring
+        local raw_next = _G.__AYE641_RAW_NEXT or next
+        _G.__AYE641_RAW_NEXT = raw_next
+        local raw_pairs = _G.__AYE641_RAW_PAIRS or pairs
+        _G.__AYE641_RAW_PAIRS = raw_pairs
+        local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+        _G.__AYE641_ORIG_STR = origStrMap
 
-    local function isHiddenKey(k)
-        if type(k) ~= "string" then return false end
-        local kl = k:lower()
-        return kl:find("aye641", 1, true)
-            or kl:find("whabypass", 1, true)
-            or kl:find("akmod", 1, true)
-            or kl:find("lakich", 1, true)
-            or kl:find("zaletik", 1, true)
-            or kl:find("gokuba", 1, true)
-            or kl:find("startbypass", 1, true)
-            or kl:find("lunarfeatures", 1, true)
-            or kl:find("xthrlen", 1, true)
-            or kl:find("g_vipserver", 1, true)
-            or kl:find("bypass_loaded", 1, true)
-    end
-
-    _G.tostring = function(v)
-        if type(v) == "function" and origStrMap[v] then
-            return origStrMap[v]
+        local function isHiddenKey(k)
+            if type(k) ~= "string" then return false end
+            local kl = k:lower()
+            return kl:find("aye641", 1, true)
+                or kl:find("whabypass", 1, true)
+                or kl:find("akmod", 1, true)
+                or kl:find("lakich", 1, true)
+                or kl:find("zaletik", 1, true)
+                or kl:find("gokuba", 1, true)
+                or kl:find("startbypass", 1, true)
+                or kl:find("lunarfeatures", 1, true)
+                or kl:find("xthrlen", 1, true)
+                or kl:find("g_vipserver", 1, true)
+                or kl:find("bypass_loaded", 1, true)
+                or kl:find("processeventhooked", 1, true)
+                or kl:find("originalprocessevent", 1, true)
         end
-        return raw_tostring(v)
-    end
 
-    _G.next = function(t, k)
-        local nk, nv = raw_next(t, k)
-        if t == _G then
-            while nk ~= nil and isHiddenKey(nk) do
-                nk, nv = raw_next(t, nk)
+        if not _G.__AYE641_HOOKED_FNS[_G.tostring] then
+            local wTs = __aye641_register_hook(function(v)
+                if type(v) == "function" and origStrMap[v] then
+                    return origStrMap[v]
+                end
+                return raw_tostring(v)
+            end, raw_tostring, "_G.tostring")
+            _G.tostring = wTs
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(_G, "tostring", raw_tostring, wTs)
             end
         end
-        return nk, nv
-    end
 
-    _G.pairs = function(t)
-        if t == _G then
-            return _G.next, _G, nil
+        if not _G.__AYE641_HOOKED_FNS[_G.next] then
+            local wNx = __aye641_register_hook(function(t, k)
+                local nk, nv = raw_next(t, k)
+                if t == _G or t == rawget(_G, "__AYE641_PARENT_G") then
+                    while nk ~= nil and isHiddenKey(nk) do
+                        nk, nv = raw_next(t, nk)
+                    end
+                end
+                return nk, nv
+            end, raw_next, "_G.next")
+            _G.next = wNx
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(_G, "next", raw_next, wNx)
+            end
         end
-        return raw_pairs(t)
+
+        if not _G.__AYE641_HOOKED_FNS[_G.pairs] then
+            local wPr = __aye641_register_hook(function(t)
+                if t == _G or t == rawget(_G, "__AYE641_PARENT_G") then
+                    return _G.next, t, nil
+                end
+                return raw_pairs(t)
+            end, raw_pairs, "_G.pairs")
+            _G.pairs = wPr
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(_G, "pairs", raw_pairs, wPr)
+            end
+        end
+        _G.__AYE641_STEALTH_ACTIVE = true
+    end)
+end
+_G.__AYE641_ENSURE_STEALTH = EnsureStealthShield
+EnsureStealthShield()
+
+-- === UNIFIED PROCESS_EVENT HOOK + CONTINUOUS SELF-HEALING WATCHDOG ===
+local function SetupProcessEventHook()
+    local okImp, UObject = pcall(import, "UObject")
+    if not okImp or not UObject or type(UObject.ProcessEvent) ~= "function" then
+        _G.ProcessEventHooked = false
+        return false
+    end
+    if _G.__AYE641_HOOKED_FNS[UObject.ProcessEvent] then
+        _G.ProcessEventHooked = true
+        return true
+    end
+    local origPE = UObject.ProcessEvent
+    _G.OriginalProcessEvent = origPE
+    local lastPassiveBeat = 0
+    local wrappedPE = __aye641_register_hook(function(self, func, parms)
+        if _G.__AYE641_ENSURE_ALL_HOOKS then
+            local now = (os and os.clock) and os.clock() or 0
+            if now - lastPassiveBeat >= 5.0 or now < lastPassiveBeat then
+                lastPassiveBeat = now
+                pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false)
+            end
+        end
+        if not self or not func then
+            if origPE then
+                return origPE(self, func, parms)
+            end
+            return
+        end
+        local okName, fullName = pcall(function()
+            return tostring(func:GetFullName() or "")
+        end)
+        if okName and type(fullName) == "string" and string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
+            return
+        end
+        return origPE(self, func, parms)
+    end, origPE, "UObject.ProcessEvent")
+    UObject.ProcessEvent = wrappedPE
+    _G.ProcessEventHooked = true
+    if type(__Aye641TrackRuntimeHook) == "function" then
+        __Aye641TrackRuntimeHook(UObject, "ProcessEvent", origPE, wrappedPE)
+    end
+    return true
+end
+_G.SetupProcessEventHook = SetupProcessEventHook
+
+local _ayeLastEnsureAt = -999
+function _G.__AYE641_ENSURE_ALL_HOOKS(force)
+    local now = (os and os.clock) and os.clock() or 0
+    if not force and (now - _ayeLastEnsureAt) < 2.0 and now >= _ayeLastEnsureAt then
+        return
+    end
+    _ayeLastEnsureAt = now
+    if _G.__AYE641_ENSURE_STEALTH then pcall(_G.__AYE641_ENSURE_STEALTH) end
+    if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
+    if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
+    if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses) end
+    if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+
+    pcall(function()
+        if type(_G.InitModMenuTab) == "function" then
+            local uiMgr = package and package.loaded and package.loaded["GameLua.Mod.BaseMod.Common.UI.UIManager"]
+            if type(uiMgr) == "table" and uiMgr._IsModMenuHooked ~= true then
+                _G.ModMenuInitialized = false
+                pcall(_G.InitModMenuTab)
+            end
+        end
+    end)
+
+    pcall(function()
+        local okT, tk = pcall(require, "common.time_ticker")
+        if okT and type(tk) == "table" and type(tk.AddTimerLoop) == "function" then
+            local running = true
+            if _G.__AYE641_MISSING_LOOP and type(tk.IsRunning) == "function" then
+                local okR, isRun = pcall(tk.IsRunning, _G.__AYE641_MISSING_LOOP)
+                if okR and isRun == false then running = false end
+            elseif not _G.__AYE641_MISSING_LOOP then
+                running = false
+            end
+            if not running then
+                local gen = (_G.__AYE641_MISSING_LOOP_GEN or 0) + 1
+                _G.__AYE641_MISSING_LOOP_GEN = gen
+                _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
+                    if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
+                    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false) end
+                end)
+            end
+        end
+    end)
+end
+
+do
+    local pg = rawget(_G, "__AYE641_PARENT_G")
+    if type(pg) == "table" then
+        pg.__AYE641_ENSURE_ALL_HOOKS = _G.__AYE641_ENSURE_ALL_HOOKS
+    end
+end
+
+pcall(function()
+    if not _G.__AYE641_GAMEMODE_HOOKED and type(_G.EventSystem) == "table" and type(_G.EventSystem.AddCommonEvent) == "function" then
+        if _G.EVENTTYPE_INGAME_NORMAL and _G.EVENTID_GAME_MODE_STATE_CHANGE then
+            _G.EventSystem:AddCommonEvent(_G.EVENTTYPE_INGAME_NORMAL, _G.EVENTID_GAME_MODE_STATE_CHANGE, function()
+                if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
+            end)
+            _G.__AYE641_GAMEMODE_HOOKED = true
+        end
     end
 end)
+
+pcall(SetupProcessEventHook)
 
 
 
@@ -3660,6 +3880,7 @@ _G.SaveModSettings = function()
             Health = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Health == true) or false,
             Distance = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Distance == true) or false,
             Skeleton = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Skeleton == true) or false,
+            GroinHighlight = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GroinHighlight == true) or false,
             Counter = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Counter == true) or false,
             ESPv2 = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.ESPv2 == true) or false,
             LootBox = (_G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.LootBox == true) or false,
@@ -3723,7 +3944,7 @@ _G.LoadModSettings = function()
                         local espEx = savedData.ExtraSettings.ESPExtras
                         if type(espEx) == "table" then
                             _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-                            for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
+                            for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "GroinHighlight", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
                                 if espEx[k] ~= nil then
                                     _G.g_vipserver_ESPOptions[k] = (espEx[k] == true)
                                 end
@@ -4069,6 +4290,9 @@ function _G.InitModMenuTab()
             {Key="VIPServerESP_Skeleton",UI=AliasMap.Switcher,Text="ESP: СКЕЛЕТ",EventType=ESPSettingsEventType,EventID=ESPSettingsEventID,
                 GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Skeleton end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetESP(2,"Skeleton",ESPSelectedValue(c,v)) end},
+            {Key="VIPServerESP_Groin",UI=AliasMap.Switcher,Text="ESP: ПОДСВЕТКА ПЕНИСА",EventType=ESPSettingsEventType,EventID=ESPSettingsEventID,
+                GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.GroinHighlight end,
+                SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetESP(2,"GroinHighlight",ESPSelectedValue(c,v)) end},
             {Key="VIPServerESP_Counter",UI=AliasMap.Switcher,Text="ESP: СЧЁТЧИК",EventType=ESPSettingsEventType,EventID=ESPSettingsEventID,
                 GetFunc=function() return _G.g_vipserver_ESPOptions and _G.g_vipserver_ESPOptions.Counter end,
                 SetFunc=function(c,v) return _G.LunarFeatures and _G.LunarFeatures.SetESP(2,"Counter",ESPSelectedValue(c,v)) end},
@@ -4279,7 +4503,7 @@ function _G.InitModMenuTab()
         end
         appendAim(StackAimV3)
         local StackNewFeatures={}
-        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовая радиация"},{"PurpleAtmosphere","Фиолетовая атмосфера"},{"PurpleCrosshair","Фиолетовый прицел"},{"PurpleVignette","Фиолетовая рамка экрана"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
+        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовая радиация"},{"PurpleAtmosphere","Фиолетовая атмосфера"},{"PurpleCrosshair","Фиолетовый прицел"},{"PurpleVignette","Фиолетовая рамка экрана"},{"HitKillSounds","Звуки попаданий и убийств"},{"PurpleKillEffect","Фиолетовый эффект убийства"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
             local key,label=spec[1],spec[2]
             StackNewFeatures[#StackNewFeatures+1]={Key="Aye641New_"..key,Text=label,UI=AliasMap.Switcher,
                 GetFunc=function()local n=_G.Aye641NewFeatures;return n and n.Settings[key]==true or false end,
@@ -5379,8 +5603,9 @@ end)
 -- ⚡ MISSING BYPASSES PACK — AUTO-RUN ON FILE LOAD
 -- ============================================================================
 function _G.InstallMissingBypasses()
-    if _G.__MISSING_BYPASSES_LOADED then return end
     _G.__MISSING_BYPASSES_LOADED = true
+    if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
+    if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
 
     local nop = function() end
     local retTrue = function() return true end
@@ -5658,7 +5883,10 @@ function _G.InstallMissingBypasses()
         end
         if rawget(_G, "IsDebuggerPresent") then _G.IsDebuggerPresent = retFalse end
         -- Keep debug.getinfo intact so slua/LuaJIT stack & error handlers don't trip CrashSight
-        if jit and jit.attach then jit.attach(function() end, "bc") end
+        if not _G.__AYE641_JIT_ATTACHED and jit and jit.attach then
+            _G.__AYE641_JIT_ATTACHED = true
+            jit.attach(function() end, "bc")
+        end
     end)
 
     -- 14. KILL / CIRCLE FLOW BLOCK
@@ -5764,22 +5992,45 @@ function _G.InstallMissingBypasses()
             _G.ServerDataMgr.DeletablePlayerResultKey.ClientGravityAnomalyCount = true
         end
     end)
-    print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
+    -- 15. PACKAGE.LOADED SWEEPER
+    pcall(function()
+        if type(package) == "table" and type(package.loaded) == "table" and _G.__AYE641_PATCHED_REQ_MODS then
+            for modName, modTbl in pairs(package.loaded) do
+                if type(modName) == "string" and type(modTbl) == "table" and not _G.__AYE641_PATCHED_REQ_MODS[modTbl] then
+                    local ln = modName:lower()
+                    if ln:find("security", 1, true) or ln:find("report", 1, true) or ln:find("tss", 1, true) or ln:find("coronalab", 1, true) or ln:find("hawkeye", 1, true) then
+                        _G.__AYE641_PATCHED_REQ_MODS[modTbl] = true
+                        for k, v in pairs(modTbl) do
+                            if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Verify") or k:find("Check")) then
+                                pcall(function() modTbl[k] = nop end)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    if not _G.__MISSING_BYPASSES_BANNER then
+        _G.__MISSING_BYPASSES_BANNER = true
+        print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
+    end
 end
 
 -- ⚡ AUTO-RUN: File load hote hi turant chalega
 pcall(_G.InstallMissingBypasses)
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
 pcall(function()
     local okT, tk = pcall(require, "common.time_ticker")
     if okT and tk and type(tk.AddTimerLoop) == "function" then
+        if _G.__AYE641_MISSING_LOOP and type(tk.RemoveTimer) == "function" then
+            pcall(tk.RemoveTimer, _G.__AYE641_MISSING_LOOP)
+        end
+        local gen = (_G.__AYE641_MISSING_LOOP_GEN or 0) + 1
+        _G.__AYE641_MISSING_LOOP_GEN = gen
         _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
-            pcall(_G.InstallMissingBypasses)
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
-            if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
+            if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
+            if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false) end
         end)
     end
 end)
@@ -5801,7 +6052,7 @@ local function InstallPremiumESP2AndAim()
     _G.LexusState.CustomTextData=_G.LexusState.CustomTextData or {}
 -- Persistent ESP feature settings.
 local g_vipserver_ESPOptionDefaults = {
-    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, Counter=false, GrenadeWarning=false, LootBox=false, ESPv2=false
+    Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, GroinHighlight=false, Counter=false, GrenadeWarning=false, LootBox=false, ESPv2=false
 }
 _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
 for k,v in pairs(g_vipserver_ESPOptionDefaults) do
@@ -5928,6 +6179,7 @@ local g_vipserver_ShotESP = {
     Boxes = {},
     HealthBars = {},
     Skeletons = {},
+    Groins = {},
     Headers = {},
     Footers = {},
     BuildStage = {},
@@ -6006,8 +6258,8 @@ local function g_vipserver_ESPColor(r, g, b, a)
 end
 
 -- ESP color theme made by VIP Server
-local ESP_REAL = g_vipserver_ESPColor(0.42, 0.79, 1.00, 0.98)
-local ESP_BOT  = g_vipserver_ESPColor(0.29, 0.87, 0.94, 0.98)
+local ESP_REAL = g_vipserver_ESPColor(0.74, 0.22, 1.00, 0.98)
+local ESP_BOT  = g_vipserver_ESPColor(0.58, 0.36, 1.00, 0.96)
 local ESP_WHITE = g_vipserver_ESPColor(1.0, 1.0, 1.0, 1.0)
 local ESP_BLACK = g_vipserver_ESPColor(0.0, 0.0, 0.0, 1.0)
 local ESP_TEXT_CLEAR = g_vipserver_ESPColor(0.0,0.0,0.0,0.0)
@@ -6033,13 +6285,13 @@ local ESP_WHITE_GLOSS = g_vipserver_ESPColor(1.0, 1.0, 1.0, 0.34)
 local g_vipserver_ESPTheme
 do
 local ESP_REAL_THEME = {Key="REAL",Main=ESP_REAL,Light=ESP_REAL_LIGHT,
-    Text=g_vipserver_ESPColor(0.97,0.99,1.0,1.0),
-    Background=g_vipserver_ESPColor(0.065,0.14,0.27,0.90),
-    Empty=g_vipserver_ESPColor(0.075,0.17,0.30,0.88)}
+    Text=g_vipserver_ESPColor(0.97,0.92,1.00,1.0),
+    Background=g_vipserver_ESPColor(0.11,0.03,0.20,0.92),
+    Empty=g_vipserver_ESPColor(0.16,0.05,0.28,0.90)}
 local ESP_BOT_THEME = {Key="BOT",Main=ESP_BOT,Light=ESP_BOT_LIGHT,
-    Text=g_vipserver_ESPColor(0.97,0.99,1.0,1.0),
-    Background=g_vipserver_ESPColor(0.060,0.155,0.28,0.90),
-    Empty=g_vipserver_ESPColor(0.070,0.19,0.31,0.88)}
+    Text=g_vipserver_ESPColor(0.94,0.92,1.00,1.0),
+    Background=g_vipserver_ESPColor(0.08,0.05,0.20,0.90),
+    Empty=g_vipserver_ESPColor(0.12,0.09,0.26,0.88)}
 local ESP_REAL_V2_THEME = {Key="REAL_V2",
     Main=g_vipserver_ESPColor(0.74,0.22,1.00,0.98),
     Light=g_vipserver_ESPColor(0.90,0.56,1.00,0.92),
@@ -7389,6 +7641,7 @@ local function g_vipserver_ESPResetWidgets()
     for _, group in pairs(g_vipserver_ShotESP.Boxes) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
     for _, group in pairs(g_vipserver_ShotESP.HealthBars) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
     for _, group in pairs(g_vipserver_ShotESP.Skeletons) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
+    for _, group in pairs(g_vipserver_ShotESP.Groins or {}) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
     for _, group in pairs(g_vipserver_ShotESP.Headers) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
     for _, group in pairs(g_vipserver_ShotESP.Footers) do for _,data in ipairs(group) do g_vipserver_ESPDestroyWidgetData(data) end end
     g_vipserver_ShotESP.Lines = {}
@@ -7396,6 +7649,7 @@ local function g_vipserver_ESPResetWidgets()
     g_vipserver_ShotESP.Boxes = {}
     g_vipserver_ShotESP.HealthBars = {}
     g_vipserver_ShotESP.Skeletons = {}
+    g_vipserver_ShotESP.Groins = {}
     for _, data in pairs(g_vipserver_ShotESP.HeaderRoots) do g_vipserver_ESPDestroyWidgetData(data) end
     g_vipserver_ShotESP.HeaderRoots = {}
     g_vipserver_ShotESP.Headers = {}
@@ -8414,6 +8668,53 @@ local function g_vipserver_ESPUpdateSkeleton(key, character, pc, enabled, isBot)
     end
 end
 
+
+local g_vipserver_ESPGroinBones = {"pelvis","Pelvis","spine_01","Hips"}
+local function g_vipserver_ESPUpdateGroin(key, character, pc, headScreen, footScreen, enabled, isKnocked)
+    local groins = g_vipserver_ShotESP.Groins
+    if not groins then groins = {}; g_vipserver_ShotESP.Groins = groins end
+    local group = groins[key]
+    if not enabled then g_vipserver_ESPHideGroup(group) return end
+    local center = nil
+    local mesh = g_vipserver_ShotESP.BoneMeshes[key]
+    if not g_vipserver_ESPValid(mesh) then
+        pcall(function() mesh = character.Mesh or (character.GetMesh and character:GetMesh()) end)
+    end
+    if g_vipserver_ESPValid(mesh) then
+        local cache = g_vipserver_ShotESP.BoneNameCache[key]
+        if not cache then cache = {}; g_vipserver_ShotESP.BoneNameCache[key] = cache end
+        center = g_vipserver_ESPBoneScreen(pc, mesh, "groin_pelvis", g_vipserver_ESPGroinBones, cache)
+    end
+    if not center and headScreen and footScreen then
+        center = { X = (headScreen.X + footScreen.X) * 0.5, Y = headScreen.Y + (footScreen.Y - headScreen.Y) * 0.52 }
+    end
+    if not center then g_vipserver_ESPHideGroup(group) return end
+    local bodyH = (headScreen and footScreen) and math.abs(footScreen.Y - headScreen.Y) or 120.0
+    local r = math.max(5.0, math.min(20.0, bodyH * 0.085))
+    local thick = math.max(1.4, math.min(3.0, bodyH * 0.015))
+    local col = isKnocked and (g_vipserver_ShotESP._KnockedLineCol or g_vipserver_ESPColor(1.0, 0.12, 0.12, 0.98))
+        or (g_vipserver_ShotESP._GroinPurpleCol or g_vipserver_ESPColor(0.84, 0.24, 1.00, 0.98))
+    if not isKnocked and not g_vipserver_ShotESP._GroinPurpleCol then g_vipserver_ShotESP._GroinPurpleCol = col end
+    group = g_vipserver_ESPLineGroup(groins, key, 6, col)
+    if not group then return end
+    local colorKey = isKnocked and "KNOCKED" or "GROIN_PURPLE"
+    if group.ColorKey ~= colorKey then
+        for i = 1, 6 do
+            if group[i] and g_vipserver_ESPValid(group[i].Widget) then
+                pcall(group[i].Widget.SetBrushColor, group[i].Widget, col)
+            end
+        end
+        group.ColorKey = colorKey
+    end
+    local cx, cy = center.X, center.Y + r * 0.15
+    g_vipserver_ESPDrawLine(group[1], cx, cy - r, cx + r, cy, thick)
+    g_vipserver_ESPDrawLine(group[2], cx + r, cy, cx, cy + r, thick)
+    g_vipserver_ESPDrawLine(group[3], cx, cy + r, cx - r, cy, thick)
+    g_vipserver_ESPDrawLine(group[4], cx - r, cy, cx, cy - r, thick)
+    g_vipserver_ESPDrawLine(group[5], cx - r * 0.45, cy, cx + r * 0.45, cy, thick)
+    g_vipserver_ESPDrawLine(group[6], cx, cy - r * 0.45, cx, cy + r * 0.45, thick)
+end
+
 -- ESP enemy name widget made by VIP Server
 local function g_vipserver_ESPCreateNameTag(isBot)
     local canvas = g_vipserver_ESPGetCanvas()
@@ -8593,10 +8894,11 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
 
     local nameVisibilityChanged=data.ShowName~=showName
     local distanceVisibilityChanged=data.ShowDistance~=showDistance
-    local layoutChanged=not data.LayoutX or math.abs(data.LayoutX-x)>=1.5 or math.abs(data.LayoutY-y)>=1.5 or
-        math.abs((data.LayoutW or 0)-w)>=2.0 or math.abs((data.LayoutH or 0)-hh)>=2.0
+    local layoutChanged=not data.LayoutX or math.abs(data.LayoutX-x)>=0.5 or math.abs(data.LayoutY-y)>=0.5 or
+        math.abs((data.LayoutW or 0)-w)>=1.0 or math.abs((data.LayoutH or 0)-hh)>=1.0
 
     local applied = true
+    local distChanged = not data.DistX or math.abs(data.DistX-distX)>=0.5 or math.abs((data.DistY or 0)-distY)>=0.5
     do
         local shownName = showName and name or ""
         local shownDistance = showDistance and distanceLabel or ""
@@ -8614,14 +8916,12 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
             data.DistanceText:SetRenderScale(dv)
             data.DistanceScale=distanceScale
         end
-        if data.LastDistance ~= shownDistance then
+        local distTextChanged = (data.LastDistance ~= shownDistance)
+        if distTextChanged then
             data.DistanceText:SetText(shownDistance)
             data.LastDistance = shownDistance
             if data.DistanceText.InvalidateLayoutAndVolatility then
                 pcall(data.DistanceText.InvalidateLayoutAndVolatility, data.DistanceText)
-            end
-            if data.DistanceSlot and data.DistPosVec then
-                pcall(data.DistanceSlot.SetPosition, data.DistanceSlot, data.DistPosVec)
             end
         end
         if nameVisibilityChanged then
@@ -8637,18 +8937,18 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
             local ss=data.SlotSizeVec; if not ss then ss=g_vipserver_ESPV2(w,hh); data.SlotSizeVec=ss else ss.X=w; ss.Y=hh end
             data.Slot:SetPosition(sp)
             data.Slot:SetSize(ss)
+            data.LayoutX,data.LayoutY,data.LayoutW,data.LayoutH=x,y,w,hh
         end
 
         -- Name text centered inside container (matches header box center)
-        if not data.TextW or math.abs(data.TextW-w)>=2.0 or math.abs((data.TextH or 0)-hh)>=2.0 then
+        if not data.TextW or math.abs(data.TextW-w)>=1.0 or math.abs((data.TextH or 0)-hh)>=1.0 then
             local tp=data.TextPosVec; if not tp then tp=g_vipserver_ESPV2(w*0.5,hh*0.5); data.TextPosVec=tp else tp.X=w*0.5; tp.Y=hh*0.5 end
             data.TextSlot:SetPosition(tp)
             data.TextW, data.TextH = w, hh
         end
 
-        -- Distance text below the header box
-        local distChanged = not data.DistX or math.abs(data.DistX-distX)>=1.5 or math.abs((data.DistY or 0)-distY)>=1.5
-        if distChanged then
+        -- Distance text below the feet (always update DistPosVec before SetPosition)
+        if distChanged or distTextChanged or layoutChanged then
             local dp=data.DistPosVec; if not dp then dp=g_vipserver_ESPV2(distX,distY); data.DistPosVec=dp else dp.X=distX; dp.Y=distY end
             data.DistanceSlot:SetPosition(dp)
             data.DistX, data.DistY = distX, distY
@@ -8662,8 +8962,6 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
     data.ShowName,data.ShowDistance=showName,showDistance
     data.NameScale=nameScale
     data.DistanceScale=distanceScale
-    data.LayoutX,data.LayoutY,data.LayoutW,data.LayoutH=x,y,w,hh
-    data.DistX,data.DistY=distX,distY
     data.ContainerVisible=true
 end
 
@@ -8731,7 +9029,7 @@ local function g_vipserver_ESPPrune(active,alive)
         end
     end
     for _,registry in ipairs({g_vipserver_ShotESP.Boxes,g_vipserver_ShotESP.HealthBars,
-        g_vipserver_ShotESP.Skeletons,g_vipserver_ShotESP.Headers,g_vipserver_ShotESP.Footers}) do
+        g_vipserver_ShotESP.Skeletons,g_vipserver_ShotESP.Groins or {},g_vipserver_ShotESP.Headers,g_vipserver_ShotESP.Footers}) do
         for key,group in pairs(registry) do
             if not active[key] then g_vipserver_ESPDestroyGroup(group);registry[key]=nil end
         end
@@ -9100,8 +9398,8 @@ local function GrenadeEnsureItem(idx, canvas)
     item.InnerCircle = item.InnerCircle or {}
     item.UpperRadius = item.UpperRadius or {}
     item.Ribs = item.Ribs or {}
-    local red = g_vipserver_ESPColor(1.0, 0.10, 0.10, 0.95)
-    local orange = g_vipserver_ESPColor(1.0, 0.28, 0.08, 0.70)
+    local red = g_vipserver_ESPColor(0.76, 0.22, 1.00, 0.95)
+    local orange = g_vipserver_ESPColor(0.55, 0.14, 0.92, 0.70)
     for i = 1, 12 do
         if not item.Circle[i] or not g_vipserver_ESPValid(item.Circle[i].Widget) then
             item.Circle[i] = g_vipserver_ESPCreateLine(red, canvas)
@@ -9315,7 +9613,7 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots, isFi
             GrenadeESP.LastBannerText = msg
         end
         if not GrenadeESP.BannerStyled then
-            g_vipserver_ESPSetTextColor(GrenadeESP.Banner, g_vipserver_ESPColor(1.0, 0.22, 0.22, 1.0))
+            g_vipserver_ESPSetTextColor(GrenadeESP.Banner, g_vipserver_ESPColor(0.84, 0.34, 1.0, 1.0))
             GrenadeESP.BannerStyled = true
         end
         local bx = math.floor(originX + 0.5)
@@ -9419,8 +9717,8 @@ local function GrenadeUpdate(pc, me, myLoc, canvas, originX, now, hideBots, isFi
                 local cKey = urgent and "U" or "N"
                 if item.LastColorKey ~= cKey then
                     local col = urgent
-                        and g_vipserver_ESPColor(1.0, 0.18, 0.18, 1.0)
-                        or g_vipserver_ESPColor(1.0, 0.90, 0.25, 1.0)
+                        and g_vipserver_ESPColor(0.88, 0.26, 1.0, 1.0)
+                        or g_vipserver_ESPColor(0.72, 0.44, 1.0, 1.0)
                     g_vipserver_ESPSetTextColor(item.Text, col)
                     item.LastColorKey = cKey
                 end
@@ -9487,7 +9785,7 @@ local function LootBoxEnsureItem(idx, canvas)
     end
     item = item or {}
     item.Lines = item.Lines or {}
-    local col = g_vipserver_ESPColor(1.0, 0.78, 0.15, 0.95)
+    local col = g_vipserver_ESPColor(0.76, 0.32, 1.0, 0.95)
     for i = 1, 4 do
         if not item.Lines[i] or not g_vipserver_ESPValid(item.Lines[i].Widget) then
             item.Lines[i] = g_vipserver_ESPCreateLine(col, canvas)
@@ -9503,7 +9801,7 @@ local function LootBoxEnsureItem(idx, canvas)
             slot:SetAlignment(g_vipserver_ESPV2(0.5, 0.0))
             slot:SetZOrder(1035)
             g_vipserver_ESPSetFont(txt, 13)
-            g_vipserver_ESPSetTextColor(txt, g_vipserver_ESPColor(1.0, 0.85, 0.25, 1.0))
+            g_vipserver_ESPSetTextColor(txt, g_vipserver_ESPColor(0.88, 0.56, 1.0, 1.0))
             item.Text = txt
             item.TextSlot = slot
         end)
@@ -9811,11 +10109,13 @@ local function g_vipserver_ESPUpdate()
     end
 
     if opt.Counter then
-        if not isFiringNow then
-            ChetanCounter.Update(g_vipserver_ShotESP.RealCount or 0,
-                g_vipserver_ShotESP.BotCount or 0, canvas, originCenter.X, 36.0)
+        local rc, bc = g_vipserver_ShotESP.RealCount or 0, g_vipserver_ShotESP.BotCount or 0
+        if not isFiringNow and (g_vipserver_ShotESP._LastCntR ~= rc or g_vipserver_ShotESP._LastCntB ~= bc or math.abs((g_vipserver_ShotESP._LastCntX or -1) - originCenter.X) >= 2.0) then
+            g_vipserver_ShotESP._LastCntR, g_vipserver_ShotESP._LastCntB, g_vipserver_ShotESP._LastCntX = rc, bc, originCenter.X
+            ChetanCounter.Update(rc, bc, canvas, originCenter.X, 36.0)
         end
     else
+        g_vipserver_ShotESP._LastCntR = nil
         ChetanCounter.Hide()
     end
 
@@ -9881,7 +10181,7 @@ local function g_vipserver_ESPUpdate()
         end
     end
 
-    local detailedEnabled=opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton
+    local detailedEnabled=opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton or opt.GroinHighlight
     if not detailedEnabled then
         for key in pairs(active) do active[key]=nil end
         g_vipserver_ESPPrune(active,alive)
@@ -9950,6 +10250,7 @@ local function g_vipserver_ESPUpdate()
                 if skelDue then
                     g_vipserver_ESPUpdateSkeleton(key, c, pc, showSkel, item.IsBot)
                 end
+                g_vipserver_ESPUpdateGroin(key, c, pc, headScreen, footScreen, opt.GroinHighlight == true, isKnocked)
                 g_vipserver_ShotESP.BuildStage[key]=math.min(5,buildStage+1)
 
             end
@@ -11665,9 +11966,10 @@ local function _visInit()
     _visInited = true
     _visKSL = UKismetSystemLibrary
     if not _visKSL then pcall(function() _visKSL = import("KismetSystemLibrary") end) end
-    _visHR = HitResult or FHitResult
+    _visHR = HitResult or FHitResult or (UE4 and UE4.FHitResult)
     if not _visHR then pcall(function() _visHR = import("HitResult") end) end
     if not _visHR then pcall(function() _visHR = import("FHitResult") end) end
+    if not _visHR then pcall(function() _visHR = import("Engine.HitResult") end) end
     _visVec = FVector
     if not _visVec then pcall(function() _visVec = import("Vector") end) end
     if not _visVec then pcall(function() _visVec = import("FVector") end) end
@@ -12762,7 +13064,7 @@ _G.Aye641SetHideBots=function(value)
  return true
 end
 ;(function()
-local N={Settings={Unlock165FPS=false,FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,PurpleAtmosphere=false,PurpleCrosshair=false,PurpleVignette=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
+local N={Settings={Unlock165FPS=false,FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,PurpleAtmosphere=false,PurpleCrosshair=false,PurpleVignette=false,HitKillSounds=false,PurpleKillEffect=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
 _G.Aye641NewFeatures=N
 local S=N.Settings
 local E={};N.Donor=E
@@ -12965,53 +13267,58 @@ function E.CrosshairTick()
   if valid(pRoot)then pcall(function()pRoot:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)end)end
  end
 
- if S.PurpleVignette and valid(canvas) and cw and ch then
-  local sw,sh=cw,ch
-  local useAnchors = (_G.FAnchors ~= nil)
-  if not valid(vRoot)or E.purpleVignetteParent~=canvas or (not useAnchors and (math.abs((E.pvW or 0)-sw)>2 or math.abs((E.pvH or 0)-sh)>2)) then
+ local fullW, fullH, insetX, insetY = cw, ch, 0, 0
+ if size and size.X and size.Y and size.X > 100 and size.Y > 100 then
+  local vw, vh = size.X / scale, size.Y / scale
+  local lw, lh = cw, ch
+  pcall(function()
+   if valid(canvas) and canvas.GetCachedGeometry then
+    local g = canvas:GetCachedGeometry()
+    if g and wl and wl.GetLocalSize then
+     local ls = wl.GetLocalSize(g)
+     if ls and ls.X and ls.Y and ls.X > 100 and ls.Y > 100 then lw, lh = ls.X, ls.Y end
+    end
+   end
+  end)
+  if vw > lw + 2 then insetX = (vw - lw) * 0.5; fullW = vw end
+  if vh > lh + 2 then insetY = (vh - lh) * 0.5; fullH = vh end
+ end
+ local atmosLayer = E.purpleAtmosLayer
+ if S.PurpleAtmosphere and valid(canvas) and fullW and fullH then
+  if not valid(atmosLayer) or E.purpleAtmosParent ~= canvas then
+   if valid(atmosLayer) then pcall(function() atmosLayer:RemoveFromParent() end) end
+   atmosLayer = widget("Border", canvas, -insetX, -insetY, fullW, fullH)
+   E.purpleAtmosLayer = atmosLayer; E.purpleAtmosParent = canvas
+   local ac = makeLC(0.45, 0.08, 0.90, 0.14)
+   if ac and atmosLayer then atmosLayer:SetBrushColor(ac) end
+  end
+  pcall(function()
+   atmosLayer.Slot:SetPosition(V2(-insetX, -insetY))
+   atmosLayer.Slot:SetSize(V2(fullW, fullH))
+   atmosLayer.Slot:SetZOrder(5)
+   atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+  end)
+ elseif valid(atmosLayer) then
+  pcall(function() atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
+ end
+ if S.PurpleVignette and valid(canvas) and fullW and fullH then
+  local sw,sh=fullW,fullH
+  if not valid(vRoot)or E.purpleVignetteParent~=canvas or math.abs((E.pvW or 0)-sw)>2 or math.abs((E.pvH or 0)-sh)>2 or math.abs((E.pvIX or 0)-insetX)>2 then
    if valid(vRoot)then pcall(function()vRoot:RemoveFromParent()end)end
-   vRoot=widget("CanvasPanel",canvas,0,0,sw,sh);E.purpleVignette=vRoot;E.purpleVignetteParent=canvas;E.pvW=sw;E.pvH=sh
+   vRoot=widget("CanvasPanel",canvas,-insetX,-insetY,sw,sh);E.purpleVignette=vRoot;E.purpleVignetteParent=canvas;E.pvW=sw;E.pvH=sh;E.pvIX=insetX
    vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    local glow=makeLC(0.65,0.14,1.0,0.42)
-   local edge=makeLC(0.78,0.26,1.0,0.82)
-   if useAnchors then
-    local bars = {
-     {0,0,1,0, 0,0, 0,0, 0,3, edge},
-     {0,1,1,1, 0,1, 0,0, 0,3, edge},
-     {0,0,0,1, 0,0, 0,0, 3,0, edge},
-     {1,0,1,1, 1,0, 0,0, 3,0, edge},
-     {0,0,1,0, 0,0, 0,3, 0,4, glow},
-     {0,1,1,1, 0,1, 0,-3, 0,4, glow},
-     {0,0,0,1, 0,0, 3,0, 4,0, glow},
-     {1,0,1,1, 1,0, -3,0, 4,0, glow},
-    }
-    for _,r in ipairs(bars) do
-     local b=widget("Border",vRoot,0,0,4,4)
-     if r[11] then b:SetBrushColor(r[11]) end
-     b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-     pcall(function()
-      b.Slot:SetAnchors(_G.FAnchors(r[1],r[2],r[3],r[4]))
-      b.Slot:SetAlignment(V2(r[5],r[6]))
-      b.Slot:SetPosition(V2(r[7],r[8]))
-      b.Slot:SetSize(V2(r[9],r[10]))
-     end)
-    end
-   else
-    for _,r in ipairs({{0,0,sw,3,edge},{0,sh-3,sw,3,edge},{0,0,3,sh,edge},{sw-3,0,3,sh,edge},{3,3,sw-6,4,glow},{3,sh-7,sw-6,4,glow},{3,3,4,sh-6,glow},{sw-7,3,4,sh-6,glow}})do
-     local b=widget("Border",vRoot,r[1],r[2],r[3],r[4]);if r[5] then b:SetBrushColor(r[5]) end;b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-    end
+   local edge=makeLC(0.78,0.26,1.0,0.84)
+   for _,r in ipairs({
+    {0,0,sw,3,edge},{0,sh-3,sw,3,edge},{0,0,3,sh,edge},{sw-3,0,3,sh,edge},
+    {3,3,sw-6,5,glow},{3,sh-8,sw-6,5,glow},{3,3,5,sh-6,glow},{sw-8,3,5,sh-6,glow}
+   })do
+    local b=widget("Border",vRoot,r[1],r[2],r[3],r[4]);if r[5] then b:SetBrushColor(r[5]) end;b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
    end
   end
   pcall(function()
-   if useAnchors then
-    vRoot.Slot:SetAnchors(_G.FAnchors(0,0,1,1))
-    vRoot.Slot:SetAlignment(V2(0,0))
-    vRoot.Slot:SetPosition(V2(0,0))
-    vRoot.Slot:SetSize(V2(0,0))
-   else
-    vRoot.Slot:SetPosition(V2(0,0))
-    vRoot.Slot:SetSize(V2(sw,sh))
-   end
+   vRoot.Slot:SetPosition(V2(-insetX,-insetY))
+   vRoot.Slot:SetSize(V2(sw,sh))
    vRoot.Slot:SetZOrder(9350)
    vRoot:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
   end)
@@ -13023,36 +13330,41 @@ local options={
  Unlock165FPS={{'t.MaxFPS',165,60},{'r.FrameRateLimit',165,60},{'r.Mobile.DesiredMaxFPS',165,60},{'r.EnableLowFPSRender',0,0}},
  RemoveFog={{'r.Fog',0,1},{'r.VolumetricFog',0,1},{'r.SkyAtmosphere',0,1}},
  BoostFPS={
-  -- Shadows & Lighting (safe GPU savings, zero effect on texture streaming or lobby loading)
+  -- Maximum Potato Graphics (zero resolution/screen blur, all shadows/foliage/fx/LODs stripped)
   {'r.DynamicLights',0,1},{'r.ShadowQuality',0,3},{'r.Shadow.CSM.MaxCascades',0,2},
-  {'r.Shadow.MaxResolution',64,1024},{'r.Shadow.DistanceScale',0,1},{'r.Shadow.CSMShadowReceivers',0,1},
-  {'r.AllowLandscapeShadows',0,1},{'r.AllowPointLightCubemapShadows',0,1},
+  {'r.Shadow.MaxResolution',8,1024},{'r.Shadow.DistanceScale',0,1},{'r.Shadow.CSMShadowReceivers',0,1},
+  {'r.AllowLandscapeShadows',0,1},{'r.AllowPointLightCubemapShadows',0,1},{'r.CapsuleShadows',0,1},
   {'r.LightFunctionQuality',0,1},{'r.LightShaftQuality',0,1},{'r.ContactShadows',0,1},
   {'r.Mobile.EnableStaticAndCSMShadowReceivers',0,1},{'r.Mobile.AllowDistanceFieldShadows',0,1},
   {'r.Mobile.EnablePointLightShadow',0,1},{'r.Mobile.EnableVertexPointLight',0,1},
-  -- Post-Process & Shaders (preserves full material/texture quality)
+  {'r.Mobile.EnableMovableSpotLights',0,1},{'r.Mobile.AllowMovableDirectionalLights',0,1},
+  -- Post-Process, Fog, Sky, Reflections (all OFF, crisp screen)
   {'r.BloomQuality',0,5},{'r.BloomKarisAverage',0,1},
-  {'r.AmbientOcclusionLevels',0,1},{'r.LensFlareQuality',0,2},{'r.RefractionQuality',0,2},
+  {'r.AmbientOcclusionLevels',0,1},{'r.AmbientOcclusionRadiusScale',0,1},
+  {'r.LensFlareQuality',0,2},{'r.RefractionQuality',0,2},
   {'r.SceneColorFringeQuality',0,1},{'r.DepthOfFieldQuality',0,0},{'r.MotionBlurQuality',0,0},
   {'r.EnableSSSM',0,1},{'r.SubsurfaceScattering',0,1},{'r.SSS.Scale',0,1},
-  {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},
+  {'r.DefaultFeature.AntiAliasing',0,0},{'r.PostProcessAAQuality',0,0},{'r.TemporalAA.Upsampling',0,1},
   {'r.MaxAnisotropy',0,4},{'r.SSR.Quality',0,2},
   {'r.ClearCoatNormal',0,1},{'r.SeparateTranslucency',0,1},{'r.TranslucencyLightingVolumeDim',1,64},
   {'r.Tonemapper.GrainQuantization',0,1},{'r.Tonemapper.Quality',0,5},
   {'r.EyeAdaptationQuality',0,2},{'r.FastBlurThreshold',0,7},
-  {'r.Mobile.DisableVertexFog',1,0},
-  -- Particles & Decals
-  {'r.EmitterSpawnRateScale',0.25,1.0},{'r.ParticleLODBias',1,0},{'r.ParticleLightQuality',0,2},
-  {'fx.MaxCPUParticlesPerEmitter',50,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',40,1000},{'fx.Niagara.QualityLevel',0,2},
+  {'r.Mobile.DisableVertexFog',1,0},{'r.Fog',0,1},{'r.VolumetricFog',0,1},
+  {'r.SkyAtmosphere',0,1},{'r.VolumetricCloud',0,1},{'r.AllowGlobalClipPlane',0,1},
+  -- Potato LODs, View Distance, Foliage, Grass, Water, Particles, Decals
+  {'r.ViewDistanceScale',0.35,1.0},{'r.SkeletalMeshLODBias',2,0},{'r.StaticMeshLODDistanceScale',3.0,1.0},
+  {'r.MipMapLODBias',2,0},{'r.Streaming.MipBias',2,0},{'r.MaterialQualityLevel',0,1},{'r.DetailMode',0,2},
+  {'r.LandscapeLOD0DistributionScale',0.5,1.0},
+  {'r.Water.SingleLayer.Reflection',0,1},
+  {'grass.DensityScale',0,1},{'grass.CullDistanceScale',0.1,1.0},
+  {'foliage.DensityScale',0,1},{'r.Foliage.DensityScale',0,1},{'foliage.LODDistanceScale',0.1,1.0},
+  {'r.EmitterSpawnRateScale',0.05,1.0},{'r.ParticleLODBias',3,0},{'r.ParticleLightQuality',0,2},
+  {'fx.MaxCPUParticlesPerEmitter',10,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',10,1000},
+  {'fx.MaxNiagaraGPUParticlesSpawnPerFrame',10,500},{'fx.Niagara.QualityLevel',0,2},
   {'fx.ParticleCollisionInCar',0,1},{'a.parachute.wind',0,1},
-  {'r.DecalCullDistanceScale',0.25,1.0},{'r.DecalLifetimeScale',0.25,1.0},
-  -- Mobile LOD, View Distance, Streaming & Threading
-  {'r.ViewDistanceScale',0.60,1.0},{'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.5,1.0},
-  {'r.MipMapLODBias',1,0},{'r.MaterialQualityLevel',0,1},{'r.DetailMode',0,2},
-  {'r.Mobile.EnableMovableSpotLights',0,1},{'r.Mobile.AllowMovableDirectionalLights',0,1},
-  {'r.AmbientOcclusionRadiusScale',0,1},{'r.Streaming.LimitPoolSizeToVRAM',1,0},
-  {'fx.MaxNiagaraGPUParticlesSpawnPerFrame',40,500},{'grass.DensityScale',0.25,1.0},
-  {'r.FinishCurrentFrame',0,0},{'r.OneFrameThreadLag',1,1},
+  {'r.DecalCullDistanceScale',0.05,1.0},{'r.DecalLifetimeScale',0.05,1.0},
+  -- Threading, Streaming & Frame Pacing
+  {'r.Streaming.LimitPoolSizeToVRAM',1,0},{'r.FinishCurrentFrame',0,0},{'r.OneFrameThreadLag',1,1},
   {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
@@ -13082,11 +13394,21 @@ local function console(name,value)
  end
  local sent,result=call(gi,'ExecuteCMD',name,tostring(value))
  if sent and result~=false then return true end
+ local cmd = name..' '..tostring(value)
+ local pc = E.PC()
+ local w = (slua and slua.getWorld and slua.getWorld())
+  or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
+  or (pc and type(pc.GetWorld)=='function' and pc:GetWorld())
  local k=getKSL()
- if not k then return false end
- local w=slua and slua.getWorld and slua.getWorld()
- local success,answer=pcall(k.ExecuteConsoleCommand,w,name..' '..tostring(value),E.PC())
- return success and answer~=false
+ if k and w then
+  local success,answer=pcall(k.ExecuteConsoleCommand,w,cmd,pc)
+  if success and answer~=false then return true end
+ end
+ if pc and type(pc.ConsoleCommand)=='function' then
+  local okC = pcall(pc.ConsoleCommand,pc,cmd,true)
+  if okC then return true end
+ end
+ return false
 end
 
 local nextFpsAssert = 0
@@ -13285,24 +13607,67 @@ function N.SceneTick()
   N._nextAtmos = now + 2.5
   pcall(function()
    local gs = N._cachedGS or import('GameplayStatics'); N._cachedGS = gs
-   local w = slua and slua.getWorld and slua.getWorld()
-   local cls = N._cachedPPV or import('PostProcessVolume'); N._cachedPPV = cls
-   if gs and w and cls then
-    local out = slua.Array(UEnums.EPropertyClass.Object, cls)
-    local res = gs.GetAllActorsOfClass(w, cls, out)
+   local w = (slua and slua.getWorld and slua.getWorld()) or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
+   local LC = _G.FLinearColor or import('LinearColor')
+   if not (gs and w and LC) then return end
+   local tint = LC(0.72, 0.36, 1.0, 1.0)
+   local lightCol = LC(0.76, 0.42, 1.0, 1.0)
+   local fogCol = LC(0.55, 0.16, 0.96, 1.0)
+   N._savedAtmos = N._savedAtmos or {}
+   N._cachedAtmosCls = N._cachedAtmosCls or {}
+   local ppCls = N._cachedAtmosCls.PPV or import('PostProcessVolume') or (UClass and UClass.Load and UClass.Load('/Script/Engine.PostProcessVolume'))
+   N._cachedAtmosCls.PPV = ppCls
+   if ppCls then
+    local out = slua.Array(UEnums.EPropertyClass.Object, ppCls)
+    local res = gs.GetAllActorsOfClass(w, ppCls, out)
     local list = each((type(res)=='table' or type(res)=='userdata') and res or out)
-    local tint = import('LinearColor')(0.86, 0.68, 1.0, 1.0)
-    N._savedAtmos = N._savedAtmos or {}
     for _, a in ipairs(list) do
      if valid(a) and a.Settings then
       if not N._savedAtmos[a] then
-       N._savedAtmos[a] = { ov = a.Settings.bOverride_SceneColorTint, col = a.Settings.SceneColorTint }
+       N._savedAtmos[a] = { type='pp', ov = a.Settings.bOverride_SceneColorTint, col = a.Settings.SceneColorTint, unbound = a.bUnbound }
       end
+      if a.bUnbound ~= nil then a.bUnbound = true end
+      if a.bEnabled ~= nil then a.bEnabled = true end
+      if a.BlendWeight ~= nil then a.BlendWeight = 1.0 end
       a.Settings.bOverride_SceneColorTint = true
       a.Settings.SceneColorTint = tint
+      if a.Settings.bOverride_BloomTint ~= nil then a.Settings.bOverride_BloomTint = true; a.Settings.BloomTint = lightCol end
      end
     end
    end
+   for _, lName in ipairs({'DirectionalLight', 'SkyLight'}) do
+    pcall(function()
+     local lCls = N._cachedAtmosCls[lName] or import(lName) or (UClass and UClass.Load and UClass.Load('/Script/Engine.'..lName))
+     N._cachedAtmosCls[lName] = lCls
+     if lCls then
+      local out = slua.Array(UEnums.EPropertyClass.Object, lCls)
+      local res = gs.GetAllActorsOfClass(w, lCls, out)
+      for _, la in ipairs(each((type(res)=='table' or type(res)=='userdata') and res or out)) do
+       if valid(la) and la.LightComponent then
+        local lc = la.LightComponent
+        if not N._savedAtmos[lc] then N._savedAtmos[lc] = { type='light', col = lc.LightColor } end
+        if lc.SetLightColor then lc:SetLightColor(lightCol, true) end
+       end
+      end
+     end
+    end)
+   end
+   pcall(function()
+    local fCls = N._cachedAtmosCls.Fog or import('ExponentialHeightFog') or (UClass and UClass.Load and UClass.Load('/Script/Engine.ExponentialHeightFog'))
+    N._cachedAtmosCls.Fog = fCls
+    if fCls then
+     local out = slua.Array(UEnums.EPropertyClass.Object, fCls)
+     local res = gs.GetAllActorsOfClass(w, fCls, out)
+     for _, fa in ipairs(each((type(res)=='table' or type(res)=='userdata') and res or out)) do
+      if valid(fa) and fa.Component then
+       local fc = fa.Component
+       if not N._savedAtmos[fc] then N._savedAtmos[fc] = { type='fog', col = fc.FogInscatteringColor } end
+       if fc.SetFogInscatteringColor then fc:SetFogInscatteringColor(fogCol) end
+       if fc.SetDirectionalInscatteringColor then fc:SetDirectionalInscatteringColor(fogCol) end
+      end
+     end
+    end
+   end)
   end)
  end
  if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoTrees)then sceneQueue=nil;return end
@@ -13313,9 +13678,9 @@ function N.SceneTick()
    local w = slua and slua.getWorld and slua.getWorld()
    if not (gs and w) then return end
    N._cachedClsMap = N._cachedClsMap or {}
-   for _, clsName in ipairs({'ExponentialHeightFog', 'PostProcessVolume'}) do
+   for _, clsName in ipairs({'ExponentialHeightFog', 'PostProcessVolume', 'Emitter', 'ParticleSystem'}) do
     pcall(function()
-     local cls = N._cachedClsMap[clsName] or import(clsName); N._cachedClsMap[clsName] = cls
+     local cls = N._cachedClsMap[clsName] or import(clsName) or (UClass and UClass.Load and UClass.Load('/Script/Engine.'..clsName)); N._cachedClsMap[clsName] = cls
      if cls then
       local out = slua.Array(UEnums.EPropertyClass.Object, cls)
       local res = gs.GetAllActorsOfClass(w, cls, out)
@@ -13393,12 +13758,18 @@ function N.Set(key,value)
  end
  if key=='NoRecoil'and not S.NoRecoil then pcall(E.RestoreWeapons)end
  if key=='SmallCrosshair'or key=='PurpleCrosshair'or key=='PurpleVignette'then pcall(E.CrosshairTick)end
+ if key=='PurpleAtmosphere' then pcall(E.CrosshairTick) end
  if key=='PurpleAtmosphere' and not S.PurpleAtmosphere and N._savedAtmos then
   pcall(function()
    for a, sv in pairs(N._savedAtmos) do
-    if valid(a) and a.Settings then
-     a.Settings.bOverride_SceneColorTint = (sv.ov == true)
-     if sv.col ~= nil then a.Settings.SceneColorTint = sv.col end
+    if valid(a) then
+     if sv.type == 'light' and sv.col ~= nil and a.SetLightColor then a:SetLightColor(sv.col, true)
+     elseif sv.type == 'fog' and sv.col ~= nil and a.SetFogInscatteringColor then a:SetFogInscatteringColor(sv.col)
+     elseif a.Settings then
+      a.Settings.bOverride_SceneColorTint = (sv.ov == true)
+      if sv.col ~= nil then a.Settings.SceneColorTint = sv.col end
+      if sv.unbound ~= nil then a.bUnbound = sv.unbound end
+     end
     end
    end
   end)
@@ -13413,6 +13784,193 @@ function N.Stop()
  for actor,r in pairs(savedActors)do restoreActor(actor,r)end
  sceneQueue=nil
 end
+
+local _hkState = {
+ lastKills = nil, lastDmg = nil, lastHitSound = 0, lastFireClock = 0,
+ fxStart = 0, fxActive = false, fxRoot = nil, fxParent = nil, fxBars = nil,
+ enemyHP = setmetatable({}, {__mode='k'}),
+ akStatic = nil, akChecked = false, gsStatic = nil, gsChecked = false,
+ hitSoundObj = nil, killSoundObj = nil, soundsChecked = false
+}
+local function hkPlaySoftSound(isKill)
+ local now = os.clock()
+ if not isKill and (now - _hkState.lastHitSound) < 0.065 then return end
+ _hkState.lastHitSound = now
+ pcall(function()
+  if not _hkState.akChecked then
+   _hkState.akChecked = true
+   local okA, ak = pcall(import, 'AkGameplayStatics')
+   if okA and ak then _hkState.akStatic = ak end
+  end
+  if _hkState.akStatic and type(_hkState.akStatic.PostEventByName) == 'function' then
+   local pc = E.PC()
+   local ev = isKill and 'Play_UI_Reward_Popup' or 'Play_UI_Common_Btn_Click'
+   local okP = pcall(_hkState.akStatic.PostEventByName, ev, pc, true)
+   if okP then return end
+  end
+  if not _hkState.gsChecked then
+   _hkState.gsChecked = true
+   local okG, gs = pcall(import, 'GameplayStatics')
+   if okG and gs then _hkState.gsStatic = gs end
+  end
+  if not _hkState.soundsChecked then
+   _hkState.soundsChecked = true
+   local loadFn = (UObject and UObject.Load) or (slua and slua.loadObject)
+   if type(loadFn) == 'function' then
+    for _, p in ipairs({'/Engine/EngineSounds/Notifications/Cue_Notification_01.Cue_Notification_01', '/Game/Audio/UI/UI_Hit_Soft.UI_Hit_Soft'}) do
+     local okS, s = pcall(loadFn, p)
+     if okS and s then _hkState.hitSoundObj = s; break end
+    end
+    for _, p in ipairs({'/Engine/EngineSounds/Notifications/Cue_Notification_02.Cue_Notification_02', '/Game/Audio/UI/UI_Kill_Soft.UI_Kill_Soft'}) do
+     local okS, s = pcall(loadFn, p)
+     if okS and s then _hkState.killSoundObj = s; break end
+    end
+   end
+  end
+  local snd = isKill and (_hkState.killSoundObj or _hkState.hitSoundObj) or _hkState.hitSoundObj
+  if snd and _hkState.gsStatic and type(_hkState.gsStatic.PlaySound2D) == 'function' then
+   local w = (slua and slua.getWorld and slua.getWorld()) or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
+   if w then pcall(_hkState.gsStatic.PlaySound2D, w, snd, isKill and 0.85 or 0.65, isKill and 1.12 or 1.25, 0.0) end
+  end
+ end)
+end
+
+local function hkTriggerKillFx()
+ _hkState.fxStart = os.clock()
+ _hkState.fxActive = true
+end
+
+local function hkUpdateKillFx()
+ local root = _hkState.fxRoot
+ if not _hkState.fxActive or not S.PurpleKillEffect then
+  if valid(root) then pcall(function() root:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end
+  return
+ end
+ local elapsed = os.clock() - _hkState.fxStart
+ local dur = 0.48
+ if elapsed >= dur then
+  _hkState.fxActive = false
+  if valid(root) then pcall(function() root:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end
+  return
+ end
+ local canvas = resolveOverlayCanvas()
+ if not valid(canvas) then return end
+ local pc = E.PC()
+ if not cachedWL_Crosshair then pcall(function() cachedWL_Crosshair = import('WidgetLayoutLibrary') end) end
+ local wl = cachedWL_Crosshair
+ local size = (pc and wl and wl.GetViewportSize) and wl.GetViewportSize(pc) or nil
+ local scale = 1
+ if pc and wl and wl.GetViewportScale then
+  local okSc, scVal = pcall(wl.GetViewportScale, pc)
+  if okSc then scale = tonumber(scVal) or 1 end
+ end
+ if scale <= 0 then scale = 1 end
+ local cw, ch = (size and size.X and size.X / scale) or 1920, (size and size.Y and size.Y / scale) or 1080
+ if not valid(root) or _hkState.fxParent ~= canvas then
+  if valid(root) then pcall(function() root:RemoveFromParent() end) end
+  root = widget('CanvasPanel', canvas, 0, 0, cw, ch)
+  _hkState.fxRoot = root; _hkState.fxParent = canvas
+  _hkState.fxBars = {}
+  local cEdge = makeLC(0.76, 0.22, 1.0, 0.5)
+  local cTick = makeLC(0.90, 0.48, 1.0, 0.95)
+  for i = 1, 4 do
+   local b = widget('Border', root, 0, 0, 8, 8)
+   if cEdge then b:SetBrushColor(cEdge) end
+   b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   _hkState.fxBars[i] = b
+  end
+  for i = 5, 8 do
+   local b = widget('Border', root, 0, 0, 12, 2)
+   if cTick then b:SetBrushColor(cTick) end
+   b:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+   _hkState.fxBars[i] = b
+  end
+ end
+ local t = elapsed / dur
+ local easeOut = (1.0 - t) * (1.0 - t)
+ local edgeA = 0.46 * easeOut
+ local tickA = 0.95 * easeOut
+ local spread = 10.0 + 26.0 * (1.0 - (1.0 - t) * (1.0 - t))
+ local cEdge = makeLC(0.76, 0.22, 1.0, edgeA)
+ local cTick = makeLC(0.90, 0.48, 1.0, tickA)
+ local cx, cy = cw * 0.5, ch * 0.5
+ local bars = _hkState.fxBars
+ pcall(function()
+  root.Slot:SetPosition(V2(0, 0)); root.Slot:SetSize(V2(cw, ch)); root.Slot:SetZOrder(9380)
+  root:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
+  local eCoords = {{0,0,cw,7},{0,ch-7,cw,7},{0,0,7,ch},{cw-7,0,7,ch}}
+  for i = 1, 4 do
+   local b = bars[i]
+   if valid(b) then
+    if cEdge then b:SetBrushColor(cEdge) end
+    b.Slot:SetPosition(V2(eCoords[i][1], eCoords[i][2])); b.Slot:SetSize(V2(eCoords[i][3], eCoords[i][4]))
+   end
+  end
+  local tCoords = {{cx-spread-12,cy-1,12,2},{cx+spread,cy-1,12,2},{cx-1,cy-spread-12,2,12},{cx-1,cy+spread,2,12}}
+  for i = 5, 8 do
+   local b = bars[i]
+   if valid(b) then
+    if cTick then b:SetBrushColor(cTick) end
+    b.Slot:SetPosition(V2(tCoords[i-4][1], tCoords[i-4][2])); b.Slot:SetSize(V2(tCoords[i-4][3], tCoords[i-4][4]))
+   end
+  end
+ end)
+end
+
+function E.HitKillTick()
+ if not (S.HitKillSounds or S.PurpleKillEffect) then
+  if _hkState.fxActive then _hkState.fxActive = false; hkUpdateKillFx() end
+  return
+ end
+ local now = os.clock()
+ local gotHit, gotKill = false, false
+ local pc = E.PC()
+ local me = nil
+ pcall(function() me = GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter() end)
+ if valid(me) then
+  local firing = (me.bIsWeaponFiring == true) or (me.WeaponManagerComponent and me.WeaponManagerComponent.bIsWeaponFiring == true)
+  if firing then _hkState.lastFireClock = now end
+ end
+ local ps = pc and pc.PlayerState
+ if valid(ps) then
+  local curK = tonumber(ps.Kills or ps.KillNum or ps.KillsNum)
+  local curD = tonumber(ps.TotalDamage or ps.Damage)
+  if curK then
+   if _hkState.lastKills ~= nil and curK > _hkState.lastKills then gotKill = true end
+   _hkState.lastKills = curK
+  end
+  if curD then
+   if _hkState.lastDmg ~= nil and curD > _hkState.lastDmg + 0.5 then gotHit = true end
+   _hkState.lastDmg = curD
+  end
+ end
+ if g_vipserver_ShotESP and g_vipserver_ShotESP.Enemies and ESPShared and ESPShared.GetFrameRecord then
+  local recentlyFired = (now - _hkState.lastFireClock) <= 0.45
+  for _, item in ipairs(g_vipserver_ShotESP.Enemies) do
+   local c = item and item.Character
+   if c then
+    local rec = ESPShared.GetFrameRecord(c)
+    if rec then
+     local prev = _hkState.enemyHP[c]
+     local curHP = tonumber(rec.Health)
+     if prev and prev.hp and curHP then
+      if curHP < prev.hp - 0.5 and recentlyFired then gotHit = true end
+      if prev.alive and rec.Alive == false and recentlyFired then gotKill = true end
+     end
+     _hkState.enemyHP[c] = { hp = curHP, alive = rec.Alive == true }
+    end
+   end
+  end
+ end
+ if gotKill then
+  if S.HitKillSounds then hkPlaySoftSound(true) end
+  if S.PurpleKillEffect then hkTriggerKillFx() end
+ elseif gotHit then
+  if S.HitKillSounds then hkPlaySoftSound(false) end
+ end
+ if _hkState.fxActive or valid(_hkState.fxRoot) then hkUpdateKillFx() end
+end
+
 local cachedTicker_NF = nil
 local function checked_NF(stage,fn,...)
  local yes,why=pcall(fn,...);if not yes then N.LastError=stage..': '..tostring(why)end
@@ -13421,8 +13979,11 @@ local function step()
  if _G.Aye641NewFeatures~=N then return end
  checked_NF('Графика',E.OptimizationTick)
  if S.FPSPingHUD and type(_G.Aye641TickFPSHUD)=='function' then checked_NF('FPSHUD',_G.Aye641TickFPSHUD) end
- if S.SmallCrosshair or S.PurpleCrosshair or S.PurpleVignette or E._chAnyShown then
+ if S.SmallCrosshair or S.PurpleCrosshair or S.PurpleVignette or S.PurpleAtmosphere or E._chAnyShown then
   checked_NF('Прицел',E.CrosshairTick)
+ end
+ if S.HitKillSounds or S.PurpleKillEffect or _hkState.fxActive then
+  checked_NF('ЗвукЭффект',E.HitKillTick)
  end
  if S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.BlackSky or S.NoTrees or next(savedActors) then
   checked_NF('Окружение',N.SceneTick)
@@ -13434,7 +13995,7 @@ local function step()
  elseif next(originals) then
   checked_NF('Восстановление',E.RestoreWeapons)
  end
- local anyActive = S.Unlock165FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.PurpleCrosshair or S.PurpleVignette or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
+ local anyActive = S.Unlock165FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.PurpleCrosshair or S.PurpleVignette or S.HitKillSounds or S.PurpleKillEffect or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
  if not cachedTicker_NF then
   local okT, modT = pcall(require, 'common.time_ticker')
   if okT and modT then cachedTicker_NF = modT end
@@ -13551,8 +14112,9 @@ _G.Aye641TintRadiationActor = function(actor)
   local pVec = FV and FV(0.65, 0.12, 1.0) or nil
   local comps = nil
   pcall(function()
-   local acCls = import('ActorComponent')
-   if actor.K2_GetComponentsByClass and acCls then comps = actor:K2_GetComponentsByClass(acCls) end
+   local acCls = import('ActorComponent') or (UClass and UClass.Load and UClass.Load('/Script/Engine.ActorComponent'))
+   if actor.K2_GetComponentsByClass and acCls then comps = actor:K2_GetComponentsByClass(acCls)
+   elseif actor.GetComponentsByClass and acCls then comps = actor:GetComponentsByClass(acCls) end
   end)
   local list = comps and each(comps) or {}
   local root = field(actor, 'RootComponent')
@@ -13571,6 +14133,12 @@ _G.Aye641TintRadiationActor = function(actor)
       c:SetColorParameter('Color', purple)
       c:SetColorParameter('TintColor', purple)
       c:SetColorParameter('ParticleColor', purple)
+      c:SetColorParameter('SmokeColor', purple)
+      c:SetColorParameter('GlowColor', purple)
+     end
+     if c.SetVariableLinearColor then
+      c:SetVariableLinearColor('Color', purple)
+      c:SetVariableLinearColor('TintColor', purple)
      end
      if pVec and c.SetVectorParameterValueOnMaterials then
       c:SetVectorParameterValueOnMaterials('Color', pVec)
@@ -14373,7 +14941,7 @@ pcall(function()
   applyExtras(ex.NewFeatures, _G.Aye641NewFeatures)
   if type(ex.ESPExtras) == "table" then
    _G.g_vipserver_ESPOptions = _G.g_vipserver_ESPOptions or {}
-   for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
+   for _, k in ipairs({"Name", "Line", "Box", "Health", "Distance", "Skeleton", "GroinHighlight", "Counter", "ESPv2", "LootBox", "HideBots", "GrenadeWarning"}) do
     if ex.ESPExtras[k] ~= nil then _G.g_vipserver_ESPOptions[k] = (ex.ESPExtras[k] == true) end
    end
    if type(ex.ESPExtras.CounterOpacity) == "number" then
