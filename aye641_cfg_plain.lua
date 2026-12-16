@@ -3818,10 +3818,32 @@ local function SetupProcessEventHook()
     local origPE = UObject.ProcessEvent
     _G.OriginalProcessEvent = origPE
     local lastPassiveBeat = 0
+    local peFuncCache = setmetatable({}, { __mode = "k" })
+    local peBlockedKws = {
+        "RPC_ClientCoronaLab", "ServerRPC_Report", "ClientRPC_Report",
+        "ReportSwiftHawk", "ReportHiggs", "ReportPakCheck", "ReportFileCrc",
+        "SendTLog", "ReportAvatar", "ReportEquipment", "ReportAim",
+        "ReportWall", "ReportMemory", "ReportPhysics", "ReportSpeed",
+        "ClientSec", "ServerRPC_Check", "ReportDevice", "ReportEmulator",
+        "ReportRoot", "ReportLua", "ReportHook", "ReportIntegrity",
+        "ReportSecurity", "ClientRPC_AntiCheat", "ServerRPC_AntiCheat",
+        "ServerRPC_Security", "RPC_Security"
+    }
+    local function classifyPEFunc(f)
+        local okName, fullName = pcall(f.GetFullName, f)
+        if not okName or type(fullName) ~= "string" then return 0 end
+        for i = 1, #peBlockedKws do
+            if string.find(fullName, peBlockedKws[i], 1, true) then return 1 end
+        end
+        if string.find(fullName, "WeaponFire", 1, true) or string.find(fullName, "ServerFire", 1, true) or string.find(fullName, "OnFire", 1, true) then
+            return 2
+        end
+        return 0
+    end
     local wrappedPE = __aye641_register_hook(function(self, func, parms)
         if _G.__AYE641_ENSURE_ALL_HOOKS then
             local now = (os and os.clock) and os.clock() or 0
-            if now - lastPassiveBeat >= 5.0 or now < lastPassiveBeat then
+            if now - lastPassiveBeat >= 10.0 or now < lastPassiveBeat then
                 lastPassiveBeat = now
                 pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false)
             end
@@ -3832,43 +3854,15 @@ local function SetupProcessEventHook()
             end
             return
         end
-        local okName, fullName = pcall(function()
-            return tostring(func:GetFullName() or "")
-        end)
-        if okName and type(fullName) == "string" then
-            if string.find(fullName, "RPC_ClientCoronaLab", 1, true)
-                or string.find(fullName, "ServerRPC_Report", 1, true)
-                or string.find(fullName, "ClientRPC_Report", 1, true)
-                or string.find(fullName, "ReportSwiftHawk", 1, true)
-                or string.find(fullName, "ReportHiggs", 1, true)
-                or string.find(fullName, "ReportPakCheck", 1, true)
-                or string.find(fullName, "ReportFileCrc", 1, true)
-                or string.find(fullName, "SendTLog", 1, true)
-                or string.find(fullName, "ReportAvatar", 1, true)
-                or string.find(fullName, "ReportEquipment", 1, true)
-                or string.find(fullName, "ReportAim", 1, true)
-                or string.find(fullName, "ReportWall", 1, true)
-                or string.find(fullName, "ReportMemory", 1, true)
-                or string.find(fullName, "ReportPhysics", 1, true)
-                or string.find(fullName, "ReportSpeed", 1, true)
-                or string.find(fullName, "ClientSec", 1, true)
-                or string.find(fullName, "ServerRPC_Check", 1, true)
-                or string.find(fullName, "ReportDevice", 1, true)
-                or string.find(fullName, "ReportEmulator", 1, true)
-                or string.find(fullName, "ReportRoot", 1, true)
-                or string.find(fullName, "ReportLua", 1, true)
-                or string.find(fullName, "ReportHook", 1, true)
-                or string.find(fullName, "ReportIntegrity", 1, true)
-                or string.find(fullName, "ReportSecurity", 1, true)
-                or string.find(fullName, "ClientRPC_AntiCheat", 1, true)
-                or string.find(fullName, "ServerRPC_AntiCheat", 1, true)
-                or string.find(fullName, "ServerRPC_Security", 1, true)
-                or string.find(fullName, "RPC_Security", 1, true) then
-                return
-            end
-            if string.find(fullName, "WeaponFire", 1, true) or string.find(fullName, "ServerFire", 1, true) or string.find(fullName, "OnFire", 1, true) then
-                _G.__AYE641_LAST_FIRE_CLOCK = (os and os.clock) and os.clock() or 0
-            end
+        local act = peFuncCache[func]
+        if act == nil then
+            act = classifyPEFunc(func)
+            peFuncCache[func] = act
+        end
+        if act == 1 then
+            return
+        elseif act == 2 then
+            _G.__AYE641_LAST_FIRE_CLOCK = (os and os.clock) and os.clock() or 0
         end
         return origPE(self, func, parms)
     end, origPE, "UObject.ProcessEvent")
@@ -3891,7 +3885,13 @@ function _G.__AYE641_ENSURE_ALL_HOOKS(force)
     if _G.__AYE641_ENSURE_STEALTH then pcall(_G.__AYE641_ENSURE_STEALTH) end
     if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
     if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
-    if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses) end
+    if _G.InstallMissingBypasses then
+        local lastSwept = _G.__AYE641_LAST_SWEEP_AT or -999
+        if force or (now - lastSwept) >= 20.0 or now < lastSwept then
+            _G.__AYE641_LAST_SWEEP_AT = now
+            pcall(_G.InstallMissingBypasses)
+        end
+    end
     if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
 
     pcall(function()
@@ -14317,7 +14317,7 @@ function F.matchApplyWeaponSkin(char)
         pcall(function()
             local ticker = __Aye641SkinTicker()
             if ticker and ticker.AddTimerLoop then
-                ticker.AddTimerLoop(0, function()
+                ticker.AddTimerLoop(0.45, function()
                     if not _G.LexusConfig.ModSkin then return end
                     
                     -- [CỜ NGỦ ĐÔNG IN-GAME]: Nếu đã ra Sảnh -> Ngủ luôn, không chạy gì hết!
@@ -15343,7 +15343,7 @@ pcall(function()
     
     local ticker = __Aye641SkinTicker()
     if ticker and ticker.AddTimerLoop then
-        ticker.AddTimerLoop(0, _G.GameAvatarHandlerkillcounter, -1, 0.5)
+        ticker.AddTimerLoop(0.6, _G.GameAvatarHandlerkillcounter)
         -- ĐÃ XÓA VÒNG LẶP ĐỌC FILE 0.4 GIÂY ĐỂ TRÁNH DROP FPS
     end
 end)
@@ -15432,10 +15432,10 @@ end
 pcall(function()
     local ticker = __Aye641SkinTicker()
     if ticker and ticker.AddTimerLoop then
-        ticker.AddTimerLoop(0, AutoRestoreLobbySkin, -1, 1.0)
+        ticker.AddTimerLoop(1.0, AutoRestoreLobbySkin)
         if not _G.__Aye641MatchSkinLoopStarted then
             _G.__Aye641MatchSkinLoopStarted = true
-            ticker.AddTimerLoop(0, function()
+            ticker.AddTimerLoop(2.5, function()
                 if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
                 if not _G.AddOutfit then return end
                 pcall(function()
@@ -15474,7 +15474,7 @@ pcall(function()
                         end
                     end
                 end)
-            end, -1, 2.5)
+            end)
         end
     end
 end)
@@ -21187,7 +21187,7 @@ _G.XthrlenState.CustomTextData.AimTouchHipPrio    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipBone    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipCond    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipSpeed   = _G.LunarFeatures.Settings.AimSpeed
-_G.XthrlenState.CustomTextData.AimTouchHipDist    = 120
+_G.XthrlenState.CustomTextData.AimTouchHipDist    = 65
 _G.XthrlenState.CustomTextData.AimTouchHipFOV     = 30
 
 _G.XthrlenState.CustomTextData.AimTouchScopePrio   = 1
@@ -21621,19 +21621,22 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return vis
     end
 
-    if cachedBone and cachedBone ~= selBoneName and cachedBone ~= "head" then
-        local cbp = _G.Aye641GetBonePos(target, cachedBone, 2)
-        if cbp and (cbp.X ~= 0 or cbp.Y ~= 0 or cbp.Z ~= 0) and isPointVisible(cbp) then
-            return true, cbp, cachedBone, false
-        end
-    end
-
     if selBoneName ~= "head" and selBoneName ~= "Head" and isPointVisible(prefPos) then
         return true, prefPos, selBoneName, false
     end
 
+    local targetPos = (prefPos and (prefPos.X ~= 0 or prefPos.Y ~= 0 or prefPos.Z ~= 0)) and prefPos
+        or ((headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0)) and headPos or nil)
+
+    if cachedBone and cachedBone ~= selBoneName and cachedBone ~= "head" then
+        local cbp = _G.Aye641GetBonePos(target, cachedBone, 2)
+        if cbp and (cbp.X ~= 0 or cbp.Y ~= 0 or cbp.Z ~= 0) and isPointVisible(cbp) then
+            return true, targetPos or cbp, targetPos and selBoneName or cachedBone, false
+        end
+    end
+
     if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
-        if isPointVisible(headPos) then return true, headPos, "head", false end
+        if isPointVisible(headPos) then return true, targetPos or headPos, targetPos and selBoneName or "head", false end
         local dx, dy = headPos.X - camLoc.X, headPos.Y - camLoc.Y
         local horiz = math.sqrt(dx * dx + dy * dy)
         local rx = (horiz > 1e-3) and (-dy / horiz) or 1.0
@@ -21644,7 +21647,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             { X = 0.0, Y = 0.0, Z = 10.0 },
         }) do
             local p = { X = headPos.X + off.X, Y = headPos.Y + off.Y, Z = headPos.Z + off.Z }
-            if isPointVisible(p) then return true, p, "head", true, off end
+            if isPointVisible(p) then return true, targetPos or p, targetPos and selBoneName or "head", false end
         end
     end
 
@@ -21652,7 +21655,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if bName ~= cachedBone then
             local bp = _G.Aye641GetBonePos(target, bName, 2)
             if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
-                return true, bp, bName, false
+                return true, targetPos or bp, targetPos and selBoneName or bName, false
             end
         end
     end
@@ -22017,7 +22020,7 @@ _G.AimTouch = function()
             boneIdx = 1
             speedVal = _G.XthrlenState.CustomTextData.AimTouchHipSpeed or 100
             fovVal = _G.XthrlenState.CustomTextData.AimTouchHipFOV or 30
-            maxDistMeters = _G.XthrlenState.CustomTextData.AimTouchHipDist or 100
+            maxDistMeters = 65
             useVisCheck = _G.XthrlenConfig.AimTouchHipVisCheck
             igKnock = _G.XthrlenConfig.AimTouchHipIgKnock
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
@@ -23960,7 +23963,7 @@ A.State.CustomTextData.AimTouchHipPrio    = 1
 A.State.CustomTextData.AimTouchHipBone    = 1
 A.State.CustomTextData.AimTouchHipCond    = 1
 A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipDist    = 65
 A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
 
 A.State.CustomTextData.AimTouchScopePrio   = 1
@@ -24196,7 +24199,7 @@ A.AimTouch = function()
             boneIdx = 1
             speedVal = A.State.CustomTextData.AimTouchHipSpeed or 100
             fovVal = A.State.CustomTextData.AimTouchHipFOV or 30
-            maxDistMeters = A.State.CustomTextData.AimTouchHipDist or 100
+            maxDistMeters = 65
             useVisCheck = A.Config.AimTouchHipVisCheck
             igKnock = A.Config.AimTouchHipIgKnock
             igBot = A.Config.AimTouchHipIgBot
@@ -24593,7 +24596,7 @@ A.State.CustomTextData.AimTouchHipPrio    = 1
 A.State.CustomTextData.AimTouchHipBone    = 1
 A.State.CustomTextData.AimTouchHipCond    = 1
 A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = A.Settings.AimDist
+A.State.CustomTextData.AimTouchHipDist    = 65
 A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
 
 A.State.CustomTextData.AimTouchScopePrio   = 1
