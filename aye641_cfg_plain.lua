@@ -897,6 +897,8 @@ function R.Stop()
  parent.__AYE641_KICK_MATCH_CHECK=nil
  parent.__AYE641_ENSURE_ALL_HOOKS=nil
  parent.ProcessEventHooked=nil
+ parent.__AYE641_STEALTH_ACTIVE=nil
+ env.__AYE641_STEALTH_ACTIVE=nil
 end
 local source=[==========[
 --[[
@@ -911,6 +913,36 @@ local source=[==========[
 ================================================================================
 ]]
 local function Aye641PayloadMain()
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+_G.__AYE641_HOOK_ORIG = _G.__AYE641_HOOK_ORIG or setmetatable({}, { __mode = "k" })
+_G.__AYE641_REQUIRE_HOOKS = _G.__AYE641_REQUIRE_HOOKS or {}
+local __aye641_register_hook = _G.__AYE641_REGISTER_HOOK or function(wrapper, orig, tag)
+    if type(wrapper) ~= "function" then return wrapper end
+    _G.__AYE641_HOOKED_FNS[wrapper] = true
+    if type(orig) == "function" then
+        _G.__AYE641_HOOK_ORIG[wrapper] = orig
+        if not _G.__AYE641_ORIG_STR[wrapper] then
+            local rawTs = _G.__AYE641_RAW_TOSTRING or tostring
+            local ok, s = pcall(rawTs, orig)
+            if ok and type(s) == "string" then
+                _G.__AYE641_ORIG_STR[wrapper] = s
+            end
+        end
+    end
+    return wrapper
+end
+_G.__AYE641_REGISTER_HOOK = __aye641_register_hook
+local __aye641_register_require_hook = _G.__AYE641_REGISTER_REQUIRE_HOOK or function(modName, cb)
+    if type(modName) ~= "string" or type(cb) ~= "function" then return end
+    local list = _G.__AYE641_REQUIRE_HOOKS[modName]
+    if not list then
+        list = {}
+        _G.__AYE641_REQUIRE_HOOKS[modName] = list
+    end
+    list[#list + 1] = cb
+end
+_G.__AYE641_REGISTER_REQUIRE_HOOK = __aye641_register_require_hook
 ENetRole = import("ENetRole")
 EPawnState = import("EPawnState")
 ESpecialMovementType = import("ESpecialMovementType")
@@ -3061,13 +3093,14 @@ local function InstallGokubaAkmodBypass()
         local gok = getLoadedOrGlobal("GameLua.Mod.BaseMod.Client.Security.Gokuba", "GokubaLogic")
         if type(gok) ~= "table" then return false end
         if akHookedFns[gok.ForwardFeature] then return true end
+        local origForward = type(gok.ForwardFeature) == "function" and gok.ForwardFeature or nil
         gok.ForwardFeature = markHooked(function(self, ...)
             if not isBypassActive() then return end
             local nu = _G.NetUtil
             if type(nu) == "table" and type(nu.SendPkg) == "function" then
                 pcall(nu.SendPkg, "battle_client_sync_allstar_auth_check_result_req", 1, 0, 2, 3, 4, 5)
             end
-        end)
+        end, origForward, "Gokuba.ForwardFeature")
         return true
     end
 
@@ -3168,12 +3201,19 @@ local function InstallGokubaAkmodBypass()
                 local concealed = __aye641_register_hook(function(fn, what)
                     local target = (type(fn) == "number") and (fn + 1) or fn
                     local res = origGetinfo(target, what)
-                    if type(fn) == "function" and akHookedFns[fn] and type(res) == "table" then
-                        res.source = "=[C]"
-                        res.short_src = "[C]"
-                        res.what = "C"
-                        res.linedefined = -1
-                        res.lastlinedefined = -1
+                    if type(res) == "table" then
+                        local hitFn = (type(fn) == "function" and akHookedFns[fn] and fn)
+                            or (type(res.func) == "function" and akHookedFns[res.func] and res.func)
+                        if hitFn then
+                            res.source = "=[C]"
+                            res.short_src = "[C]"
+                            res.what = "C"
+                            res.linedefined = -1
+                            res.lastlinedefined = -1
+                            if res.func == hitFn and _G.__AYE641_HOOK_ORIG and _G.__AYE641_HOOK_ORIG[hitFn] then
+                                res.func = _G.__AYE641_HOOK_ORIG[hitFn]
+                            end
+                        end
                     end
                     return res
                 end, origGetinfo, "debug.getinfo")
@@ -3283,7 +3323,7 @@ local function InstallGokubaAkmodBypass()
                     }
                 end
                 return f, err
-            end)
+            end, origOpen, "io.open.procmaps")
             io.open = procOpenWrapper
             if pg then pg.__AYE641_PROC_MAPS_OPEN_HOOKED = true end
             if type(__Aye641TrackRuntimeHook) == "function" then
