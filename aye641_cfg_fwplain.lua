@@ -5908,13 +5908,13 @@ end
 if (tonumber(_G.g_vipserver_VIPShotESP.DistanceFontSize) or 0) < 20 then
     _G.g_vipserver_VIPShotESP.DistanceFontSize = 20
 end
--- Upgrade ESP intervals and widget build budget to eliminate micro-stutters.
-if (_G.g_vipserver_VIPShotESP.PerformanceRevision or 0) < 2 then
-    _G.g_vipserver_VIPShotESP.UpdateInterval = 0.038
-    _G.g_vipserver_VIPShotESP.ScanInterval = 0.65
-    _G.g_vipserver_VIPShotESP.TransformInterval = 1.2
-    _G.g_vipserver_VIPShotESP.WidgetBuildBudget = 24
-    _G.g_vipserver_VIPShotESP.PerformanceRevision = 2
+-- Upgrade ESP intervals to 60Hz with optimized scan/transform/build budget.
+if (_G.g_vipserver_VIPShotESP.PerformanceRevision or 0) < 3 then
+    _G.g_vipserver_VIPShotESP.UpdateInterval = 1.0 / 60.0
+    _G.g_vipserver_VIPShotESP.ScanInterval = 0.25
+    _G.g_vipserver_VIPShotESP.TransformInterval = 0.60
+    _G.g_vipserver_VIPShotESP.WidgetBuildBudget = 48
+    _G.g_vipserver_VIPShotESP.PerformanceRevision = 3
 end
 _G.VIPShotESP = _G.g_vipserver_VIPShotESP
 
@@ -7403,6 +7403,12 @@ local function g_vipserver_ESPResetWidgets()
     g_vipserver_ShotESP.BuildStage = {}
     g_vipserver_ShotESP.BoneNameCache = {}
     for _,data in pairs(g_vipserver_ShotESP.Decorations) do g_vipserver_ESPDestroyWidgetData(data) end
+    if g_vipserver_ShotESP.AimWarningBanner then
+        g_vipserver_ESPDestroyWidgetData({ Widget = g_vipserver_ShotESP.AimWarningBanner })
+        g_vipserver_ShotESP.AimWarningBanner = nil
+        g_vipserver_ShotESP.AimWarningSlot = nil
+        g_vipserver_ShotESP.AimWarningVisible = false
+    end
     g_vipserver_ShotESP.Decorations = {}
     if ChetanCounter and ChetanCounter.Purge then ChetanCounter.Purge() end
     pcall(GrenadeResetWidgets)
@@ -8006,7 +8012,12 @@ local function g_vipserver_ESPCreateDecorationRoot(poolKind)
             pooled.Widget:SetRenderScale(g_vipserver_ESPV2(1.0,1.0))
             pooled.Widget:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
         end)
-        if ok then pooled.Visible=true;return pooled end
+        if ok then
+            pooled.Visible=true
+            if pooled.Groups and pooled.Groups.Health then pooled.Groups.Health.Filled = nil end
+            pooled.LastHealthDirty = true
+            return pooled
+        end
         pcall(function() pooled.Widget:RemoveFromParent() end)
     end
     local root=nil
@@ -8161,13 +8172,14 @@ local function g_vipserver_ESPUpdateDecoration(key,character,head,feet,opt,stage
     if health and opt.Health then
         local filled=math.ceil(g_vipserver_ESPHealthRatio(character)*8-.001)
         local prev=health.Filled
-        if prev~=filled or healthTypeChanged then
+        if prev~=filled or healthTypeChanged or (data.LastHealthDirty == true) then
             local okAll=true
             if healthTypeChanged or type(prev)~="number" or prev<0 then
                 for i=1,8 do
                     local w=health[i+1] and health[i+1].Widget
                     if w then
                         local ok=pcall(w.SetBrushColor, w, i<=filled and theme.Main or theme.Empty)
+                        if w.InvalidateLayoutAndVolatility then pcall(w.InvalidateLayoutAndVolatility, w) end
                         if not ok then okAll=false end
                     end
                 end
@@ -8178,12 +8190,13 @@ local function g_vipserver_ESPUpdateDecoration(key,character,head,feet,opt,stage
                         local w=health[i+1] and health[i+1].Widget
                         if w then
                             local ok=pcall(w.SetBrushColor, w, i<=filled and theme.Main or theme.Empty)
+                            if w.InvalidateLayoutAndVolatility then pcall(w.InvalidateLayoutAndVolatility, w) end
                             if not ok then okAll=false end
                         end
                     end
                 end
             end
-            if okAll then health.Filled=filled end
+            if okAll then health.Filled=filled; data.LastHealthDirty=false end
         end
     end
     local footer=data.Groups.Footer
@@ -8604,6 +8617,12 @@ local function g_vipserver_ESPUpdateNameTag(key, character, headScreen, footScre
         if data.LastDistance ~= shownDistance then
             data.DistanceText:SetText(shownDistance)
             data.LastDistance = shownDistance
+            if data.DistanceText.InvalidateLayoutAndVolatility then
+                pcall(data.DistanceText.InvalidateLayoutAndVolatility, data.DistanceText)
+            end
+            if data.DistanceSlot and data.DistPosVec then
+                pcall(data.DistanceSlot.SetPosition, data.DistanceSlot, data.DistPosVec)
+            end
         end
         if nameVisibilityChanged then
             data.Text:SetWidgetVisibility(showName and UEnums.ESlateVisibility.HitTestInvisible or UEnums.ESlateVisibility.Collapsed)
@@ -9805,6 +9824,62 @@ local function g_vipserver_ESPUpdate()
         pcall(LootBoxUpdate, pc, me, myLoc, canvas, now)
     end
 
+    do
+        local aimingAtMe = false
+        local myWarnPos = (_G.Aye641GetBonePos and _G.Aye641GetBonePos(me, "head", 1))
+            or (myLoc and { X = myLoc.X, Y = myLoc.Y, Z = myLoc.Z + 55.0 })
+        if myWarnPos and _G.Aye641EnemyAimMetrics and g_vipserver_ShotESP.Enemies then
+            for _, item in ipairs(g_vipserver_ShotESP.Enemies) do
+                local c = item and item.Character
+                if c and (tonumber(item.Distance) or 999) <= 350.0 then
+                    local rec = ESPShared.GetFrameRecord(c)
+                    if rec and rec.Alive and not ESPShared.Events.IsKnocked(c, rec) then
+                        local toward, _, angDeg = _G.Aye641EnemyAimMetrics(c, myWarnPos)
+                        if toward and angDeg <= 5.0 then
+                            aimingAtMe = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        local banner = g_vipserver_ShotESP.AimWarningBanner
+        if aimingAtMe then
+            if not g_vipserver_ESPValid(banner) and g_vipserver_ESPValid(canvas) then
+                pcall(function()
+                    local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
+                    if not g_vipserver_ESPValid(txt) then return end
+                    local slot = canvas:AddChildToCanvas(txt)
+                    if not slot then txt:RemoveFromParent(); return end
+                    slot:SetAutoSize(true)
+                    slot:SetAlignment(g_vipserver_ESPV2(0.5, 0.5))
+                    slot:SetZOrder(96)
+                    g_vipserver_ESPSetFont(txt, 18)
+                    g_vipserver_ESPSetTextColor(txt, g_vipserver_ESPColor(1.0, 0.16, 0.16, 1.0))
+                    pcall(txt.SetText, txt, "ENEMY IS AIMING AT YOU")
+                    pcall(_aye_set_vis, txt, UEnums.ESlateVisibility.Collapsed)
+                    g_vipserver_ShotESP.AimWarningBanner = txt
+                    g_vipserver_ShotESP.AimWarningSlot = slot
+                    g_vipserver_ShotESP.AimWarningVisible = false
+                    banner = txt
+                end)
+            end
+            if g_vipserver_ESPValid(banner) then
+                if g_vipserver_ShotESP.AimWarningSlot then
+                    pcall(g_vipserver_ShotESP.AimWarningSlot.SetPosition, g_vipserver_ShotESP.AimWarningSlot, g_vipserver_ESPV2(originCenter.X, 150.0))
+                end
+                if not g_vipserver_ShotESP.AimWarningVisible then
+                    pcall(_aye_set_vis, banner, UEnums.ESlateVisibility.HitTestInvisible)
+                    if banner.InvalidateLayoutAndVolatility then pcall(banner.InvalidateLayoutAndVolatility, banner) end
+                    g_vipserver_ShotESP.AimWarningVisible = true
+                end
+            end
+        elseif g_vipserver_ShotESP.AimWarningVisible and g_vipserver_ESPValid(banner) then
+            pcall(_aye_set_vis, banner, UEnums.ESlateVisibility.Collapsed)
+            g_vipserver_ShotESP.AimWarningVisible = false
+        end
+    end
+
     local detailedEnabled=opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton
     if not detailedEnabled then
         for key in pairs(active) do active[key]=nil end
@@ -9814,7 +9889,8 @@ local function g_vipserver_ESPUpdate()
 
     for key in pairs(active) do active[key]=nil end
     local configuredMax=math.floor(ESPShared.SafeNumber(_G.g_vipserver_VIPShotESP.MaxRendered,14,1,64))
-    if isFiringNow and #g_vipserver_ShotESP.Enemies > 1 then
+    if isFiringNow and #g_vipserver_ShotESP.Enemies > 1 and (now - (g_vipserver_ShotESP.LastSortClock or 0)) >= 0.12 then
+        g_vipserver_ShotESP.LastSortClock = now
         table.sort(g_vipserver_ShotESP.Enemies, function(a, b)
             return (a.Distance or 999999) < (b.Distance or 999999)
         end)
@@ -10302,20 +10378,48 @@ do
     pcall(function() tools=require("GameLua.Mod.BaseMod.Common.UI.InGameUITools") end)
     local function valid(v) return v and g_vipserver_ESPValid(v) end
     local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
+    _G.Aye641IsADS = function(player, pc, camManager)
+        local ads = false
+        pcall(function()
+            if player then
+                if player.bIsGunADS == true or player.bIsGunADS == 1
+                   or player.bIsWeaponAiming == true or player.bIsScope == true then
+                    ads = true; return
+                end
+                if type(player.IsGunADS) == "function" and player:IsGunADS() then
+                    ads = true; return
+                end
+                local wmc = player.WeaponManagerComponent
+                if wmc then
+                    if wmc.bIsGunADS == true or wmc.bIsWeaponAiming == true then ads = true; return end
+                    local cw = wmc.CurrentWeaponReplicated
+                    if cw and (cw.bIsGunADS == true or cw.bIsScope == true) then ads = true; return end
+                end
+            end
+            local cm = camManager
+            if not cm and pc then
+                local okG, gs = pcall(import, "GameplayStatics")
+                if okG and gs and gs.GetPlayerCameraManager then cm = gs.GetPlayerCameraManager(pc, 0) end
+            end
+            if cm and type(cm.GetFOVAngle) == "function" then
+                local fovAng = tonumber(cm:GetFOVAngle())
+                if fovAng and fovAng > 1.0 and fovAng < 72.0 then
+                    ads = true; return
+                end
+            end
+        end)
+        return ads
+    end
     function F.CircleDiameter(key)
         local v3 = _G.Aye641AimV3 and _G.Aye641AimV3.Settings
         local v3Active = v3 and (v3.AimEnabled or v3.AimShotgun or v3.AimSniperScope)
         if key ~= "magic" and v3Active then
             local fovVal = tonumber(v3.AimFOV)
             if finite(fovVal) and fovVal > 0 then
-                local isADS = false
-                pcall(function()
-                    local pc = F.PC and F.PC()
-                    local player = pc and (pc.K2_GetPawn and pc:K2_GetPawn() or pc.Pawn)
-                    if player then
-                        isADS = (player.bIsGunADS == true) or (player.bIsWeaponAiming == true) or (player.bIsScope == true)
-                    end
-                end)
+                local pc = F.PC and F.PC()
+                local player = (type(g_vipserver_ESPGetLocalCharacter) == "function" and g_vipserver_ESPGetLocalCharacter())
+                    or (pc and (pc.K2_GetPawn and pc:K2_GetPawn() or pc.Pawn))
+                local isADS = _G.Aye641IsADS(player, pc)
                 local scopeMult = (isADS and tonumber(v3.ScopeFOVMult)) or 1
                 if not finite(scopeMult) or scopeMult < 1 then scopeMult = 1 end
                 if scopeMult > 4 then scopeMult = 4 end
@@ -11617,7 +11721,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         return v
     end
 
-    -- Bounded peek origins using target-aligned lateral vectors so ADS/FPP/TPP leaning behind cover never flips backwards
+    -- Bounded peek origins using camera Roll lean detection + target-aligned lateral vectors
     local eyeOrigins = { toVec(camLoc) }
     pcall(function()
         local refAim = headPos or prefPos
@@ -11629,6 +11733,21 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                 crx, cry = -tdy / thor, tdx / thor
             end
         end
+        local leanDir = 0
+        pcall(function()
+            local gs = AimGameplayStatics or import("GameplayStatics")
+            local cm = gs and gs.GetPlayerCameraManager and gs.GetPlayerCameraManager(pc, 0)
+            if cm and type(cm.GetCameraRotation) == "function" then
+                local rot = cm:GetCameraRotation()
+                local roll = rot and tonumber(rot.Roll)
+                if roll and roll == roll and math.abs(roll) < 1e6 then
+                    while roll > 180 do roll = roll - 360 end
+                    while roll < -180 do roll = roll + 360 end
+                    if roll > 2.5 then leanDir = 1
+                    elseif roll < -2.5 then leanDir = -1 end
+                end
+            end
+        end)
         if player and type(player.GetPawnViewLocation) == "function" then
             local okV, pv = pcall(player.GetPawnViewLocation, player)
             if okV and pv and (pv.X ~= 0 or pv.Y ~= 0 or pv.Z ~= 0) then
@@ -11642,14 +11761,24 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if not pHead or (pHead.X == 0 and pHead.Y == 0 and pHead.Z == 0) then
             pHead = _G.Aye641GetBonePos(player, "Head", 1)
         end
+        local eyeHead = nil
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
-            local eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
+            eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
             eyeOrigins[#eyeOrigins + 1] = toVec(eyeHead)
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 40.0, Y = eyeHead.Y + cry * 40.0, Z = eyeHead.Z })
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 40.0, Y = eyeHead.Y - cry * 40.0, Z = eyeHead.Z })
         end
-        eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 35.0, Y = camLoc.Y + cry * 35.0, Z = camLoc.Z })
-        eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X - crx * 35.0, Y = camLoc.Y - cry * 35.0, Z = camLoc.Z })
+        if leanDir ~= 0 then
+            local s = leanDir
+            if eyeHead then
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 45.0 * s, Y = eyeHead.Y + cry * 45.0 * s, Z = eyeHead.Z })
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 85.0 * s, Y = eyeHead.Y + cry * 85.0 * s, Z = eyeHead.Z })
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 45.0 * s, Y = eyeHead.Y - cry * 45.0 * s, Z = eyeHead.Z })
+            end
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 45.0 * s, Y = camLoc.Y + cry * 45.0 * s, Z = camLoc.Z })
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 85.0 * s, Y = camLoc.Y + cry * 85.0 * s, Z = camLoc.Z })
+        elseif eyeHead then
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 22.0, Y = eyeHead.Y + cry * 22.0, Z = eyeHead.Z })
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 22.0, Y = eyeHead.Y - cry * 22.0, Z = eyeHead.Z })
+        end
         local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
         if not w and player and type(player.GetCurrentShootWeapon) == "function" then
             w = player:GetCurrentShootWeapon()
@@ -11755,6 +11884,65 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
     end
 
     return false, nil
+end
+
+
+_G.Aye641EnemyAimMetrics = function(enemy, myPos)
+    if not enemy or not myPos then return false, 9999.0, 180.0 end
+    local eOrigin = (_G.Aye641GetBonePos and _G.Aye641GetBonePos(enemy, "head", 1)) or nil
+    if not eOrigin or (eOrigin.X == 0 and eOrigin.Y == 0 and eOrigin.Z == 0) then
+        pcall(function()
+            if type(enemy.K2_GetActorLocation) == "function" then
+                local l = enemy:K2_GetActorLocation()
+                if l then eOrigin = { X = l.X, Y = l.Y, Z = l.Z + 55.0 } end
+            end
+        end)
+    end
+    if not eOrigin then return false, 9999.0, 180.0 end
+    local pitch, yaw = nil, nil
+    pcall(function()
+        local rot = nil
+        if type(enemy.GetBaseAimRotation) == "function" then rot = enemy:GetBaseAimRotation() end
+        if (not rot or rot.Pitch == nil) and type(enemy.GetViewRotation) == "function" then rot = enemy:GetViewRotation() end
+        if (not rot or rot.Pitch == nil) and type(enemy.K2_GetActorRotation) == "function" then rot = enemy:K2_GetActorRotation() end
+        if rot then
+            pitch = tonumber(rot.Pitch)
+            yaw = tonumber(rot.Yaw)
+        end
+    end)
+    if not pitch or not yaw or pitch ~= pitch or yaw ~= yaw or math.abs(pitch) > 1e6 or math.abs(yaw) > 1e6 then
+        return false, 9999.0, 180.0
+    end
+    local rad = math.pi / 180.0
+    local cp, sp = math.cos(pitch * rad), math.sin(pitch * rad)
+    local cy, sy = math.cos(yaw * rad), math.sin(yaw * rad)
+    local fx, fy, fz = cp * cy, cp * sy, sp
+    local dx, dy, dz = myPos.X - eOrigin.X, myPos.Y - eOrigin.Y, myPos.Z - eOrigin.Z
+    local distSq = dx * dx + dy * dy + dz * dz
+    if distSq < 1.0 then return true, 0.0, 0.0 end
+    local distCm = math.sqrt(distSq)
+    local proj = dx * fx + dy * fy + dz * fz
+    if proj <= 0.0 then return false, 9999.0, 180.0 end
+    local perpSq = math.max(0.0, distSq - proj * proj)
+    local missMeters = math.sqrt(perpSq) / 100.0
+    local cosA = math.max(-1.0, math.min(1.0, proj / distCm))
+    local angleDeg = math.acos(cosA) * (180.0 / math.pi)
+    local lookingToward = (angleDeg <= 30.0 or missMeters <= 15.0)
+    return lookingToward, missMeters, angleDeg
+end
+
+_G.Aye641ComputePriorityScore = function(enemy, myPos, distScreen)
+    local ds = tonumber(distScreen) or 999999.0
+    local lookingToward, missMeters, _ = _G.Aye641EnemyAimMetrics(enemy, myPos)
+    if lookingToward and missMeters <= 6.0 then
+        -- Priority 1: enemy aiming best at us (within 6m deviation)
+        return missMeters * 1000.0 + ds * 0.01
+    elseif lookingToward then
+        -- Priority 2: enemy looking toward our general area, closest to our crosshair
+        return 100000.0 + ds
+    end
+    -- Priority 3: closest to our crosshair
+    return 1000000.0 + ds
 end
 
 _G.Aye641AnyBoneInFOV = function(pc, target, centerX, centerY, fovRadius, FVector2D)
@@ -12080,9 +12268,8 @@ _G.AimTouch = function()
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
-        local scopeMult = (isADS == true and _G.Aye641AimV3 and _G.Aye641AimV3.Settings and tonumber(_G.Aye641AimV3.Settings.ScopeFOVMult)) or 1
-        if scopeMult < 1 or scopeMult > 4 then scopeMult = 1 end
-        local FOV_RADIUS = _G.LunarFeatures.CircleRadiusPixels(pc,"aim") * scopeMult
+        isADS = (_G.Aye641IsADS and _G.Aye641IsADS(player, pc, camManager)) or (isADS == true)
+        local FOV_RADIUS = _G.LunarFeatures.CircleRadiusPixels(pc,"aim")
         
         local bestTarget = nil
         local bestVisPos = nil
@@ -12171,9 +12358,12 @@ _G.AimTouch = function()
             end
             
             local currentScore = distScreen
-            if prioMode == 2 then currentScore = player:GetDistanceTo(target)
+            if prioMode == 1 and _G.Aye641ComputePriorityScore then
+                local myAimPos = (_G.Aye641GetBonePos and _G.Aye641GetBonePos(player, "head", 1)) or camLoc
+                currentScore = _G.Aye641ComputePriorityScore(target, myAimPos, distScreen)
+            elseif prioMode == 2 then currentScore = player:GetDistanceTo(target)
             elseif prioMode == 3 then currentScore = target.Health or 100
-            elseif prioMode == 4 then 
+            elseif prioMode == 4 then
                 local hp = target.Health or 100
                 local maxhp = target.HealthMax or 100
                 if maxhp <= 0 then maxhp = 100 end
@@ -12894,7 +13084,13 @@ local options={
   {'fx.MaxCPUParticlesPerEmitter',50,1000},{'fx.MaxNiagaraCPUParticlesPerEmitter',40,1000},{'fx.Niagara.QualityLevel',0,2},
   {'fx.ParticleCollisionInCar',0,1},{'a.parachute.wind',0,1},
   {'r.DecalCullDistanceScale',0.25,1.0},{'r.DecalLifetimeScale',0.25,1.0},
-  -- Safe Threading
+  -- Mobile LOD, View Distance, Streaming & Threading
+  {'r.ViewDistanceScale',0.60,1.0},{'r.SkeletalMeshLODBias',1,0},{'r.StaticMeshLODDistanceScale',1.5,1.0},
+  {'r.MipMapLODBias',1,0},{'r.MaterialQualityLevel',0,1},{'r.DetailMode',0,2},
+  {'r.Mobile.EnableMovableSpotLights',0,1},{'r.Mobile.AllowMovableDirectionalLights',0,1},
+  {'r.AmbientOcclusionRadiusScale',0,1},{'r.Streaming.LimitPoolSizeToVRAM',1,0},
+  {'fx.MaxNiagaraGPUParticlesSpawnPerFrame',40,500},{'grass.DensityScale',0.25,1.0},
+  {'r.FinishCurrentFrame',0,0},{'r.OneFrameThreadLag',1,1},
   {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
@@ -13061,7 +13257,7 @@ function E.OptimizationTick()
   end
  end
  if S.BoostFPS and (nowOpt >= nextBoostAssert or (nextBoostAssert - nowOpt) > 8.0) then
-  nextBoostAssert = nowOpt + 4.0
+  nextBoostAssert = nowOpt + 8.0
   local kLib = getKSL(); local okK = (kLib ~= nil)
   for _,command in ipairs(options.BoostFPS) do
    local cName, cVal = command[1], command[2]
@@ -13805,6 +14001,7 @@ A.AimTouch = function()
         
         local centerX = viewportSize.X * 0.5
         local centerY = viewportSize.Y * 0.5
+        isADS = (_G.Aye641IsADS and _G.Aye641IsADS(player, pc, camManager)) or (isADS == true)
         local scopeMult = (isADS == true and tonumber(aimSettings.ScopeFOVMult)) or 1
         if scopeMult < 1 or scopeMult > 4 then scopeMult = 1 end
         local FOV_RADIUS = (fovVal / 100.0) * (viewportSize.X / 2.0) * scopeMult
@@ -13935,9 +14132,12 @@ A.AimTouch = function()
             end
             
             local currentScore = distScreen
-            if prioMode == 2 then currentScore = player:GetDistanceTo(target)
+            if prioMode == 1 and _G.Aye641ComputePriorityScore then
+                local myAimPos = (_G.Aye641GetBonePos and _G.Aye641GetBonePos(player, "head", 1)) or camLoc
+                currentScore = _G.Aye641ComputePriorityScore(target, myAimPos, distScreen)
+            elseif prioMode == 2 then currentScore = player:GetDistanceTo(target)
             elseif prioMode == 3 then currentScore = target.Health or 100
-            elseif prioMode == 4 then 
+            elseif prioMode == 4 then
                 local hp = target.Health or 100
                 local maxhp = target.HealthMax or 100
                 if maxhp <= 0 then maxhp = 100 end

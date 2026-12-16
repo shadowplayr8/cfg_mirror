@@ -11743,8 +11743,8 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                 if roll and roll == roll and math.abs(roll) < 1e6 then
                     while roll > 180 do roll = roll - 360 end
                     while roll < -180 do roll = roll + 360 end
-                    if roll > 2.5 then leanDir = 1
-                    elseif roll < -2.5 then leanDir = -1 end
+                    if roll > 1.0 then leanDir = 1
+                    elseif roll < -1.0 then leanDir = -1 end
                 end
             end
         end)
@@ -11765,6 +11765,14 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if pHead and (pHead.X ~= 0 or pHead.Y ~= 0 or pHead.Z ~= 0) then
             eyeHead = { X = pHead.X, Y = pHead.Y, Z = pHead.Z + 6.0 }
             eyeOrigins[#eyeOrigins + 1] = toVec(eyeHead)
+            if leanDir == 0 and player and type(player.K2_GetActorLocation) == "function" then
+                local okL, aLoc = pcall(player.K2_GetActorLocation, player)
+                if okL and aLoc then
+                    local lat = (pHead.X - aLoc.X) * crx + (pHead.Y - aLoc.Y) * cry
+                    if lat > 10.0 then leanDir = 1
+                    elseif lat < -10.0 then leanDir = -1 end
+                end
+            end
         end
         if leanDir ~= 0 then
             local s = leanDir
@@ -11775,9 +11783,13 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
             end
             eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 45.0 * s, Y = camLoc.Y + cry * 45.0 * s, Z = camLoc.Z })
             eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 85.0 * s, Y = camLoc.Y + cry * 85.0 * s, Z = camLoc.Z })
-        elseif eyeHead then
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 22.0, Y = eyeHead.Y + cry * 22.0, Z = eyeHead.Z })
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 22.0, Y = eyeHead.Y - cry * 22.0, Z = eyeHead.Z })
+        else
+            if eyeHead then
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 45.0, Y = eyeHead.Y + cry * 45.0, Z = eyeHead.Z })
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 45.0, Y = eyeHead.Y - cry * 45.0, Z = eyeHead.Z })
+            end
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 45.0, Y = camLoc.Y + cry * 45.0, Z = camLoc.Z })
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X - crx * 45.0, Y = camLoc.Y - cry * 45.0, Z = camLoc.Z })
         end
         local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
         if not w and player and type(player.GetCurrentShootWeapon) == "function" then
@@ -14623,25 +14635,73 @@ do
         return changed
     end
 
-    local function setAttachedMeshesVis(player, keywords, visible)
+    local function applyMeshHide(compObj, visible)
+        if not compObj or not (slua and slua.isValid and slua.isValid(compObj)) then return end
+        if type(compObj.SetVisibility) == "function" then pcall(compObj.SetVisibility, compObj, visible, true) end
+        if type(compObj.SetHiddenInGame) == "function" then pcall(compObj.SetHiddenInGame, compObj, not visible, true) end
+        if type(compObj.SetRenderInMainPass) == "function" then pcall(compObj.SetRenderInMainPass, compObj, visible) end
+    end
+
+    local function matchGearName(str, keywords)
+        if type(str) ~= "string" or str == "" then return false end
+        local low = str:lower()
+        for _, kw in ipairs(keywords) do
+            if low:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
+    local function setAttachedMeshesVis(player, comp, slotIds, keywords, visible)
         pcall(function()
-            local mesh = player.Mesh
-            if not mesh or not slua.isValid(mesh) or type(mesh.GetChildrenComponents) ~= "function" then return end
-            local children = mesh:GetChildrenComponents(true)
-            if not children then return end
-            local n = type(children.Num) == "function" and children:Num() or #children
-            for i = 1, math.min(tonumber(n) or 0, 128) do
-                local c = children[i] or (type(children.Get) == "function" and children:Get(i - 1))
-                if c and slua.isValid(c) then
-                    local sock = tostring(c.AttachSocketName or ""):lower()
-                    local nm = tostring(c.GetName and c:GetName() or ""):lower()
-                    local match = false
-                    for _, kw in ipairs(keywords) do
-                        if sock:find(kw, 1, true) or nm:find(kw, 1, true) then match = true; break end
+            if comp and type(comp.GetMeshCompBySlot) == "function" then
+                for _, sl in ipairs(slotIds) do
+                    if sl ~= nil then
+                        local okS, sm = pcall(comp.GetMeshCompBySlot, comp, sl)
+                        if okS and sm then applyMeshHide(sm, visible) end
                     end
-                    if match then
-                        if type(c.SetVisibility) == "function" then c:SetVisibility(visible, true) end
-                        if type(c.SetHiddenInGame) == "function" then c:SetHiddenInGame(not visible, true) end
+                end
+                for sl = 0, 24 do
+                    local okS, sm = pcall(comp.GetMeshCompBySlot, comp, sl)
+                    if okS and sm and slua.isValid(sm) then
+                        local nm = (type(sm.GetName) == "function" and sm:GetName()) or ""
+                        local sk = tostring(sm.AttachSocketName or "")
+                        local skMesh = (sm.SkeletalMesh and type(sm.SkeletalMesh.GetName) == "function" and sm.SkeletalMesh:GetName()) or ""
+                        if matchGearName(nm, keywords) or matchGearName(sk, keywords) or matchGearName(skMesh, keywords) then
+                            applyMeshHide(sm, visible)
+                        end
+                    end
+                end
+            end
+            local mesh = player.Mesh
+            if mesh and slua.isValid(mesh) and type(mesh.GetChildrenComponents) == "function" then
+                local children = mesh:GetChildrenComponents(true)
+                if children then
+                    local n = type(children.Num) == "function" and children:Num() or #children
+                    for i = 1, math.min(tonumber(n) or 0, 160) do
+                        local c = children[i] or (type(children.Get) == "function" and children:Get(i - 1))
+                        if c and slua.isValid(c) then
+                            local sock = tostring(c.AttachSocketName or "")
+                            local nm = (type(c.GetName) == "function" and c:GetName()) or ""
+                            local skMesh = (c.SkeletalMesh and type(c.SkeletalMesh.GetName) == "function" and c.SkeletalMesh:GetName()) or ""
+                            if matchGearName(sock, keywords) or matchGearName(nm, keywords) or matchGearName(skMesh, keywords) then
+                                applyMeshHide(c, visible)
+                            end
+                        end
+                    end
+                end
+            end
+            if type(player.GetAttachedActors) == "function" then
+                local okA, att = pcall(player.GetAttachedActors, player)
+                if okA and att then
+                    local cnt = type(att.Num) == "function" and att:Num() or #att
+                    for ai = 1, math.min(tonumber(cnt) or 0, 32) do
+                        local act = (type(att.Get) == "function" and att:Get(ai - 1)) or att[ai]
+                        if act and slua.isValid(act) then
+                            local anm = (type(act.GetName) == "function" and act:GetName()) or ""
+                            if matchGearName(anm, keywords) and type(act.SetActorHiddenInGame) == "function" then
+                                pcall(act.SetActorHiddenInGame, act, not visible)
+                            end
+                        end
                     end
                 end
             end
@@ -14662,43 +14722,46 @@ do
             if not player or not slua or not slua.isValid or not slua.isValid(player) then return end
             local comp = getAvatarComp(player)
             local okEnum, EAvatarSlotType = pcall(import, "EAvatarSlotType")
+            if (not okEnum or not EAvatarSlotType) and UEnums and UEnums.EAvatarSlotType then
+                EAvatarSlotType = UEnums.EAvatarSlotType
+            end
             local slotTbl = _G.CustSlotType or (_G.AddOutfit and _G.AddOutfit.CUST_SLOT)
 
-            local helmetEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_HelmetEquipemtSlot) or (slotTbl and slotTbl.HelmetEquipemtSlot) or 9
-            local bagEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackpackEquipemtSlot) or (slotTbl and slotTbl.BackpackEquipemtSlot) or 8
-            local pendantEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_BackPack_PendantSlot) or (slotTbl and slotTbl.BackPack_PendantSlot) or 17
-            local armorEnum = (okEnum and EAvatarSlotType and EAvatarSlotType.EAvatarSlotType_ArmorEquipemtSlot) or (slotTbl and slotTbl.ArmorEquipemtSlot) or 10
+            local helmetEnum = (EAvatarSlotType and (EAvatarSlotType.EAvatarSlotType_HelmetEquipemtSlot or EAvatarSlotType.HelmetEquipemtSlot)) or (slotTbl and slotTbl.HelmetEquipemtSlot) or 9
+            local bagEnum = (EAvatarSlotType and (EAvatarSlotType.EAvatarSlotType_BackpackEquipemtSlot or EAvatarSlotType.BackpackEquipemtSlot)) or (slotTbl and slotTbl.BackpackEquipemtSlot) or 8
+            local pendantEnum = (EAvatarSlotType and (EAvatarSlotType.EAvatarSlotType_BackPack_PendantSlot or EAvatarSlotType.BackPack_PendantSlot)) or (slotTbl and slotTbl.BackPack_PendantSlot) or 17
+            local armorEnum = (EAvatarSlotType and (EAvatarSlotType.EAvatarSlotType_ArmorEquipemtSlot or EAvatarSlotType.ArmorEquipemtSlot)) or (slotTbl and slotTbl.ArmorEquipemtSlot) or 10
 
             local anySyncChanged = false
             if hideH then
                 if comp and applySlotSyncHide(comp, helmetEnum, true) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"helmet", "headgear"}, false)
+                setAttachedMeshesVis(player, comp, {helmetEnum}, {"helmet", "headgear", "cap", "helm"}, false)
                 wasHidden.helmet = true
             elseif wasHidden.helmet then
                 if comp and applySlotSyncHide(comp, helmetEnum, false) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"helmet", "headgear"}, true)
+                setAttachedMeshesVis(player, comp, {helmetEnum}, {"helmet", "headgear", "cap", "helm"}, true)
                 wasHidden.helmet = false
             end
 
             if hideB then
                 if comp and applySlotSyncHide(comp, bagEnum, true) then anySyncChanged = true end
                 if comp and applySlotSyncHide(comp, pendantEnum, true) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"backpack", "bag", "pendant"}, false)
+                setAttachedMeshesVis(player, comp, {bagEnum, pendantEnum}, {"backpack", "bag", "pendant", "rucksack"}, false)
                 wasHidden.backpack = true
             elseif wasHidden.backpack then
                 if comp and applySlotSyncHide(comp, bagEnum, false) then anySyncChanged = true end
                 if comp and applySlotSyncHide(comp, pendantEnum, false) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"backpack", "bag", "pendant"}, true)
+                setAttachedMeshesVis(player, comp, {bagEnum, pendantEnum}, {"backpack", "bag", "pendant", "rucksack"}, true)
                 wasHidden.backpack = false
             end
 
             if hideA then
                 if comp and applySlotSyncHide(comp, armorEnum, true) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"armor", "vest", "bodyarmor"}, false)
+                setAttachedMeshesVis(player, comp, {armorEnum}, {"armor", "vest", "bodyarmor", "kevlar", "chest"}, false)
                 wasHidden.armor = true
             elseif wasHidden.armor then
                 if comp and applySlotSyncHide(comp, armorEnum, false) then anySyncChanged = true end
-                setAttachedMeshesVis(player, {"armor", "vest", "bodyarmor"}, true)
+                setAttachedMeshesVis(player, comp, {armorEnum}, {"armor", "vest", "bodyarmor", "kevlar", "chest"}, true)
                 wasHidden.armor = false
             end
 
@@ -14735,9 +14798,7 @@ do
 
     local function gearLoop()
         if _G.__Aye641GearLoopToken ~= gearLoop then return end
-        if type(_G.__Aye641MatchActive) ~= "function" or _G.__Aye641MatchActive() then
-            pcall(_G.Aye641GearHideTick)
-        end
+        pcall(_G.Aye641GearHideTick)
         local cfg = _G.LexusConfig
         local anyOn = cfg and (cfg.HideHelmet == true or cfg.HideBackpack == true or cfg.HideArmor == true)
         if not _G.__Aye641GearTicker then
