@@ -3270,14 +3270,12 @@ local function InstallGokubaAkmodBypass()
                     local out = (type(msg) == "number") and origTb(lvl) or origTb(msg, lvl)
                     if type(out) == "string" then
                         local lines = {}
-                        for ln in out:gmatch("[^
-]+") do
+                        for ln in out:gmatch("[^\n]+") do
                             if not ln:find("aye641", 1, true) then
                                 lines[#lines + 1] = ln
                             end
                         end
-                        return table.concat(lines, "
-")
+                        return table.concat(lines, "\n")
                     end
                     return out
                 end, origTb, "debug.traceback")
@@ -13403,7 +13401,7 @@ function E.CrosshairTick()
    atmosLayer.Slot:SetSize(V2(fullW + padX * 2, fullH + padY * 2))
    atmosLayer.Slot:SetZOrder(5)
    atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-  end
+  end)
  elseif valid(atmosLayer) then
   pcall(function() atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
  end
