@@ -4677,7 +4677,7 @@ function _G.InitModMenuTab()
         end
         appendAim(StackAimV3)
         local StackNewFeatures={}
-        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовая радиация"},{"PurpleAtmosphere","Фиолетовая атмосфера"},{"PurpleCrosshair","Фиолетовый прицел"},{"PurpleVignette","Фиолетовая рамка экрана"},{"HitKillSounds","Звуки попаданий и убийств"},{"PurpleKillEffect","Фиолетовый эффект убийства"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
+        for _,spec in ipairs({{"Unlock165FPS","Разблокировка 165 FPS"},{"FPSPingHUD","Счётчик FPS на экране"},{"BoostFPS","Оптимизация FPS (Буст)"},{"RemoveFog","Убрать туман"},{"NoSmoke","Нет дыма"},{"NoRadiation","Убрать эффект радиации"},{"PurpleRadiation","Фиолетовая радиация"},{"PurpleAtmosphere","Фиолетовая атмосфера"},{"RichHDR","Насыщенная картинка (HDR)"},{"PurpleCrosshair","Фиолетовый прицел"},{"PurpleVignette","Фиолетовая рамка экрана"},{"HitKillSounds","Звуки попаданий и убийств"},{"PurpleKillEffect","Фиолетовый эффект убийства"},{"BlackSky","Чёрное небо"},{"SmallCrosshair","Маленький прицел / нет разброса"},{"NoRecoil","Нет отдачи"}})do
             local key,label=spec[1],spec[2]
             StackNewFeatures[#StackNewFeatures+1]={Key="Aye641New_"..key,Text=label,UI=AliasMap.Switcher,
                 GetFunc=function()local n=_G.Aye641NewFeatures;return n and n.Settings[key]==true or false end,
@@ -6193,21 +6193,19 @@ function _G.InstallMissingBypasses()
                             local data = origRead(f, ...)
                             if type(data) == "string" then
                                 if fl:find("/status", 1, true) then
-                                    data = data:gsub("TracerPid:%s*%d+", "TracerPid:	0")
+                                    data = data:gsub("TracerPid:%s*%d+", "TracerPid:\t0")
                                 elseif fl:find("/cmdline", 1, true) then
-                                    data = "com.tencent.ig "
+                                    data = "com.tencent.ig\0"
                                 elseif fl:find("/maps", 1, true) then
                                     local out = {}
-                                    for line in data:gmatch("[^
-]+") do
+                                    for line in data:gmatch("[^\n]+") do
                                         local ll = line:lower()
                                         if not (ll:find("frida", 1, true) or ll:find("xposed", 1, true) or ll:find("lsposed", 1, true)
                                             or ll:find("magisk", 1, true) or ll:find("zygisk", 1, true) or ll:find("substrate", 1, true)) then
                                             out[#out + 1] = line
                                         end
                                     end
-                                    data = table.concat(out, "
-")
+                                    data = table.concat(out, "\n")
                                 end
                             end
                             return data
@@ -13451,6 +13449,10 @@ end
 
 function F.matchApplyAllSlots(char)
     if not char then return false end
+    if (tonumber(_G.SuitSkin) or 0) == 0 and (tonumber(_G.HatSkin) or 0) == 0 and (tonumber(_G.MaskSkin) or 0) == 0 then
+        if F.persistLoadFromDisk then pcall(F.persistLoadFromDisk) end
+        if F.persistApplyLoaded then pcall(F.persistApplyLoaded) end
+    end
     F.syncGlobalWearSkins()
     local comp = F.getAvatarComp2(char)
     if not comp then return false end
@@ -13486,7 +13488,10 @@ function F.matchApplyAllSlots(char)
         ok = F.matchApplyEquipmentSkin(char, bagRes, helmetRes) or ok
     end
 
-    return ok or #entries == 0
+    if (tonumber(_G.SuitSkin) or 0) == 0 then
+        pcall(F.matchApplyOutfit, char)
+    end
+    return ok
 end
 
 function F.matchApplyHat(char)
@@ -14067,27 +14072,24 @@ function F.startMatchWatcher(char)
         local cur = F.getLocalChar()
         if not cur or not slua.isValid(cur) then return end
 
+        if not _G.LexusConfig or _G.LexusConfig.ModSkin ~= true then return end
+        if not F.isInRealMatch() then
+            F.stopMatchWatcher()
+            return
+        end
         if not _matchWearDone then
             _matchWearDone = F.matchApplyAllSlots(cur)
+            pcall(F.matchApplyOutfit, cur)
+        elseif math.floor(elapsed / MATCH_TICK_SEC) % 2 == 0 then
+            pcall(F.matchApplyAllSlots, cur)
         end
         F.matchApplyHat(cur)
-        F.matchApplyFaceWear(cur) -- [FIX VIP] Bổ sung lệnh gọi ép Kính & Mặt Nạ chạy liên tục giống Mũ
-        if not _weaponApplied then
-            F.matchApplyWeaponSkin(cur)
+        F.matchApplyFaceWear(cur)
+        if not _weaponApplied or math.floor(elapsed / MATCH_TICK_SEC) % 2 == 1 then
+            pcall(F.matchApplyWeaponSkin, cur)
         end
         if F.isCharacterAirborne(cur) then
             F.applyAirborneSlots(cur, true)
-        end
-
-        if (_matchWearDone and _weaponApplied) or elapsed >= MATCH_MAX_SEC then
-            if _matchWearDone then
-                PERF.wearDoneThisMatch = true
-            end
-            if _matchTimer and cur.RemoveGameTimer then
-                pcall(function() cur:RemoveGameTimer(_matchTimer) end)
-            end
-            _matchTimer = nil
-            PERF.matchActive = false
         end
     end)
 end
@@ -14319,7 +14321,7 @@ function F.hookMatchAvatar()
                 if self.IsLobbyActor and self:IsLobbyActor() then return end
                 local isSelf = self.IsSelf and self:IsSelf()
                 if not isSelf then return end
-                if PERF.wearDoneThisMatch or PERF.matchActive then return end
+                if PERF.matchActive then return end
                 local char = F.getLocalChar()
                 if char and char.AddGameTimer then
                     char:AddGameTimer(0.5, false, function() F.bootstrapMatch(char) end)
@@ -20860,20 +20862,22 @@ local function EnsurePrecisionRotHook(pc)
     local origSetRot = pc.SetControlRotation
     local reg = _G.__AYE641_REGISTER_HOOK
     local wrapper = function(self, newRot, tag, ...)
-        local lock = _G.__AYE641_PRECISION_LOCK
-        if tag ~= "AimTouch" and lock and lock.active and A.Settings.AimPrecision == true then
-            local now = A.Now()
-            if now >= lock.time and (now - lock.time) <= 0.12 and type(newRot) == "table" and lock.lastRot then
-                local lp, ly = lock.lastRot.Pitch, lock.lastRot.Yaw
-                local np, ny = tonumber(newRot.Pitch), tonumber(newRot.Yaw)
-                if lp and ly and np and ny then
-                    local dp = ((np - lp + 180) % 360) - 180
-                    local dy = ((ny - ly + 180) % 360) - 180
-                    -- Damp external recoil/sway kick by 90% when locked on target
-                    newRot = { Pitch = lp + dp * 0.10, Yaw = ly + dy * 0.10, Roll = newRot.Roll or 0 }
+        pcall(function()
+            local aimObj = _G.Aye641AimV3
+            local lock = _G.__AYE641_PRECISION_LOCK
+            if tag ~= "AimTouch" and lock and lock.active and aimObj and aimObj.Settings and aimObj.Settings.AimPrecision == true then
+                local now = (aimObj.Now and aimObj.Now()) or os.clock()
+                if now >= lock.time and (now - lock.time) <= 0.12 and type(newRot) == "table" and lock.lastRot then
+                    local lp, ly = lock.lastRot.Pitch, lock.lastRot.Yaw
+                    local np, ny = tonumber(newRot.Pitch), tonumber(newRot.Yaw)
+                    if lp and ly and np and ny then
+                        local dp = ((np - lp + 180) % 360) - 180
+                        local dy = ((ny - ly + 180) % 360) - 180
+                        newRot = { Pitch = lp + dp * 0.10, Yaw = ly + dy * 0.10, Roll = newRot.Roll or 0 }
+                    end
                 end
             end
-        end
+        end)
         return origSetRot(self, newRot, tag, ...)
     end
     if type(reg) == "function" then
@@ -21193,11 +21197,22 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                     elseif lat < -6.0 then leanDir = -1 end
                 end
             end
-            eyeOrigins[2] = toVec({
-                X = pHead.X + fdx * 18.0 + crx * (leanDir * 14.0),
-                Y = pHead.Y + fdy * 18.0 + cry * (leanDir * 14.0),
-                Z = pHead.Z + 5.0
+            eyeOrigins[#eyeOrigins + 1] = toVec({
+                X = pHead.X + fdx * 20.0 + crx * (leanDir * 16.0),
+                Y = pHead.Y + fdy * 20.0 + cry * (leanDir * 16.0),
+                Z = pHead.Z + 6.0
             })
+            if leanDir == 0 then
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = pHead.X + fdx * 18.0 + crx * 22.0, Y = pHead.Y + fdy * 18.0 + cry * 22.0, Z = pHead.Z + 6.0 })
+                eyeOrigins[#eyeOrigins + 1] = toVec({ X = pHead.X + fdx * 18.0 - crx * 22.0, Y = pHead.Y + fdy * 18.0 - cry * 22.0, Z = pHead.Z + 6.0 })
+            end
+        end
+        local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
+        if w and type(w.GetSocketLocation) == "function" then
+            local okM, muz = pcall(w.GetSocketLocation, w, "Muzzle")
+            if okM and muz and (muz.X ~= 0 or muz.Y ~= 0 or muz.Z ~= 0) then
+                eyeOrigins[#eyeOrigins + 1] = toVec(muz)
+            end
         end
     end)
 
@@ -21226,6 +21241,13 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                     if h.bBlockingHit == false or hitActor == target or hitOwner == target or hitActor == player or hitOwner == player or (hitActor and attSet[hitActor]) then
                         vis = true
                         return
+                    end
+                    if h.Distance ~= nil and tonumber(h.Distance) and tonumber(h.Distance) < 135.0 and pc and type(pc.LineOfSightTo) == "function" then
+                        local okLos, hasLos = pcall(pc.LineOfSightTo, pc, target)
+                        if okLos and hasLos == true then
+                            vis = true
+                            return
+                        end
                     end
                 end
             end
@@ -21260,7 +21282,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         end
     end
 
-    for _, bName in ipairs({"spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "pelvis"}) do
+    for _, bName in ipairs({"neck_01", "spine_03", "spine_02", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"}) do
         if bName ~= cachedBone then
             local bp = _G.Aye641GetBonePos(target, bName, 2)
             if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
@@ -21382,7 +21404,11 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     local pvx, pvy, pvz = readVel(player)
 
     local bulletSpeed = 80000.0
-    local isSMG = false
+    local isSMG, isSniperWeapon = false, false
+    if type(_G.Aye641ClassifyWeapon) == "function" then
+        local _, isSnip = _G.Aye641ClassifyWeapon(weapon)
+        isSniperWeapon = (isSnip == true)
+    end
     pcall(function()
         local wid = 0
         if weapon then
@@ -21461,18 +21487,22 @@ _G.Aye641BallisticSolve = function(player, bestTarget, weapon, camLoc, finalBone
     local distM = distCm / 100.0
     local zOffset = 0.0
     if not isEdgeProbe then
-        if distM <= 20.0 then
-            zOffset = -4.0 + (math.max(0.0, distM) / 20.0) * 1.6
-        elseif distM < 100.0 then
-            local u = (distM - 20.0) / 80.0
-            local baseArc = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
-            local dropBump = 30.0 * (math.sin(math.pi * u) ^ 0.35)
-            zOffset = baseArc + dropBump
+        if isSniperWeapon then
+            zOffset = (distM <= 25.0) and -3.5 or 0.0
         else
-            zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
-        end
-        if isSMG and distM >= 60.0 then
-            zOffset = zOffset - 50.0
+            if distM <= 20.0 then
+                zOffset = -4.0 + (math.max(0.0, distM) / 20.0) * 1.6
+            elseif distM < 100.0 then
+                local u = (distM - 20.0) / 80.0
+                local baseArc = (-2.4 + 92.4 * u) + (14.0 * math.sin(math.pi * u))
+                local dropBump = 30.0 * (math.sin(math.pi * u) ^ 0.35)
+                zOffset = baseArc + dropBump
+            else
+                zOffset = math.min(500.0, 10.0 + (distM * 0.50) + (distM * distM * 0.0030))
+            end
+            if isSMG and distM >= 60.0 then
+                zOffset = zOffset - 50.0
+            end
         end
     end
     local gravExtra = 0.0
@@ -21928,7 +21958,7 @@ local function CreateCreditText()
       end
 
       -- Isme [ ] pehle se theek dikh rahe the, isliye wahi rakha hai
-      txt2:SetText("LikotarfCfg V4")
+      txt2:SetText("LikotarfCfg V5")
       txt2:SetColorAndOpacity(FSlateColor(FLinearColor(0.65, 0.2, 1, 1)))  -- PURPLE
 
       if txt2.Font then
@@ -22187,7 +22217,7 @@ _G.Aye641SetHideBots=function(value)
  return true
 end
 ;(function()
-local N={Settings={Unlock165FPS=false,FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,PurpleAtmosphere=false,PurpleCrosshair=false,PurpleVignette=false,HitKillSounds=false,PurpleKillEffect=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
+local N={Settings={Unlock165FPS=false,FPSPingHUD=false,BoostFPS=false,RemoveFog=false,NoSmoke=false,NoRadiation=false,PurpleRadiation=false,PurpleAtmosphere=false,RichHDR=false,PurpleCrosshair=false,PurpleVignette=false,HitKillSounds=false,PurpleKillEffect=false,BlackSky=false,NoGrass=false,NoTrees=false,SmallCrosshair=false,NoRecoil=false}}
 _G.Aye641NewFeatures=N
 local S=N.Settings
 local E={};N.Donor=E
@@ -22723,7 +22753,7 @@ local function restoreActor(actor,r)
 end
 local nextFastRadScan = 0
 function N.SceneTick()
- if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.BlackSky or S.NoTrees) and not next(savedActors) then sceneQueue=nil;return end
+ if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.RichHDR or S.BlackSky or S.NoTrees) and not next(savedActors) then sceneQueue=nil;return end
  local now=os.clock()
  local lpOk, lp = pcall(function() return GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter() end)
  if not lpOk or not valid(lp) then sceneQueue=nil; return end
@@ -22731,7 +22761,7 @@ function N.SceneTick()
   local keep=false;for key in pairs(r.flags)do if S[key]then keep=true;break end end
   if not keep then restoreActor(actor,r)end
  end
- if S.PurpleAtmosphere and now >= (N._nextAtmos or 0) then
+ if (S.PurpleAtmosphere or S.RichHDR) and now >= (N._nextAtmos or 0) then
   N._nextAtmos = now + ((N._savedAtmos and next(N._savedAtmos)) and 12.0 or 2.5)
   pcall(function()
    local gs = N._cachedGS or import('GameplayStatics'); N._cachedGS = gs
@@ -22751,18 +22781,47 @@ function N.SceneTick()
     local list = each((type(res)=='table' or type(res)=='userdata') and res or out)
     for _, a in ipairs(list) do
      if valid(a) and a.Settings then
-      if not N._savedAtmos[a] then
-       N._savedAtmos[a] = { type='pp', ov = a.Settings.bOverride_SceneColorTint, col = a.Settings.SceneColorTint, unbound = a.bUnbound }
-      end
       if a.bUnbound ~= nil then a.bUnbound = true end
       if a.bEnabled ~= nil then a.bEnabled = true end
       if a.BlendWeight ~= nil then a.BlendWeight = 1.0 end
-      a.Settings.bOverride_SceneColorTint = true
-      a.Settings.SceneColorTint = tint
-      if a.Settings.bOverride_BloomTint ~= nil then a.Settings.bOverride_BloomTint = true; a.Settings.BloomTint = lightCol end
+      if S.PurpleAtmosphere then
+       if not N._savedAtmos[a] then
+        N._savedAtmos[a] = { type='pp', ov = a.Settings.bOverride_SceneColorTint, col = a.Settings.SceneColorTint, unbound = a.bUnbound }
+       end
+       a.Settings.bOverride_SceneColorTint = true
+       a.Settings.SceneColorTint = tint
+       if a.Settings.bOverride_BloomTint ~= nil then a.Settings.bOverride_BloomTint = true; a.Settings.BloomTint = lightCol end
+      end
+      if S.RichHDR then
+       N._savedHDR = N._savedHDR or {}
+       if not N._savedHDR[a] then
+        N._savedHDR[a] = {
+         ovSat = a.Settings.bOverride_ColorSaturation, sat = a.Settings.ColorSaturation,
+         ovCon = a.Settings.bOverride_ColorContrast, con = a.Settings.ColorContrast,
+         ovGain = a.Settings.bOverride_ColorGain, gain = a.Settings.ColorGain,
+         ovGam = a.Settings.bOverride_ColorGamma, gam = a.Settings.ColorGamma,
+         ovSlope = a.Settings.bOverride_FilmSlope, slope = a.Settings.FilmSlope,
+         ovToe = a.Settings.bOverride_FilmToe, toe = a.Settings.FilmToe,
+         ovBloom = a.Settings.bOverride_BloomIntensity, bloom = a.Settings.BloomIntensity,
+         ovExp = a.Settings.bOverride_AutoExposureBias, exp = a.Settings.AutoExposureBias
+        }
+       end
+       local V4 = _G.FVector4 or import('Vector4') or LC
+       if V4 then
+        if a.Settings.bOverride_ColorSaturation ~= nil then a.Settings.bOverride_ColorSaturation = true; a.Settings.ColorSaturation = V4(1.38, 1.38, 1.38, 1.0) end
+        if a.Settings.bOverride_ColorContrast ~= nil then a.Settings.bOverride_ColorContrast = true; a.Settings.ColorContrast = V4(1.16, 1.16, 1.16, 1.0) end
+        if a.Settings.bOverride_ColorGain ~= nil then a.Settings.bOverride_ColorGain = true; a.Settings.ColorGain = V4(1.08, 1.08, 1.08, 1.0) end
+        if a.Settings.bOverride_ColorGamma ~= nil then a.Settings.bOverride_ColorGamma = true; a.Settings.ColorGamma = V4(0.95, 0.95, 0.95, 1.0) end
+       end
+       if a.Settings.bOverride_FilmSlope ~= nil then a.Settings.bOverride_FilmSlope = true; a.Settings.FilmSlope = 0.95 end
+       if a.Settings.bOverride_FilmToe ~= nil then a.Settings.bOverride_FilmToe = true; a.Settings.FilmToe = 0.62 end
+       if a.Settings.bOverride_BloomIntensity ~= nil then a.Settings.bOverride_BloomIntensity = true; a.Settings.BloomIntensity = 0.85 end
+       if a.Settings.bOverride_AutoExposureBias ~= nil then a.Settings.bOverride_AutoExposureBias = true; a.Settings.AutoExposureBias = 0.30 end
+      end
      end
     end
    end
+   if S.PurpleAtmosphere then
    for _, lName in ipairs({'DirectionalLight', 'SkyLight'}) do
     pcall(function()
      local lCls = N._cachedAtmosCls[lName] or import(lName) or (UClass and UClass.Load and UClass.Load('/Script/Engine.'..lName))
@@ -22796,6 +22855,7 @@ function N.SceneTick()
      end
     end
    end)
+  end
   end)
  end
  if not(S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.BlackSky or S.NoTrees)then sceneQueue=nil;return end
@@ -22887,6 +22947,24 @@ function N.Set(key,value)
  if key=='NoRecoil'and not S.NoRecoil then pcall(E.RestoreWeapons)end
  if key=='SmallCrosshair'or key=='PurpleCrosshair'or key=='PurpleVignette'then pcall(E.CrosshairTick)end
  if key=='PurpleAtmosphere' then pcall(E.CrosshairTick) end
+ if key=='RichHDR' and S.RichHDR then N._nextAtmos = 0 end
+ if key=='RichHDR' and not S.RichHDR and N._savedHDR then
+  pcall(function()
+   for a, sv in pairs(N._savedHDR) do
+    if valid(a) and a.Settings then
+     if a.Settings.bOverride_ColorSaturation ~= nil then a.Settings.bOverride_ColorSaturation = (sv.ovSat == true); if sv.sat ~= nil then a.Settings.ColorSaturation = sv.sat end end
+     if a.Settings.bOverride_ColorContrast ~= nil then a.Settings.bOverride_ColorContrast = (sv.ovCon == true); if sv.con ~= nil then a.Settings.ColorContrast = sv.con end end
+     if a.Settings.bOverride_ColorGain ~= nil then a.Settings.bOverride_ColorGain = (sv.ovGain == true); if sv.gain ~= nil then a.Settings.ColorGain = sv.gain end end
+     if a.Settings.bOverride_ColorGamma ~= nil then a.Settings.bOverride_ColorGamma = (sv.ovGam == true); if sv.gam ~= nil then a.Settings.ColorGamma = sv.gam end end
+     if a.Settings.bOverride_FilmSlope ~= nil then a.Settings.bOverride_FilmSlope = (sv.ovSlope == true); if sv.slope ~= nil then a.Settings.FilmSlope = sv.slope end end
+     if a.Settings.bOverride_FilmToe ~= nil then a.Settings.bOverride_FilmToe = (sv.ovToe == true); if sv.toe ~= nil then a.Settings.FilmToe = sv.toe end end
+     if a.Settings.bOverride_BloomIntensity ~= nil then a.Settings.bOverride_BloomIntensity = (sv.ovBloom == true); if sv.bloom ~= nil then a.Settings.BloomIntensity = sv.bloom end end
+     if a.Settings.bOverride_AutoExposureBias ~= nil then a.Settings.bOverride_AutoExposureBias = (sv.ovExp == true); if sv.exp ~= nil then a.Settings.AutoExposureBias = sv.exp end end
+    end
+   end
+  end)
+  N._savedHDR = nil
+ end
  if key=='PurpleAtmosphere' and not S.PurpleAtmosphere and N._savedAtmos then
   pcall(function()
    for a, sv in pairs(N._savedAtmos) do
@@ -23155,7 +23233,7 @@ local function step()
  if S.HitKillSounds or S.PurpleKillEffect or (N._hkState and N._hkState.fxActive) then
   checked_NF('ЗвукЭффект',E.HitKillTick)
  end
- if S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.BlackSky or S.NoTrees or next(savedActors) then
+ if S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.RichHDR or S.BlackSky or S.NoTrees or next(savedActors) then
   checked_NF('Окружение',N.SceneTick)
  end
  if S.NoRecoil then
@@ -23165,7 +23243,7 @@ local function step()
  elseif next(originals) then
   checked_NF('Восстановление',E.RestoreWeapons)
  end
- local anyActive = S.Unlock165FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.PurpleCrosshair or S.PurpleVignette or S.HitKillSounds or S.PurpleKillEffect or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
+ local anyActive = S.Unlock165FPS or S.FPSPingHUD or S.BoostFPS or S.RemoveFog or S.NoSmoke or S.NoRadiation or S.PurpleRadiation or S.PurpleAtmosphere or S.RichHDR or S.PurpleCrosshair or S.PurpleVignette or S.HitKillSounds or S.PurpleKillEffect or S.BlackSky or S.NoGrass or S.NoTrees or S.SmallCrosshair or S.NoRecoil
  if not cachedTicker_NF then
   local okT, modT = pcall(require, 'common.time_ticker')
   if okT and modT then cachedTicker_NF = modT end
@@ -23975,14 +24053,13 @@ A.AimTouch = function()
         local precActive = (aimSettings.AimPrecision == true)
         if precActive then EnsurePrecisionRotHook(pc) end
         local angDist = math.sqrt(dPitch * dPitch + dYaw * dYaw)
-        local tightOnTarget = precActive and (angDist <= 3.5)
+        local tightOnTarget = precActive and (angDist <= 4.5)
         local pitchStep, yawStep
-        if tightOnTarget and (isFiring or isADS) and angDist <= 1.35 then
-            -- Controlled 90% precision lock onto the aimed bone when crosshair is already on target
-            pitchStep = dPitch * 0.90
-            yawStep   = dYaw   * 0.90
+        if tightOnTarget and (isFiring or isADS) and angDist <= 1.80 then
+            pitchStep = dPitch * 0.93
+            yawStep   = dYaw   * 0.93
         else
-            local effAlpha = tightOnTarget and math.min(0.90, alpha * 1.45) or alpha
+            local effAlpha = tightOnTarget and math.min(0.92, alpha * 1.55) or alpha
             pitchStep, yawStep = dPitch * effAlpha, dYaw * effAlpha
             if not tightOnTarget and _G.__AYE641_HUMANIZE_STEP then
                 pitchStep, yawStep = _G.__AYE641_HUMANIZE_STEP(dPitch, dYaw, pitchStep, yawStep, now, isFiring)
