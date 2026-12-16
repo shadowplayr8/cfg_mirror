@@ -9820,7 +9820,8 @@ local function g_vipserver_ESPUpdate()
     end
 
     pcall(GrenadeUpdate, pc, me, myLoc, canvas, originCenter.X, now, opt.HideBots == true, isFiringNow)
-    if not isFiringNow then
+    if not isFiringNow and (now - (g_vipserver_ShotESP.LastLootClock or 0)) >= 0.15 then
+        g_vipserver_ShotESP.LastLootClock = now
         pcall(LootBoxUpdate, pc, me, myLoc, canvas, now)
     end
 
@@ -11658,8 +11659,25 @@ _G.Aye641ClassifyWeapon = function(weapon)
     return isShotgun, isSniper, isMortar
 end
 
+local _visKSL, _visHR, _visVec, _visActorCls, _visGS, _visInited = nil, nil, nil, nil, nil, false
+local function _visInit()
+    if _visInited then return end
+    _visInited = true
+    _visKSL = UKismetSystemLibrary
+    if not _visKSL then pcall(function() _visKSL = import("KismetSystemLibrary") end) end
+    _visHR = HitResult or FHitResult
+    if not _visHR then pcall(function() _visHR = import("HitResult") end) end
+    if not _visHR then pcall(function() _visHR = import("FHitResult") end) end
+    _visVec = FVector
+    if not _visVec then pcall(function() _visVec = import("Vector") end) end
+    if not _visVec then pcall(function() _visVec = import("FVector") end) end
+    pcall(function() _visActorCls = UClass and UClass.Load and UClass.Load("/Script/Engine.Actor") or nil end)
+    pcall(function() _visGS = AimGameplayStatics or import("GameplayStatics") end)
+end
+
 _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, boneIdx)
     if not _G.Aye641GetBonePos or not target then return false, nil end
+    _visInit()
     local headPos = _G.Aye641GetBonePos(target, "head", 1)
     if not headPos or (headPos.X == 0 and headPos.Y == 0 and headPos.Z == 0) then
         headPos = _G.Aye641GetBonePos(target, "Head", 1)
@@ -11669,11 +11687,10 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         prefPos = headPos
     end
 
-    local ksl = KismetSystemLibrary
-    local canTrace = (ksl ~= nil and type(ksl.LineTraceSingle) == "function" and type(HitResult) == "function")
-    local world = nil
-    local traceCh = nil
-    local ignoreArr = nil
+    local ksl = _visKSL
+    local hrCtor = _visHR
+    local canTrace = (ksl ~= nil and type(ksl.LineTraceSingle) == "function" and hrCtor ~= nil)
+    local world, traceCh, ignoreArr = nil, 0, nil
 
     if canTrace then
         pcall(function()
@@ -11681,12 +11698,10 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                 or (pc and type(pc.GetWorld) == "function" and pc:GetWorld())
             local ett = UEnums and UEnums.ETraceTypeQuery
             if ett then
-                traceCh = ett.TraceTypeQuery1 or ett.TraceTypeQuery_Visibility or ett.Visibility or ett[1]
+                traceCh = ett.TraceTypeQuery1 or ett.TraceTypeQuery_Visibility or ett.Visibility or ett[1] or 0
             end
-            if not traceCh then traceCh = 0 end
             if slua and type(slua.Array) == "function" and UEnums and UEnums.EPropertyClass then
-                local actorCls = UClass and UClass.Load and UClass.Load("/Script/Engine.Actor") or nil
-                ignoreArr = actorCls and slua.Array(UEnums.EPropertyClass.Object, actorCls) or slua.Array(UEnums.EPropertyClass.Object)
+                ignoreArr = _visActorCls and slua.Array(UEnums.EPropertyClass.Object, _visActorCls) or slua.Array(UEnums.EPropertyClass.Object)
                 local function addWithAttachments(act)
                     if not act then return end
                     ignoreArr:Add(act)
@@ -11694,7 +11709,7 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                         local okA, att = pcall(act.GetAttachedActors, act)
                         if okA and att then
                             local cnt = type(att.Num) == "function" and att:Num() or #att
-                            for ai = 1, math.min(tonumber(cnt) or 0, 16) do
+                            for ai = 1, math.min(tonumber(cnt) or 0, 12) do
                                 local child = (type(att.Get) == "function" and att:Get(ai - 1)) or att[ai]
                                 if child then ignoreArr:Add(child) end
                             end
@@ -11702,11 +11717,9 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
                     end
                 end
                 addWithAttachments(player)
-                if target then
-                    addWithAttachments(target)
-                    local tw = target.WeaponManagerComponent and target.WeaponManagerComponent.CurrentWeaponReplicated
-                    if tw then ignoreArr:Add(tw) end
-                end
+                addWithAttachments(target)
+                local tw = target.WeaponManagerComponent and target.WeaponManagerComponent.CurrentWeaponReplicated
+                if tw then ignoreArr:Add(tw) end
                 local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
                 if w then ignoreArr:Add(w) end
             end
@@ -11714,14 +11727,22 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if not world or not ignoreArr then canTrace = false end
     end
 
+    if not canTrace then
+        local los = false
+        pcall(function()
+            if pc and pc:LineOfSightTo(target) then los = true end
+        end)
+        if los then return true, prefPos or headPos, selBoneName end
+        return false, nil
+    end
+
+    local vecCtor = _visVec
     local function toVec(v)
-        if type(FVector) == "function" then
-            return FVector(v.X, v.Y, v.Z)
-        end
+        if type(vecCtor) == "function" then return vecCtor(v.X, v.Y, v.Z) end
         return v
     end
 
-    -- Bounded peek origins using camera Roll lean detection + target-aligned lateral vectors
+    -- Bounded peek origins (max 4) for 60 FPS even with multiple occluded targets
     local eyeOrigins = { toVec(camLoc) }
     pcall(function()
         local refAim = headPos or prefPos
@@ -11729,32 +11750,18 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         if refAim then
             local tdx, tdy = refAim.X - camLoc.X, refAim.Y - camLoc.Y
             local thor = math.sqrt(tdx * tdx + tdy * tdy)
-            if thor > 1e-3 then
-                crx, cry = -tdy / thor, tdx / thor
-            end
+            if thor > 1e-3 then crx, cry = -tdy / thor, tdx / thor end
         end
         local leanDir = 0
-        pcall(function()
-            local gs = AimGameplayStatics or import("GameplayStatics")
-            local cm = gs and gs.GetPlayerCameraManager and gs.GetPlayerCameraManager(pc, 0)
-            if cm and type(cm.GetCameraRotation) == "function" then
-                local rot = cm:GetCameraRotation()
-                local roll = rot and tonumber(rot.Roll)
-                if roll and roll == roll and math.abs(roll) < 1e6 then
-                    while roll > 180 do roll = roll - 360 end
-                    while roll < -180 do roll = roll + 360 end
-                    if roll > 1.0 then leanDir = 1
-                    elseif roll < -1.0 then leanDir = -1 end
-                end
-            end
-        end)
-        if player and type(player.GetPawnViewLocation) == "function" then
-            local okV, pv = pcall(player.GetPawnViewLocation, player)
-            if okV and pv and (pv.X ~= 0 or pv.Y ~= 0 or pv.Z ~= 0) then
-                local dv = (pv.X - camLoc.X)^2 + (pv.Y - camLoc.Y)^2 + (pv.Z - camLoc.Z)^2
-                if dv > 25.0 then
-                    eyeOrigins[#eyeOrigins + 1] = toVec(pv)
-                end
+        local cm = _visGS and _visGS.GetPlayerCameraManager and _visGS.GetPlayerCameraManager(pc, 0)
+        if cm and type(cm.GetCameraRotation) == "function" then
+            local rot = cm:GetCameraRotation()
+            local roll = rot and tonumber(rot.Roll)
+            if roll and roll == roll and math.abs(roll) < 1e6 then
+                while roll > 180 do roll = roll - 360 end
+                while roll < -180 do roll = roll + 360 end
+                if roll > 1.0 then leanDir = 1
+                elseif roll < -1.0 then leanDir = -1 end
             end
         end
         local pHead = _G.Aye641GetBonePos(player, "head", 1)
@@ -11776,122 +11783,65 @@ _G.Aye641ResolveVisibleBone = function(pc, player, camLoc, target, selBoneName, 
         end
         if leanDir ~= 0 then
             local s = leanDir
-            if eyeHead then
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 45.0 * s, Y = eyeHead.Y + cry * 45.0 * s, Z = eyeHead.Z })
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 85.0 * s, Y = eyeHead.Y + cry * 85.0 * s, Z = eyeHead.Z })
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 45.0 * s, Y = eyeHead.Y - cry * 45.0 * s, Z = eyeHead.Z })
-            end
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 45.0 * s, Y = camLoc.Y + cry * 45.0 * s, Z = camLoc.Z })
+            local base = eyeHead or camLoc
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = base.X + crx * 55.0 * s, Y = base.Y + cry * 55.0 * s, Z = base.Z })
             eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 85.0 * s, Y = camLoc.Y + cry * 85.0 * s, Z = camLoc.Z })
-        else
-            if eyeHead then
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 45.0, Y = eyeHead.Y + cry * 45.0, Z = eyeHead.Z })
-                eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 45.0, Y = eyeHead.Y - cry * 45.0, Z = eyeHead.Z })
-            end
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X + crx * 45.0, Y = camLoc.Y + cry * 45.0, Z = camLoc.Z })
-            eyeOrigins[#eyeOrigins + 1] = toVec({ X = camLoc.X - crx * 45.0, Y = camLoc.Y - cry * 45.0, Z = camLoc.Z })
-        end
-        local w = player and player.WeaponManagerComponent and player.WeaponManagerComponent.CurrentWeaponReplicated
-        if not w and player and type(player.GetCurrentShootWeapon) == "function" then
-            w = player:GetCurrentShootWeapon()
-        end
-        if w and type(w.GetSocketLocation) == "function" then
-            local okS, sp = pcall(w.GetSocketLocation, w, "Muzzle")
-            if okS and sp and (sp.X ~= 0 or sp.Y ~= 0 or sp.Z ~= 0) then
-                eyeOrigins[#eyeOrigins + 1] = toVec(sp)
-            end
+        elseif eyeHead then
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X + crx * 35.0, Y = eyeHead.Y + cry * 35.0, Z = eyeHead.Z })
+            eyeOrigins[#eyeOrigins + 1] = toVec({ X = eyeHead.X - crx * 35.0, Y = eyeHead.Y - cry * 35.0, Z = eyeHead.Z })
         end
     end)
 
-    local sharedHit = canTrace and HitResult() or nil
+    local okH, sharedHit = pcall(hrCtor)
+    if not okH or not sharedHit then return false, nil end
     local function isPointVisible(pt)
         if not pt or (pt.X == 0 and pt.Y == 0 and pt.Z == 0) then return false end
-        if canTrace and sharedHit then
-            local ptVec = toVec(pt)
-            local vis = false
-            local okTrace = pcall(function()
-                for i = 1, #eyeOrigins do
-                    local gotHit = ksl.LineTraceSingle(world, eyeOrigins[i], ptVec, traceCh, false, ignoreArr, 0, sharedHit, true)
-                    if not gotHit then
+        local ptVec = toVec(pt)
+        local vis = false
+        pcall(function()
+            for i = 1, #eyeOrigins do
+                local gotHit, outHit = ksl.LineTraceSingle(world, eyeOrigins[i], ptVec, traceCh, false, ignoreArr, 0, sharedHit, true)
+                if not gotHit then
+                    vis = true
+                    return
+                else
+                    local h = outHit or sharedHit
+                    local hitActor = (type(h.GetActor) == "function" and h:GetActor()) or h.Actor or nil
+                    local hitOwner = hitActor and type(hitActor.GetOwner) == "function" and hitActor:GetOwner() or nil
+                    if h.bBlockingHit == false or hitActor == target or hitOwner == target or hitActor == player or hitOwner == player then
                         vis = true
                         return
-                    else
-                        local hitActor = (type(sharedHit.GetActor) == "function" and sharedHit:GetActor()) or sharedHit.Actor or nil
-                        local hitOwner = hitActor and type(hitActor.GetOwner) == "function" and hitActor:GetOwner() or nil
-                        if sharedHit.bBlockingHit == false or hitActor == target or hitOwner == target then
-                            vis = true
-                            return
-                        end
                     end
                 end
-            end)
-            if okTrace then return vis end
-        end
-        local los = false
-        pcall(function()
-            if pc and pc:LineOfSightTo(target) then los = true end
+            end
         end)
-        return los
+        return vis
     end
 
-    -- 1. If user chose a non-head bone and it's visible, use it first
     if selBoneName ~= "head" and selBoneName ~= "Head" and isPointVisible(prefPos) then
         return true, prefPos, selBoneName
     end
 
-    -- 2. Probe 6 points on Head (center, crown +10cm, left/right +-6.5cm, upper-sides)
     if headPos and (headPos.X ~= 0 or headPos.Y ~= 0 or headPos.Z ~= 0) then
-        local dx = headPos.X - camLoc.X
-        local dy = headPos.Y - camLoc.Y
+        local dx, dy = headPos.X - camLoc.X, headPos.Y - camLoc.Y
         local horiz = math.sqrt(dx * dx + dy * dy)
         local rx = (horiz > 1e-3) and (-dy / horiz) or 1.0
         local ry = (horiz > 1e-3) and (dx / horiz) or 0.0
-
-        local probes = {
-            { X = headPos.X,             Y = headPos.Y,             Z = headPos.Z },
-            { X = headPos.X,             Y = headPos.Y,             Z = headPos.Z + 10.0 },
-            { X = headPos.X + rx * 6.5,  Y = headPos.Y + ry * 6.5,  Z = headPos.Z },
-            { X = headPos.X - rx * 6.5,  Y = headPos.Y - ry * 6.5,  Z = headPos.Z },
-            { X = headPos.X + rx * 12.0, Y = headPos.Y + ry * 12.0, Z = headPos.Z + 3.0 },
-            { X = headPos.X - rx * 12.0, Y = headPos.Y - ry * 12.0, Z = headPos.Z + 3.0 },
-            { X = headPos.X + rx * 5.0,  Y = headPos.Y + ry * 5.0,  Z = headPos.Z + 7.0 },
-            { X = headPos.X - rx * 5.0,  Y = headPos.Y - ry * 5.0,  Z = headPos.Z + 7.0 },
-        }
-
-        if isPointVisible(probes[1]) then
-            return true, headPos, "head", false
-        end
-
-        for idx = 2, #probes do
-            if isPointVisible(probes[idx]) then
-                return true, probes[idx], nil, true
-            end
+        if isPointVisible(headPos) then return true, headPos, "head", false end
+        for _, p in ipairs({
+            { X = headPos.X, Y = headPos.Y, Z = headPos.Z + 10.0 },
+            { X = headPos.X + rx * 10.0, Y = headPos.Y + ry * 10.0, Z = headPos.Z + 2.0 },
+            { X = headPos.X - rx * 10.0, Y = headPos.Y - ry * 10.0, Z = headPos.Z + 2.0 },
+        }) do
+            if isPointVisible(p) then return true, p, nil, true end
         end
     end
 
-    -- 3. If head is covered, fall back to any exposed torso, shoulder/clavicle, or limb bone/edge
-    local refX, refY = camLoc.X, camLoc.Y
-    local torsoBones = { spine_03 = true, spine_02 = true, spine_01 = true, pelvis = true }
-    for _, bName in ipairs({"neck_01", "spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "spine_02", "spine_01", "pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
+    -- Fallback across exposed torso, shoulder, arm, and leg bones
+    for _, bName in ipairs({"neck_01", "spine_03", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "hand_l", "hand_r", "spine_01", "pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r"}) do
         local bp = _G.Aye641GetBonePos(target, bName, 2)
-        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) then
-            if isPointVisible(bp) then
-                return true, bp, bName
-            end
-            local bdx = bp.X - refX
-            local bdy = bp.Y - refY
-            local bhor = math.sqrt(bdx * bdx + bdy * bdy)
-            local brx = (bhor > 1e-3) and (-bdy / bhor) or 1.0
-            local bry = (bhor > 1e-3) and (bdx / bhor) or 0.0
-            local offsets = torsoBones[bName]
-                and { {14, 0}, {-14, 0} }
-                or  { {12, 0}, {-12, 0}, {0, 6} }
-            for _, off in ipairs(offsets) do
-                local edgePt = { X = bp.X + brx * off[1], Y = bp.Y + bry * off[1], Z = bp.Z + off[2] }
-                if isPointVisible(edgePt) then
-                    return true, edgePt, nil, true
-                end
-            end
+        if bp and (bp.X ~= 0 or bp.Y ~= 0 or bp.Z ~= 0) and isPointVisible(bp) then
+            return true, bp, bName
         end
     end
 
@@ -14685,6 +14635,28 @@ do
                             local skMesh = (c.SkeletalMesh and type(c.SkeletalMesh.GetName) == "function" and c.SkeletalMesh:GetName()) or ""
                             if matchGearName(sock, keywords) or matchGearName(nm, keywords) or matchGearName(skMesh, keywords) then
                                 applyMeshHide(c, visible)
+                            end
+                        end
+                    end
+                end
+            end
+            if type(player.GetComponentsByClass) == "function" then
+                for _, clsName in ipairs({"/Script/Engine.SkeletalMeshComponent", "/Script/Engine.StaticMeshComponent"}) do
+                    local cls = UClass and UClass.Load and UClass.Load(clsName)
+                    if cls then
+                        local okC, comps = pcall(player.GetComponentsByClass, player, cls)
+                        if okC and comps then
+                            local cn = type(comps.Num) == "function" and comps:Num() or #comps
+                            for ci = 1, math.min(tonumber(cn) or 0, 96) do
+                                local c = comps[ci] or (type(comps.Get) == "function" and comps:Get(ci - 1))
+                                if c and c ~= player.Mesh and slua.isValid(c) then
+                                    local sock = tostring(c.AttachSocketName or "")
+                                    local nm = (type(c.GetName) == "function" and c:GetName()) or ""
+                                    local skMesh = (c.SkeletalMesh and type(c.SkeletalMesh.GetName) == "function" and c.SkeletalMesh:GetName()) or ""
+                                    if matchGearName(sock, keywords) or matchGearName(nm, keywords) or matchGearName(skMesh, keywords) then
+                                        applyMeshHide(c, visible)
+                                    end
+                                end
                             end
                         end
                     end
