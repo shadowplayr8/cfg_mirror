@@ -3852,7 +3852,18 @@ local function SetupProcessEventHook()
                 or string.find(fullName, "ReportPhysics", 1, true)
                 or string.find(fullName, "ReportSpeed", 1, true)
                 or string.find(fullName, "ClientSec", 1, true)
-                or string.find(fullName, "ServerRPC_Check", 1, true) then
+                or string.find(fullName, "ServerRPC_Check", 1, true)
+                or string.find(fullName, "ReportDevice", 1, true)
+                or string.find(fullName, "ReportEmulator", 1, true)
+                or string.find(fullName, "ReportRoot", 1, true)
+                or string.find(fullName, "ReportLua", 1, true)
+                or string.find(fullName, "ReportHook", 1, true)
+                or string.find(fullName, "ReportIntegrity", 1, true)
+                or string.find(fullName, "ReportSecurity", 1, true)
+                or string.find(fullName, "ClientRPC_AntiCheat", 1, true)
+                or string.find(fullName, "ServerRPC_AntiCheat", 1, true)
+                or string.find(fullName, "ServerRPC_Security", 1, true)
+                or string.find(fullName, "RPC_Security", 1, true) then
                 return
             end
             if string.find(fullName, "WeaponFire", 1, true) or string.find(fullName, "ServerFire", 1, true) or string.find(fullName, "OnFire", 1, true) then
@@ -6149,6 +6160,58 @@ function _G.InstallMissingBypasses()
                 local origGetHook = debug.gethook
                 debug.gethook = __aye641_register_hook(function(...) return nil end, origGetHook, "debug.gethook")
             end
+            if type(debug.getupvalue) == "function" and not _G.__AYE641_HOOKED_FNS[debug.getupvalue] then
+                local origGetUp = debug.getupvalue
+                debug.getupvalue = __aye641_register_hook(function(fn, idx)
+                    if type(fn) == "function" and _G.__AYE641_HOOKED_FNS[fn] then
+                        return nil
+                    end
+                    return origGetUp(fn, idx)
+                end, origGetUp, "debug.getupvalue")
+            end
+            if type(debug.traceback) == "function" and not _G.__AYE641_HOOKED_FNS[debug.traceback] then
+                local origTB = debug.traceback
+                debug.traceback = __aye641_register_hook(function(threadOrMsg, msgOrLvl, lvl)
+                    local tb = origTB(threadOrMsg, msgOrLvl, lvl)
+                    if type(tb) == "string" then
+                        local out = {}
+                        for line in tb:gmatch("[^\n]+") do
+                            local ll = line:lower()
+                            if not (ll:find("aye641", 1, true) or ll:find("whabypass", 1, true) or ll:find("akmod", 1, true) or ll:find("addoutfit", 1, true)) then
+                                out[#out + 1] = line
+                            end
+                        end
+                        return table.concat(out, "\n")
+                    end
+                    return tb
+                end, origTB, "debug.traceback")
+            end
+        end
+        if type(string) == "table" and type(string.dump) == "function" and not _G.__AYE641_HOOKED_FNS[string.dump] then
+            local origDump = string.dump
+            string.dump = __aye641_register_hook(function(fn, strip)
+                if type(fn) == "function" and _G.__AYE641_HOOKED_FNS[fn] then
+                    return ""
+                end
+                return origDump(fn, strip)
+            end, origDump, "string.dump")
+        end
+        for _, sdkName in ipairs({"AnoSdk", "AnoSDK", "MtpSdk", "MTP", "Tersafe"}) do
+            local sdk = _G[sdkName]
+            if type(sdk) == "table" then
+                if sdk.VerifyFileSignature then sdk.VerifyFileSignature = retTrue end
+                if sdk.CheckIntegrity then sdk.CheckIntegrity = retTrue end
+                if sdk.VerifyModule then sdk.VerifyModule = retTrue end
+                if sdk.IsEmulator then sdk.IsEmulator = retFalse end
+                if sdk.IsRooted then sdk.IsRooted = retFalse end
+                if sdk.ScanMemory then sdk.ScanMemory = function() return true, {} end end
+                if sdk.ScanProcess then sdk.ScanProcess = retEmpty end
+                for k, v in pairs(sdk) do
+                    if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Upload")) then
+                        pcall(function() sdk[k] = nop end)
+                    end
+                end
+            end
         end
         if type(os) == "table" and type(os.execute) == "function" and not _G.__AYE641_HOOKED_FNS[os.execute] then
             local origExec = os.execute
@@ -6301,11 +6364,41 @@ function _G.InstallMissingBypasses()
     pcall(function()
         local sm = safeRequire("GameLua.GameCore.Module.Subsystem.SubsystemMgr")
         if sm and type(sm.Get) == "function" then
-            for _, sn in ipairs({"SpeedCheckSubsystem","WallCheckSubsystem","MD5CheckSubsystem","PakVerifySubsystem","SignatureVerifySubsystem","HeartbeatSubsystem","PlayerKillFlowSubsystem","DataLayerSubsystem","SimulateCharacterSubsystem"}) do
+            for _, sn in ipairs({"SpeedCheckSubsystem","WallCheckSubsystem","MD5CheckSubsystem","PakVerifySubsystem","SignatureVerifySubsystem","HeartbeatSubsystem","PlayerKillFlowSubsystem","DataLayerSubsystem","SimulateCharacterSubsystem","AntiCheatSubsystem","ClientSecuritySubsystem","DeviceCheckSubsystem","EmulatorCheckSubsystem","RootCheckSubsystem","LuaCheckSubsystem","MemoryScanSubsystem","IntegrityCheckSubsystem"}) do
                 local ok, sub = pcall(sm.Get, sm, sn)
                 if ok and type(sub) == "table" then
                     sub.StartCheck = nop; sub.ReportAbnormal = nop; sub.SendReport = nop
                     sub.IsNormal = retTrue; sub.Verify = retTrue
+                    if sub.IsEmulator ~= nil then sub.IsEmulator = retFalse end
+                    if sub.IsRooted ~= nil then sub.IsRooted = retFalse end
+                    if sub.IsTampered ~= nil then sub.IsTampered = retFalse end
+                end
+            end
+            for _, modPath in ipairs({
+                "GameLua.Mod.BaseMod.Common.Security.ClientAntiCheatSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.AntiCheatSubsystem",
+                "GameLua.Mod.BaseMod.Client.Security.ClientSecurityMgr",
+                "GameLua.Mod.BaseMod.Common.Security.SecurityMgr",
+                "GameLua.Mod.BaseMod.Common.Security.DeviceInfoReportSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.EmulatorCheckSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.RootCheckSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.MemoryCheckSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.LuaEnvCheckSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.PakCheckSubsystem",
+                "GameLua.Mod.BaseMod.Common.Security.FileCheckSubsystem",
+                "GameLua.Mod.BaseMod.Client.Security.ClientReportSubsystem",
+                "client.network.Protocol.SecurityReportHandler",
+                "client.network.Protocol.AntiCheatReportHandler",
+                "client.network.Protocol.DeviceReportHandler"
+            }) do
+                local m = package.loaded[modPath]
+                if type(m) == "table" then
+                    if _G.__AYE641_SILENCE_TABLE then pcall(_G.__AYE641_SILENCE_TABLE, m) end
+                    for k, v in pairs(m) do
+                        if type(v) == "function" and type(k) == "string" and (k:find("Report") or k:find("Send") or k:find("Upload")) then
+                            pcall(function() m[k] = nop end)
+                        end
+                    end
                 end
             end
         end
@@ -13040,35 +13133,73 @@ function F.setMakeSkinAtIndex(comp, applyIdx, resID, slotID)
     return changed
 end
 
+local _slotToEnumName = {
+    [1] = "EAvatarSlotType_HatEquipemtSlot",
+    [2] = "EAvatarSlotType_ClothesEquipemtSlot",
+    [3] = "EAvatarSlotType_PantsEquipemtSlot",
+    [4] = "EAvatarSlotType_ShoesEquipemtSlot",
+    [5] = "EAvatarSlotType_HandEffectEquipemtSlot",
+    [6] = "EAvatarSlotType_FaceEquipemtSlot",
+    [7] = "EAvatarSlotType_GlassEquipemtSlot",
+}
 function F.applySlotSkinBatch(comp, entries, opts)
     opts = opts or {}
     if not comp or not slua.isValid(comp) or not entries then return false end
     local changed, anyOk = false, false
     pcall(function()
+        local EAvatarSlotType = import("EAvatarSlotType")
+        local ESyncOperation = import("ESyncOperation")
+        local AvatarSyncData = import("AvatarSyncData")
         local net = comp.NetAvatarData
         if not net then return end
         local applyData = net.SlotSyncData
         if not applyData or not slua.isValid(applyData) then return end
-        local num = applyData:Num()
         for _, e in ipairs(entries) do
             local itemId, slotId = tonumber(e[1]), tonumber(e[2])
             if itemId and itemId > 0 and slotId then
                 F.ensureSkinDownload(itemId)
+                local found = false
+                local num = applyData:Num()
                 for i = 0, num - 1 do
                     local equipment = applyData:Get(i)
                     if equipment and equipment.SlotID == slotId then
+                        found = true
                         local cur = tonumber(equipment.ItemId) or tonumber(equipment.ItemID) or 0
                         if cur == itemId then
                             anyOk = true
-                        elseif cur ~= itemId then
+                        else
                             equipment.ItemId = itemId
                             if equipment.ItemID ~= nil then equipment.ItemID = itemId end
+                            if equipment.FakeItemID ~= nil then equipment.FakeItemID = itemId end
                             applyData:Set(i, equipment)
                             changed = true
                             anyOk = true
                         end
                         break
                     end
+                end
+                if not found and AvatarSyncData then
+                    local okAdd = pcall(function()
+                        local entry = AvatarSyncData()
+                        entry.SlotID = slotId
+                        entry.ItemId = itemId
+                        if entry.ItemID ~= nil then entry.ItemID = itemId end
+                        if entry.FakeItemID ~= nil then entry.FakeItemID = itemId end
+                        if ESyncOperation and ESyncOperation.PutOn then entry.OperationType = ESyncOperation.PutOn end
+                        applyData:Add(entry)
+                    end)
+                    if okAdd then
+                        changed = true
+                        anyOk = true
+                    end
+                end
+                local slotEnum = EAvatarSlotType and _slotToEnumName[slotId] and EAvatarSlotType[_slotToEnumName[slotId]]
+                if slotEnum then
+                    if comp.CancelHideAvatarBySlot then pcall(comp.CancelHideAvatarBySlot, comp, slotEnum) end
+                    if comp.SetAvatarVisibility then pcall(comp.SetAvatarVisibility, comp, slotEnum, true, true) end
+                end
+                if (changed or opts.forcePutOn) and comp.PutOnCustomEquipmentByID then
+                    pcall(comp.PutOnCustomEquipmentByID, comp, itemId)
                 end
             end
         end
@@ -15087,8 +15218,13 @@ local function AutoRestoreLobbySkin()
     if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
     if _G.AddOutfitLobbyRestored then return end
     
-    -- [CỜ NGỦ ĐÔNG LOBBY]: Nếu đã leo lên máy bay vào trận -> Ngủ luôn, không đọc file Sảnh nữa!
-    if _G.AddOutfit and _G.AddOutfit.isInRealMatch() then return end
+    if _G.AddOutfit and _G.AddOutfit.isInRealMatch() then
+        if not PERF.matchActive then
+            local char = F.getLocalChar()
+            if char then pcall(F.bootstrapMatch, char) end
+        end
+        return
+    end
     
     pcall(function()
         if GameStatus and GameStatus.IsInLobbyOrMainCity and GameStatus.IsInLobbyOrMainCity() then
