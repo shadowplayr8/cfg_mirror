@@ -3902,6 +3902,12 @@ function _G.__AYE641_ENSURE_ALL_HOOKS(force)
                 pcall(_G.InitModMenuTab)
             end
         end
+        if type(_G.__Aye641ResumeNewFeatures) == "function" then
+            local hb = _G.__Aye641NFHeartbeat or 0
+            if (now - hb) > 3.0 or now < hb then
+                pcall(_G.__Aye641ResumeNewFeatures)
+            end
+        end
     end)
 
     pcall(function()
@@ -4835,6 +4841,33 @@ function _G.InitModMenuTab()
                     _G.LexusConfig.KillCountUI = on
                     if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
+                end },
+            { Key = "Aye641_Melee_Dagger", UI = AliasMap.Switcher, Text = "Кинжал → скин",
+                SwitcherText = {"Исходный", "Меч", "Бабочка", "Керамбит"},
+                SwitcherValue = {0, 1081202, 1081204, 1081206},
+                GetFunc = function() return _G.Aye641MeleeSkins and _G.Aye641MeleeSkins.Dagger or 0 end,
+                SetFunc = function(c, v)
+                    if v == nil then v = c end
+                    local outfit = _G.AddOutfit
+                    return outfit and outfit.setMeleeSkin and outfit.setMeleeSkin("Dagger", v) or false
+                end },
+            { Key = "Aye641_Melee_Pan", UI = AliasMap.Switcher, Text = "Сковородка → скин",
+                SwitcherText = {"Исходный", "Меч", "Бабочка", "Керамбит"},
+                SwitcherValue = {0, 1081202, 1081204, 1081206},
+                GetFunc = function() return _G.Aye641MeleeSkins and _G.Aye641MeleeSkins.Pan or 0 end,
+                SetFunc = function(c, v)
+                    if v == nil then v = c end
+                    local outfit = _G.AddOutfit
+                    return outfit and outfit.setMeleeSkin and outfit.setMeleeSkin("Pan", v) or false
+                end },
+            { Key = "Aye641_Melee_Machete", UI = AliasMap.Switcher, Text = "Мачете → скин",
+                SwitcherText = {"Исходный", "Меч", "Бабочка", "Керамбит"},
+                SwitcherValue = {0, 1081202, 1081204, 1081206},
+                GetFunc = function() return _G.Aye641MeleeSkins and _G.Aye641MeleeSkins.Machete or 0 end,
+                SetFunc = function(c, v)
+                    if v == nil then v = c end
+                    local outfit = _G.AddOutfit
+                    return outfit and outfit.setMeleeSkin and outfit.setMeleeSkin("Machete", v) or false
                 end },
         }
 
@@ -13134,13 +13167,12 @@ function F.setMakeSkinAtIndex(comp, applyIdx, resID, slotID)
 end
 
 local _slotToEnumName = {
-    [1] = "EAvatarSlotType_HatEquipemtSlot",
-    [2] = "EAvatarSlotType_ClothesEquipemtSlot",
-    [3] = "EAvatarSlotType_PantsEquipemtSlot",
-    [4] = "EAvatarSlotType_ShoesEquipemtSlot",
-    [5] = "EAvatarSlotType_HandEffectEquipemtSlot",
-    [6] = "EAvatarSlotType_FaceEquipemtSlot",
-    [7] = "EAvatarSlotType_GlassEquipemtSlot",
+    [3] = "EAvatarSlotType_HatEquipemtSlot",
+    [4] = "EAvatarSlotType_FaceEquipemtSlot",
+    [5] = "EAvatarSlotType_ClothesEquipemtSlot",
+    [6] = "EAvatarSlotType_PantsEquipemtSlot",
+    [7] = "EAvatarSlotType_ShoesEquipemtSlot",
+    [12] = "EAvatarSlotType_GlassEquipemtSlot",
 }
 function F.applySlotSkinBatch(comp, entries, opts)
     opts = opts or {}
@@ -13744,9 +13776,140 @@ function F.resolveWeaponTypeID(weaponResID)
     return found > 0 and found or weaponResID
 end
 
+-- Aye641MeleeChoice (V9): separate cosmetic replacements; source families use game tables.
+local MELEE_ALLOWED = { [1081202]=true, [1081204]=true, [1081206]=true }
+local MELEE_KINDS = {"Dagger", "Pan", "Machete"}
+local MELEE_SOURCE_IDS = {
+    [108004]="Pan", [1080041]="Pan",
+    [108001]="Machete", [1080011]="Machete",
+}
+local MELEE_ANCHORS = {Pan=1108004125, Machete=1108001057}
+local MELEE_STATE = _G.Aye641MeleeSkins or {}
+for _,kind in ipairs(MELEE_KINDS) do
+    if not MELEE_ALLOWED[tonumber(MELEE_STATE[kind])] then MELEE_STATE[kind]=0 end
+end
+_G.Aye641MeleeSkins = MELEE_STATE
+local MELEE_RECORDS = setmetatable({}, {__mode="k"})
+
+function F.meleeParentID(id)
+    id=tonumber(id) or 0
+    if id <= 0 then return nil end
+    local parent
+    pcall(function() parent=tonumber(F.weaponIdFromSkin(id)) end)
+    if parent and parent > 1000 and parent ~= id then return parent end
+    pcall(function() parent=tonumber(F.resolveWeaponTypeID(id)) end)
+    if parent and parent > 1000 and parent ~= id then return parent end
+    return nil
+end
+
+function F.meleeSourceKind(currentID, baseID)
+    currentID,baseID=tonumber(currentID) or 0,tonumber(baseID) or 0
+    if currentID == 1080051 or baseID == 1080051 then return "Dagger" end
+    local direct=MELEE_SOURCE_IDS[baseID] or MELEE_SOURCE_IDS[currentID]
+    if direct then return direct end
+    local pan=F.meleeParentID(MELEE_ANCHORS.Pan)
+    local machete=F.meleeParentID(MELEE_ANCHORS.Machete)
+    if pan and machete and pan == machete then return nil end
+    local function classify(id)
+        if id <= 0 then return nil end
+        local parent=F.meleeParentID(id)
+        if pan and (id == pan or parent == pan) then return "Pan" end
+        if machete and (id == machete or parent == machete) then return "Machete" end
+    end
+    return classify(baseID) or classify(currentID)
+end
+
+function F.getMeleeSkinForID(currentID, baseID)
+    if _G.LicenseValid ~= true or not (_G.LexusConfig and _G.LexusConfig.ModSkin) then return nil end
+    local kind=F.meleeSourceKind(currentID,baseID)
+    local selected=kind and tonumber(MELEE_STATE[kind])
+    if not MELEE_ALLOWED[selected] then return nil end
+    if not F.isResourcesReady(selected) then
+        pcall(F.ensureSkinDownload, selected)
+        return tonumber(currentID) or tonumber(baseID)
+    end
+    return selected
+end
+
+function F.getMeleeSkinForWeapon(weapon, currentID, baseID)
+    if _G.LicenseValid ~= true then return nil end
+    currentID,baseID=tonumber(currentID) or 0,tonumber(baseID) or 0
+    local record=MELEE_RECORDS[weapon]
+    local kind=F.meleeSourceKind(currentID,baseID)
+    if record and currentID ~= record.original and not MELEE_ALLOWED[currentID] and kind ~= record.kind then
+        MELEE_RECORDS[weapon]=nil; record=nil
+    end
+    kind=record and record.kind or kind
+    local selected=kind and tonumber(MELEE_STATE[kind])
+    local enabled=_G.LexusConfig and _G.LexusConfig.ModSkin and MELEE_ALLOWED[selected]
+    if enabled then
+        if not record then
+            record={original=currentID > 0 and currentID or baseID,kind=kind}
+            MELEE_RECORDS[weapon]=record
+        end
+        if not F.isResourcesReady(selected) then
+            pcall(F.ensureSkinDownload, selected)
+            return currentID > 0 and currentID or record.original
+        end
+        return selected
+    end
+    if record then
+        if currentID == record.original then MELEE_RECORDS[weapon]=nil; return nil end
+        return record.original
+    end
+    return nil
+end
+
+function F.getMeleeAvatarIDs()
+    local out,seen={},{}
+    if _G.LicenseValid ~= true or not (_G.LexusConfig and _G.LexusConfig.ModSkin) then return out end
+    for _,kind in ipairs(MELEE_KINDS) do
+        local id=tonumber(MELEE_STATE[kind])
+        if MELEE_ALLOWED[id] and not seen[id] and F.isResourcesReady(id) then
+            seen[id]=true;out[#out+1]=id
+        end
+    end
+    return out
+end
+
+function F.refreshMeleeSkins()
+    if _G.LicenseValid ~= true or not F.isInRealMatch() then return end
+    local char=F.getLocalChar()
+    if not char or not slua.isValid(char) then return end
+    local seen={}
+    local function apply(weapon)
+        if not weapon or not slua.isValid(weapon) or seen[weapon] then return end
+        seen[weapon]=true
+        local currentID=F.getSynMasterSkinID(weapon)
+        local baseID=0
+        pcall(function() baseID=tonumber(weapon:GetItemDefineID().TypeSpecificID) or 0 end)
+        if MELEE_RECORDS[weapon] or F.meleeSourceKind(currentID,baseID) then F.applySkinToWeaponRef(weapon) end
+    end
+    pcall(function() apply(char:GetCurrentWeapon()) end)
+    pcall(function()
+        local manager=char:GetWeaponManager()
+        local list=manager and manager:GetAllInventoryWeaponList(false)
+        if list then for i=0,list:Num()-1 do apply(list:Get(i)) end end
+    end)
+end
+
+function F.setMeleeSkin(kind,value)
+    if kind ~= "Dagger" and kind ~= "Pan" and kind ~= "Machete" then return false end
+    value=tonumber(value)
+    if value ~= 0 and not MELEE_ALLOWED[value] then return false end
+    MELEE_STATE[kind]=value
+    MELEE_STATE.RegisterStamp=nil
+    PERF.skinTarget={}
+    if value > 0 then pcall(F.ensureSkinDownload,value) end
+    pcall(F.refreshMeleeSkins)
+    return true
+end
+
 function F.findTargetSkinForWeaponRes(weaponResID)
     weaponResID = tonumber(weaponResID) or 0
     if weaponResID <= 0 then return nil end
+    local meleeTarget = F.getMeleeSkinForID(weaponResID)
+    if meleeTarget then return meleeTarget end
     local cached = PERF.skinTarget[weaponResID]
     if cached ~= nil then return cached == 0 and nil or cached end
 
@@ -13860,6 +14023,8 @@ function F.get_skin_id(currentGunId, maxIt)
     currentGunId = tonumber(currentGunId) or 0
     maxIt = tonumber(maxIt) or 0
     if currentGunId <= 0 and maxIt <= 0 then return 0 end
+    local meleeTarget = F.getMeleeSkinForID(currentGunId, maxIt)
+    if meleeTarget then return meleeTarget end
     F.buildSkinMappings()
     if maxIt > 0 then
         local fromMem = F.getMatchWeaponSkin(maxIt)
@@ -13896,7 +14061,8 @@ function F.applySkinToWeaponRef(CurWeapon)
         if MaxIt <= 0 then MaxIt = CurWeapon:GetItemDefineID().TypeSpecificID end
     end)
     MaxIt = tonumber(MaxIt) or 0
-    local tmp_id = F.get_skin_id(current_gunid, MaxIt)
+    local meleeTarget = F.getMeleeSkinForWeapon(CurWeapon, current_gunid, MaxIt)
+    local tmp_id = meleeTarget or F.get_skin_id(current_gunid, MaxIt)
     tmp_id = tonumber(tmp_id) or 0
     if tmp_id <= 0 or MaxIt <= 0 then return false end
     
@@ -13908,7 +14074,7 @@ function F.applySkinToWeaponRef(CurWeapon)
     if slua.isValid(wac) then currentVisualID = wac.CachedLoadedID or 0 end
 
     -- NẾU SÚNG CHÍNH CHƯA PHẢI LÀ SKIN VIP -> THAY ĐỔI DATA
-    if currentVisualID ~= tmp_id then
+    if currentVisualID ~= tmp_id or (meleeTarget and current_gunid ~= tmp_id) then
         changedAny = true
         pcall(function()
             local defRef = slua.IndexReference(AttachmentData, "defineID")
@@ -13918,6 +14084,12 @@ function F.applySkinToWeaponRef(CurWeapon)
             AttachmentData.operationType = 0
             AttachmentArray:Set(GUN_MASTER_SYN_SLOT, AttachmentData)
         end)
+        if meleeTarget then
+            local wrote, id = pcall(function()
+                return slua.IndexReference(AttachmentArray:Get(GUN_MASTER_SYN_SLOT), "defineID").TypeSpecificID
+            end)
+            if not wrote or tonumber(id) ~= tmp_id then return false end
+        end
     end
 
     -- LOGIC 2: XỬ LÝ PHỤ KIỆN (ATTACHMENTS)
@@ -14020,7 +14192,14 @@ function F.registerWeaponAvatarItems(char)
     local BU = import("BackpackUtils")
     local addedCount = 0
 
+    local avatarResources, seenResources = {}, {}
     for _, resID in ipairs(F.getDesiredWeaponSkins()) do
+        if not seenResources[resID] then seenResources[resID] = true; avatarResources[#avatarResources+1] = resID end
+    end
+    for _, resID in ipairs(F.getMeleeAvatarIDs()) do
+        if not seenResources[resID] then seenResources[resID] = true; avatarResources[#avatarResources+1] = resID end
+    end
+    for _, resID in ipairs(avatarResources) do
         local doneDirect = false
         pcall(function()
             if pc.AddWeaponAvatarItem then
@@ -14108,8 +14287,10 @@ end
 
 function F.matchApplyWeaponSkin(char)
     if _G.LicenseValid ~= true then return false end
-    if not _avatarItemsRegistered then
+    local meleeStamp = table.concat(F.getMeleeAvatarIDs(), ":")
+    if not _avatarItemsRegistered or MELEE_STATE.RegisterStamp ~= meleeStamp then
         _avatarItemsRegistered = F.registerWeaponAvatarItems(char)
+        if _avatarItemsRegistered then MELEE_STATE.RegisterStamp = meleeStamp end
     end
 
     local curWeapon = char.GetCurrentWeapon and char:GetCurrentWeapon()
@@ -15252,6 +15433,49 @@ pcall(function()
     local ticker = __Aye641SkinTicker()
     if ticker and ticker.AddTimerLoop then
         ticker.AddTimerLoop(0, AutoRestoreLobbySkin, -1, 1.0)
+        if not _G.__Aye641MatchSkinLoopStarted then
+            _G.__Aye641MatchSkinLoopStarted = true
+            ticker.AddTimerLoop(0, function()
+                if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
+                if not _G.AddOutfit then return end
+                pcall(function()
+                    if _G.AddOutfit.isInRealMatch() then
+                        _G.AddOutfitLobbyRestored = false
+                        local localPlayer = _G.AddOutfit.getLocalChar()
+                        if not localPlayer or not slua.isValid(localPlayer) then return end
+                        local isAlive = type(localPlayer.IsAlive) == "function" and localPlayer:IsAlive() or true
+                        if not isAlive then return end
+                        local tk = __Aye641SkinTicker()
+                        if tk and tk.AddTimerOnce then
+                            pcall(_G.AddOutfit.matchApplyAllSlots, localPlayer)
+                            pcall(_G.AddOutfit.matchApplyOutfit, localPlayer)
+                            tk.AddTimerOnce(0.2, function()
+                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() then
+                                    pcall(_G.AddOutfit.matchApplyHat, localPlayer)
+                                    pcall(_G.AddOutfit.matchApplyFaceWear, localPlayer)
+                                end
+                            end)
+                            tk.AddTimerOnce(0.4, function()
+                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() then
+                                    pcall(_G.AddOutfit.matchApplyWeaponSkin, localPlayer)
+                                end
+                            end)
+                            tk.AddTimerOnce(0.6, function()
+                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() and _G.AddOutfit.isCharacterAirborne(localPlayer) then
+                                    pcall(_G.AddOutfit.applyAirborneSlots, localPlayer, true)
+                                end
+                            end)
+                        else
+                            pcall(_G.AddOutfit.matchApplyAllSlots, localPlayer)
+                            pcall(_G.AddOutfit.matchApplyOutfit, localPlayer)
+                            pcall(_G.AddOutfit.matchApplyHat, localPlayer)
+                            pcall(_G.AddOutfit.matchApplyFaceWear, localPlayer)
+                            pcall(_G.AddOutfit.matchApplyWeaponSkin, localPlayer)
+                        end
+                    end
+                end)
+            end, -1, 2.5)
+        end
     end
 end)
 -- ==============================================================================
@@ -22935,6 +23159,34 @@ function N.SceneTick()
        if a.Settings.bOverride_BloomTint ~= nil then a.Settings.bOverride_BloomTint = true; a.Settings.BloomTint = lightCol end
       end
       if S.RichHDR then
+       if not N._hdrCVarsApplied then
+        N._hdrCVarsApplied = true
+        pcall(function()
+         console('r.Mobile.TonemapperFilm', 1)
+         console('r.Tonemapper.Quality', 5)
+         console('r.TonemapperGamma', 2.38)
+         console('r.BloomQuality', 5)
+         console('r.EyeAdaptationQuality', 2)
+         console('r.Color.Mid', 0.5)
+        end)
+       end
+       pcall(function()
+        local pc = E.PC()
+        local cm = pc and gs.GetPlayerCameraManager and gs.GetPlayerCameraManager(pc, 0)
+        if valid(cm) and cm.PostProcessSettings then
+         cm.PostProcessBlendWeight = 1.0
+         local pps = cm.PostProcessSettings
+         local V4 = _G.FVector4 or import('Vector4') or LC
+         if V4 then
+          if pps.bOverride_ColorSaturation ~= nil then pps.bOverride_ColorSaturation = true; pps.ColorSaturation = V4(1.42, 1.42, 1.42, 1.0) end
+          if pps.bOverride_ColorContrast ~= nil then pps.bOverride_ColorContrast = true; pps.ColorContrast = V4(1.18, 1.18, 1.18, 1.0) end
+          if pps.bOverride_ColorGain ~= nil then pps.bOverride_ColorGain = true; pps.ColorGain = V4(1.10, 1.10, 1.10, 1.0) end
+          if pps.bOverride_ColorGamma ~= nil then pps.bOverride_ColorGamma = true; pps.ColorGamma = V4(0.94, 0.94, 0.94, 1.0) end
+         end
+         if pps.bOverride_BloomIntensity ~= nil then pps.bOverride_BloomIntensity = true; pps.BloomIntensity = 0.95 end
+         if pps.bOverride_AutoExposureBias ~= nil then pps.bOverride_AutoExposureBias = true; pps.AutoExposureBias = 0.35 end
+        end
+       end)
        N._savedHDR = N._savedHDR or {}
        if not N._savedHDR[a] then
         N._savedHDR[a] = {
@@ -23090,6 +23342,27 @@ function N.Set(key,value)
  if key=='SmallCrosshair'or key=='PurpleCrosshair'or key=='PurpleVignette'then pcall(E.CrosshairTick)end
  if key=='PurpleAtmosphere' then pcall(E.CrosshairTick) end
  if key=='RichHDR' and S.RichHDR then N._nextAtmos = 0 end
+ if key=='RichHDR' and not S.RichHDR then
+  if N._hdrCVarsApplied then
+   N._hdrCVarsApplied = false
+   pcall(function()
+    console('r.TonemapperGamma', 2.2)
+    local pc = E.PC()
+    local gs = N._cachedGS or import('GameplayStatics')
+    local cm = pc and gs and gs.GetPlayerCameraManager and gs.GetPlayerCameraManager(pc, 0)
+    if valid(cm) and cm.PostProcessSettings then
+     cm.PostProcessBlendWeight = 0.0
+     local pps = cm.PostProcessSettings
+     if pps.bOverride_ColorSaturation ~= nil then pps.bOverride_ColorSaturation = false end
+     if pps.bOverride_ColorContrast ~= nil then pps.bOverride_ColorContrast = false end
+     if pps.bOverride_ColorGain ~= nil then pps.bOverride_ColorGain = false end
+     if pps.bOverride_ColorGamma ~= nil then pps.bOverride_ColorGamma = false end
+     if pps.bOverride_BloomIntensity ~= nil then pps.bOverride_BloomIntensity = false end
+     if pps.bOverride_AutoExposureBias ~= nil then pps.bOverride_AutoExposureBias = false end
+    end
+   end)
+  end
+ end
  if key=='RichHDR' and not S.RichHDR and N._savedHDR then
   pcall(function()
    for a, sv in pairs(N._savedHDR) do
@@ -23390,8 +23663,20 @@ local function step()
   local okT, modT = pcall(require, 'common.time_ticker')
   if okT and modT then cachedTicker_NF = modT end
  end
+ _G.__Aye641NFHeartbeat = os.clock()
  local interval = (N._hkState and N._hkState.fxActive) and .033 or (anyActive and .1 or .5)
- if cachedTicker_NF and cachedTicker_NF.AddTimerOnce then cachedTicker_NF.AddTimerOnce(interval,step)end
+ local scheduled = false
+ if cachedTicker_NF and cachedTicker_NF.AddTimerOnce then
+  scheduled = pcall(cachedTicker_NF.AddTimerOnce, interval, step)
+ end
+ if not scheduled then
+  cachedTicker_NF = nil
+  local okT, modT = pcall(require, 'common.time_ticker')
+  if okT and modT and modT.AddTimerOnce then
+   cachedTicker_NF = modT
+   pcall(modT.AddTimerOnce, interval, step)
+  end
+ end
 end
 _G.__Aye641ResumeNewFeatures = function()
  nextFpsAssert = 0
@@ -23425,7 +23710,39 @@ _G.Aye641TickFPSHUD = function()
   fpsDisplay = math.floor(fpsSmooth + 0.5)
  end
  local w = _G.__Aye641FPSWidget
+ local worldChanged = (wWorld ~= nil and _G.__Aye641FPSLastWorld ~= wWorld)
+ if worldChanged then
+  _G.__Aye641FPSLastWorld = wWorld
+  lastDrawnFps = -1
+  if w then
+   pcall(function()
+    if UEnums and UEnums.ESlateVisibility and w.SetWidgetVisibility then w:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end
+    if w.RemoveFromParent then w:RemoveFromParent() end
+   end)
+   _G.__Aye641FPSWidget = nil
+   w = nil
+  end
+ end
+ if w and slua and slua.isValid and slua.isValid(w) then
+  local aliveInTree = true
+  pcall(function()
+   if w.GetParent and not w:GetParent() then aliveInTree = false end
+  end)
+  if not aliveInTree then
+   pcall(function() if w.RemoveFromParent then w:RemoveFromParent() end end)
+   _G.__Aye641FPSWidget = nil
+   w = nil
+   lastDrawnFps = -1
+  end
+ end
  if not (w and slua and slua.isValid and slua.isValid(w)) then
+  if w then
+   pcall(function()
+    if UEnums and UEnums.ESlateVisibility and w.SetWidgetVisibility then w:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end
+    if w.RemoveFromParent then w:RemoveFromParent() end
+   end)
+   _G.__Aye641FPSWidget = nil
+  end
   pcall(function()
    local txt = CGame:NewObjectFromPath('/Script/UMG.TextBlock')
    if not txt or not (slua and slua.isValid and slua.isValid(txt)) then return end
@@ -23719,6 +24036,7 @@ A.GetEnemyTargetsFromActors = function(radius)
 end
 
 A.AimTouch = function()
+    local traceCountThisTick = 0
     local ok,err=pcall(function()
         local aimSettings=A.Settings
         if not (A.Config.AimTouchEnable or aimSettings.AimSniperScope==true or aimSettings.AimShotgun==true) then return end
