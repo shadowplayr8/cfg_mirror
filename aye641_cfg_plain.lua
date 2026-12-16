@@ -500,11 +500,14 @@ local function field(obj,key)
  if obj==nil then return nil end
  local ok,v=pcall(function()return obj[key]end);if ok then return v end
 end
+local shownErrs={}
 local function report(stage,err)
  R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
  diag('err:'..tostring(stage), R.lastError)
  pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
- if stage=='compile' or stage=='initialize' then
+ local key=tostring(stage)..':'..tostring(err)
+ if not shownErrs[key] then
+  shownErrs[key]=true
   pcall(function()
    local Msg=realRequire('client.slua.logic.common.logic_common_msg_box')
    if Msg and Msg.Show then Msg.Show(1,'@aye641 '..tostring(stage),tostring(err),function()end,function()end,'OK','OK') end
@@ -15188,6 +15191,10 @@ local function ensureSafeMenu()
 end
 local okMain, errMain = xpcall(Aye641PayloadMain, function(e) return debug and debug.traceback and debug.traceback(tostring(e), 2) or tostring(e) end)
 _G.Aye641PayloadDiagnostic = {ok = okMain, error = errMain}
+if not okMain then
+ if type(__Aye641Diag) == 'function' then __Aye641Diag('payload_main_err', tostring(errMain)) end
+ error(tostring(errMain), 0)
+end
 ensureSafeMenu()
 return true
 ]==========]
