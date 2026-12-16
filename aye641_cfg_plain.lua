@@ -3239,9 +3239,62 @@ local function InstallGokubaAkmodBypass()
                 end
             end
         end)
+        pcall(function()
+            if type(debug) ~= "table" then return end
+            if type(debug.getupvalue) == "function" and not akHookedFns[debug.getupvalue] then
+                local origGetUp = debug.getupvalue
+                local wGetUp = __aye641_register_hook(function(fn, idx)
+                    if type(fn) == "function" and akHookedFns[fn] then return nil end
+                    return origGetUp(fn, idx)
+                end, origGetUp, "debug.getupvalue")
+                debug.getupvalue = wGetUp
+                if type(__Aye641TrackRuntimeHook) == "function" then
+                    __Aye641TrackRuntimeHook(debug, "getupvalue", origGetUp, wGetUp)
+                end
+            end
+            if type(debug.setupvalue) == "function" and not akHookedFns[debug.setupvalue] then
+                local origSetUp = debug.setupvalue
+                local wSetUp = __aye641_register_hook(function(fn, idx, val)
+                    if type(fn) == "function" and akHookedFns[fn] then return nil end
+                    return origSetUp(fn, idx, val)
+                end, origSetUp, "debug.setupvalue")
+                debug.setupvalue = wSetUp
+                if type(__Aye641TrackRuntimeHook) == "function" then
+                    __Aye641TrackRuntimeHook(debug, "setupvalue", origSetUp, wSetUp)
+                end
+            end
+            if type(debug.traceback) == "function" and not akHookedFns[debug.traceback] then
+                local origTb = debug.traceback
+                local wTb = __aye641_register_hook(function(msg, level)
+                    local lvl = (type(level) == "number") and (level + 1) or (type(msg) == "number" and (msg + 1) or level)
+                    local out = (type(msg) == "number") and origTb(lvl) or origTb(msg, lvl)
+                    if type(out) == "string" then
+                        local lines = {}
+                        for ln in out:gmatch("[^
+]+") do
+                            if not ln:find("aye641", 1, true) then
+                                lines[#lines + 1] = ln
+                            end
+                        end
+                        return table.concat(lines, "
+")
+                    end
+                    return out
+                end, origTb, "debug.traceback")
+                debug.traceback = wTb
+                if type(__Aye641TrackRuntimeHook) == "function" then
+                    __Aye641TrackRuntimeHook(debug, "traceback", origTb, wTb)
+                end
+            end
+        end)
     end
 
     local function needsRearm()
+        if type(debug) == "table" then
+            if type(debug.getinfo) == "function" and not akHookedFns[debug.getinfo] then return true end
+            if type(debug.getupvalue) == "function" and not akHookedFns[debug.getupvalue] then return true end
+        end
+        if type(string) == "table" and type(string.dump) == "function" and not akHookedFns[string.dump] then return true end
         local nu = _G.NetUtil
         if not (nu and nu._AKHooked) then return true end
         if type(nu.SendPacket) == "function" and not akHookedFns[nu.SendPacket] then return true end
@@ -3730,8 +3783,13 @@ local function SetupProcessEventHook()
         local okName, fullName = pcall(function()
             return tostring(func:GetFullName() or "")
         end)
-        if okName and type(fullName) == "string" and string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
-            return
+        if okName and type(fullName) == "string" then
+            if string.find(fullName, "RPC_ClientCoronaLab", 1, true) then
+                return
+            end
+            if string.find(fullName, "WeaponFire", 1, true) or string.find(fullName, "ServerFire", 1, true) or string.find(fullName, "OnFire", 1, true) then
+                _G.__AYE641_LAST_FIRE_CLOCK = (os and os.clock) and os.clock() or 0
+            end
         end
         return origPE(self, func, parms)
     end, origPE, "UObject.ProcessEvent")
@@ -10484,7 +10542,7 @@ F.Error=function(area,err)
     F.Diagnostics.LastError=tostring(area)..": "..tostring(err)
 end
 local v2Keys={"Name","Line","Box","Health","Distance","Skeleton","Counter"}
-local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,Counter=true,HideBots=true,LootBox=true,GrenadeWarning=true}
+local v2Valid={Name=true,Line=true,Box=true,Health=true,Distance=true,Skeleton=true,GroinHighlight=true,Counter=true,HideBots=true,LootBox=true,GrenadeWarning=true}
 F.Save=function()
     local rows={"return {",
         "  AimEnabled = "..tostring(S.AimEnabled)..",",
@@ -10504,6 +10562,7 @@ F.Save=function()
     rows[#rows+1]="  HideBots = "..tostring(_G.g_vipserver_ESPOptions.HideBots==true)..","
     rows[#rows+1]="  LootBox = "..tostring(_G.g_vipserver_ESPOptions.LootBox==true)..","
     rows[#rows+1]="  GrenadeWarning = "..tostring(_G.g_vipserver_ESPOptions.GrenadeWarning==true)..","
+    rows[#rows+1]="  GroinHighlight = "..tostring(_G.g_vipserver_ESPOptions.GroinHighlight==true)..","
 
     rows[#rows+1]="}"
     local payload=table.concat(rows,"\n")
@@ -13331,19 +13390,20 @@ function E.CrosshairTick()
  end
  local atmosLayer = E.purpleAtmosLayer
  if S.PurpleAtmosphere and valid(canvas) and fullW and fullH then
+  local padX, padY = 100, 40
   if not valid(atmosLayer) or E.purpleAtmosParent ~= canvas then
    if valid(atmosLayer) then pcall(function() atmosLayer:RemoveFromParent() end) end
-   atmosLayer = widget("Border", canvas, -insetX, -insetY, fullW, fullH)
+   atmosLayer = widget("Border", canvas, -insetX - padX, -insetY - padY, fullW + padX * 2, fullH + padY * 2)
    E.purpleAtmosLayer = atmosLayer; E.purpleAtmosParent = canvas
-   local ac = makeLC(0.45, 0.08, 0.90, 0.14)
+   local ac = makeLC(0.45, 0.08, 0.90, 0.07)
    if ac and atmosLayer then atmosLayer:SetBrushColor(ac) end
   end
   pcall(function()
-   atmosLayer.Slot:SetPosition(V2(-insetX, -insetY))
-   atmosLayer.Slot:SetSize(V2(fullW, fullH))
+   atmosLayer.Slot:SetPosition(V2(-insetX - padX, -insetY - padY))
+   atmosLayer.Slot:SetSize(V2(fullW + padX * 2, fullH + padY * 2))
    atmosLayer.Slot:SetZOrder(5)
    atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.HitTestInvisible)
-  end)
+  end
  elseif valid(atmosLayer) then
   pcall(function() atmosLayer:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end)
  end
@@ -13409,8 +13469,13 @@ local options={
   {'fx.MaxNiagaraGPUParticlesSpawnPerFrame',10,500},{'fx.Niagara.QualityLevel',0,2},
   {'fx.ParticleCollisionInCar',0,1},{'a.parachute.wind',0,1},
   {'r.DecalCullDistanceScale',0.05,1.0},{'r.DecalLifetimeScale',0.05,1.0},
+  {'r.HZBOcclusion',0,1},{'r.DistanceFieldAO',0,1},{'r.DistanceFieldShadowing',0,1},
+  {'r.DisableDistortion',1,0},{'r.TranslucentLightingVolume',0,1},
+  {'r.Shadow.CSM.TransitionScale',0,1},{'r.Shadow.RadiusThreshold',0.08,0.03},
+  {'r.MaxCSMRadiusToAllowPerObjectShadows',0,1},{'fx.Niagara.Scalability.TotalEmittersScale',0.1,1.0},
   -- Threading, Streaming & Frame Pacing
-  {'r.Streaming.LimitPoolSizeToVRAM',1,0},{'r.FinishCurrentFrame',0,0},{'r.OneFrameThreadLag',1,1},
+  {'r.Streaming.LimitPoolSizeToVRAM',1,0},{'r.Streaming.UseFixedPoolSize',1,0},{'r.Streaming.Boost',0,1},
+  {'r.FinishCurrentFrame',0,0},{'r.OneFrameThreadLag',1,1},
   {'a.ParallelAnimEvaluation',1,1},{'a.ParallelAnimUpdate',1,1},{'r.ParallelTranslucency',1,1}
  },
  NoSmoke={{'r.Fog',0,1},{'r.VolumetricFog',0,1}},
@@ -13656,9 +13721,9 @@ function N.SceneTick()
    local w = (slua and slua.getWorld and slua.getWorld()) or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
    local LC = _G.FLinearColor or import('LinearColor')
    if not (gs and w and LC) then return end
-   local tint = LC(0.72, 0.36, 1.0, 1.0)
-   local lightCol = LC(0.76, 0.42, 1.0, 1.0)
-   local fogCol = LC(0.55, 0.16, 0.96, 1.0)
+   local tint = LC(0.86, 0.68, 1.0, 1.0)
+   local lightCol = LC(0.88, 0.71, 1.0, 1.0)
+   local fogCol = LC(0.78, 0.58, 0.98, 1.0)
    N._savedAtmos = N._savedAtmos or {}
    N._cachedAtmosCls = N._cachedAtmosCls or {}
    local ppCls = N._cachedAtmosCls.PPV or import('PostProcessVolume') or (UClass and UClass.Load and UClass.Load('/Script/Engine.PostProcessVolume'))
@@ -13844,16 +13909,32 @@ local function hkPlaySoftSound(isKill)
  if not isKill and (now - _hkState.lastHitSound) < 0.065 then return end
  _hkState.lastHitSound = now
  pcall(function()
+  local pc = E.PC()
+  local me = nil
+  pcall(function() me = GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter() end)
+  local actor = valid(pc) and pc or (valid(me) and me or nil)
   if not _hkState.akChecked then
    _hkState.akChecked = true
    local okA, ak = pcall(import, 'AkGameplayStatics')
    if okA and ak then _hkState.akStatic = ak end
   end
-  if _hkState.akStatic and type(_hkState.akStatic.PostEventByName) == 'function' then
-   local pc = E.PC()
-   local ev = isKill and 'Play_UI_Reward_Popup' or 'Play_UI_Common_Btn_Click'
-   local okP = pcall(_hkState.akStatic.PostEventByName, ev, pc, true)
-   if okP then return end
+  local ak = _hkState.akStatic
+  if ak and type(ak.PostEventByName) == 'function' then
+   local evList = isKill
+    and {'Play_UI_Reward_Popup', 'Play_UI_Achieve_Complete', 'Play_UI_Kill_Tip', 'Play_UI_Common_Btn_Click'}
+    or {'Play_UI_Common_Btn_Click', 'Play_UI_Click', 'Play_UI_Tab_Switch', 'Play_UI_Tip'}
+   if _hkState.cachedAkEv and _hkState.cachedAkEv[isKill and 2 or 1] then
+    local okC, pid = pcall(ak.PostEventByName, _hkState.cachedAkEv[isKill and 2 or 1], actor, true)
+    if okC and tonumber(pid) and tonumber(pid) > 0 then return end
+   end
+   for _, ev in ipairs(evList) do
+    local okP, pid = pcall(ak.PostEventByName, ev, actor, true)
+    if okP and tonumber(pid) and tonumber(pid) > 0 then
+     _hkState.cachedAkEv = _hkState.cachedAkEv or {}
+     _hkState.cachedAkEv[isKill and 2 or 1] = ev
+     return
+    end
+   end
   end
   if not _hkState.gsChecked then
    _hkState.gsChecked = true
@@ -13864,20 +13945,34 @@ local function hkPlaySoftSound(isKill)
    _hkState.soundsChecked = true
    local loadFn = (UObject and UObject.Load) or (slua and slua.loadObject)
    if type(loadFn) == 'function' then
-    for _, p in ipairs({'/Engine/EngineSounds/Notifications/Cue_Notification_01.Cue_Notification_01', '/Game/Audio/UI/UI_Hit_Soft.UI_Hit_Soft'}) do
+    for _, p in ipairs({
+     '/Game/Audio/UI/UI_Hit_Soft.UI_Hit_Soft',
+     '/Engine/EngineSounds/Notifications/Cue_Notification_01.Cue_Notification_01',
+     '/Engine/EditorSounds/Notifications/CompileSuccess.CompileSuccess'
+    }) do
      local okS, s = pcall(loadFn, p)
      if okS and s then _hkState.hitSoundObj = s; break end
     end
-    for _, p in ipairs({'/Engine/EngineSounds/Notifications/Cue_Notification_02.Cue_Notification_02', '/Game/Audio/UI/UI_Kill_Soft.UI_Kill_Soft'}) do
+    for _, p in ipairs({
+     '/Game/Audio/UI/UI_Kill_Soft.UI_Kill_Soft',
+     '/Engine/EngineSounds/Notifications/Cue_Notification_02.Cue_Notification_02',
+     '/Engine/EditorSounds/Notifications/CompileSuccess_Cue.CompileSuccess_Cue'
+    }) do
      local okS, s = pcall(loadFn, p)
      if okS and s then _hkState.killSoundObj = s; break end
     end
    end
   end
   local snd = isKill and (_hkState.killSoundObj or _hkState.hitSoundObj) or _hkState.hitSoundObj
-  if snd and _hkState.gsStatic and type(_hkState.gsStatic.PlaySound2D) == 'function' then
-   local w = (slua and slua.getWorld and slua.getWorld()) or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
-   if w then pcall(_hkState.gsStatic.PlaySound2D, w, snd, isKill and 0.85 or 0.65, isKill and 1.12 or 1.25, 0.0) end
+  if snd then
+   if pc and type(pc.ClientPlaySound) == 'function' then
+    local okCS = pcall(pc.ClientPlaySound, pc, snd, isKill and 0.9 or 0.7, isKill and 1.12 or 1.25)
+    if okCS then return end
+   end
+   if _hkState.gsStatic and type(_hkState.gsStatic.PlaySound2D) == 'function' then
+    local w = (slua and slua.getWorld and slua.getWorld()) or (type(g_vipserver_ESPWorld)=='function' and g_vipserver_ESPWorld())
+    if w then pcall(_hkState.gsStatic.PlaySound2D, w, snd, isKill and 0.9 or 0.7, isKill and 1.12 or 1.25, 0.0) end
+   end
   end
  end)
 end
@@ -13974,14 +14069,23 @@ function E.HitKillTick()
  local pc = E.PC()
  local me = nil
  pcall(function() me = GD and GD.GetPlayerCharacter and GD.GetPlayerCharacter() end)
+ local hasFiringSignal = false
  if valid(me) then
-  local firing = (me.bIsWeaponFiring == true) or (me.WeaponManagerComponent and me.WeaponManagerComponent.bIsWeaponFiring == true)
+  local wm = me.WeaponManagerComponent
+  local cw = wm and ((type(wm.GetCurrentWeapon) == 'function' and wm:GetCurrentWeapon()) or wm.CurrentWeaponReplicated)
+  local firing = (me.bIsWeaponFiring == true) or (me.bIsFiring == true)
+   or (wm and wm.bIsWeaponFiring == true)
+   or (cw and (cw.bIsFiring == true or cw.bIsWeaponFiring == true))
+   or ((_G.__AYE641_LAST_FIRE_CLOCK or 0) > 0 and (now - _G.__AYE641_LAST_FIRE_CLOCK) <= 0.65)
+  if me.bIsWeaponFiring ~= nil or me.bIsFiring ~= nil or (wm and wm.bIsWeaponFiring ~= nil) or cw then
+   hasFiringSignal = true
+  end
   if firing then _hkState.lastFireClock = now end
  end
  local ps = pc and pc.PlayerState
  if valid(ps) then
-  local curK = tonumber(ps.Kills or ps.KillNum or ps.KillsNum)
-  local curD = tonumber(ps.TotalDamage or ps.Damage)
+  local curK = tonumber(ps.Kills or ps.KillNum or ps.KillsNum or ps.KillCount or ps.PlayerKillNum)
+  local curD = tonumber(ps.TotalDamage or ps.DamageAmount or ps.Damage or ps.TotalDamageAmount)
   if curK then
    if _hkState.lastKills ~= nil and curK > _hkState.lastKills then gotKill = true end
    _hkState.lastKills = curK
@@ -13992,7 +14096,7 @@ function E.HitKillTick()
   end
  end
  if g_vipserver_ShotESP and g_vipserver_ShotESP.Enemies and ESPShared and ESPShared.GetFrameRecord then
-  local recentlyFired = (now - _hkState.lastFireClock) <= 0.45
+  local recentlyFired = (not hasFiringSignal) or ((now - _hkState.lastFireClock) <= 0.85)
   for _, item in ipairs(g_vipserver_ShotESP.Enemies) do
    local c = item and item.Character
    if c then
@@ -14049,7 +14153,8 @@ local function step()
   local okT, modT = pcall(require, 'common.time_ticker')
   if okT and modT then cachedTicker_NF = modT end
  end
- if cachedTicker_NF and cachedTicker_NF.AddTimerOnce then cachedTicker_NF.AddTimerOnce(anyActive and .1 or .5,step)end
+ local interval = (N._hkState and N._hkState.fxActive) and .033 or (anyActive and .1 or .5)
+ if cachedTicker_NF and cachedTicker_NF.AddTimerOnce then cachedTicker_NF.AddTimerOnce(interval,step)end
 end
 _G.__Aye641ResumeNewFeatures = function()
  nextFpsAssert = 0
