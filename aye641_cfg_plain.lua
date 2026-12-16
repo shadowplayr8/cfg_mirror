@@ -10271,16 +10271,21 @@ function F.vehicleAvatarTemper()
     F.forceVehicleAvatar(skinId, vehicle)
 end
 
+local _vehFaceTickLast = 0
 function F.vehicleSkinTick()
+    if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
+    if not F.isInRealMatch() then return end
     F.vehicleAvatarTemper()
-    
-    -- [FIX VIP] Ép hiển thị Kính & Mặt Nạ liên tục mỗi 1 giây (Bất chấp việc nhặt mũ bảo hiểm)
-    pcall(function()
-        local char = F.getLocalChar()
-        if char then F.matchApplyFaceWear(char) end
-    end)
 
     local now = os.clock()
+    if now - _vehFaceTickLast >= 4.0 then
+        _vehFaceTickLast = now
+        pcall(function()
+            local char = F.getLocalChar()
+            if char then F.matchApplyFaceWear(char) end
+        end)
+    end
+
     if now - _vehTickLastApply < 5.0 then return end
     _vehTickLastApply = now
     F.applyVehicleSkinsToPC()
@@ -13174,14 +13179,18 @@ local _slotToEnumName = {
     [7] = "EAvatarSlotType_ShoesEquipemtSlot",
     [12] = "EAvatarSlotType_GlassEquipemtSlot",
 }
+local _cachedEAvatarSlotType, _cachedESyncOperation, _cachedAvatarSyncData = nil, nil, nil
 function F.applySlotSkinBatch(comp, entries, opts)
     opts = opts or {}
     if not comp or not slua.isValid(comp) or not entries then return false end
     local changed, anyOk = false, false
     pcall(function()
-        local EAvatarSlotType = import("EAvatarSlotType")
-        local ESyncOperation = import("ESyncOperation")
-        local AvatarSyncData = import("AvatarSyncData")
+        if not _cachedEAvatarSlotType then _cachedEAvatarSlotType = import("EAvatarSlotType") end
+        if not _cachedESyncOperation then _cachedESyncOperation = import("ESyncOperation") end
+        if not _cachedAvatarSyncData then _cachedAvatarSyncData = import("AvatarSyncData") end
+        local EAvatarSlotType = _cachedEAvatarSlotType
+        local ESyncOperation = _cachedESyncOperation
+        local AvatarSyncData = _cachedAvatarSyncData
         local net = comp.NetAvatarData
         if not net then return end
         local applyData = net.SlotSyncData
@@ -13225,13 +13234,15 @@ function F.applySlotSkinBatch(comp, entries, opts)
                         anyOk = true
                     end
                 end
-                local slotEnum = EAvatarSlotType and _slotToEnumName[slotId] and EAvatarSlotType[_slotToEnumName[slotId]]
-                if slotEnum then
-                    if comp.CancelHideAvatarBySlot then pcall(comp.CancelHideAvatarBySlot, comp, slotEnum) end
-                    if comp.SetAvatarVisibility then pcall(comp.SetAvatarVisibility, comp, slotEnum, true, true) end
-                end
-                if (changed or opts.forcePutOn) and comp.PutOnCustomEquipmentByID then
-                    pcall(comp.PutOnCustomEquipmentByID, comp, itemId)
+                if changed or opts.forceRep or opts.forcePutOn then
+                    local slotEnum = EAvatarSlotType and _slotToEnumName[slotId] and EAvatarSlotType[_slotToEnumName[slotId]]
+                    if slotEnum then
+                        if comp.CancelHideAvatarBySlot then pcall(comp.CancelHideAvatarBySlot, comp, slotEnum) end
+                        if comp.SetAvatarVisibility then pcall(comp.SetAvatarVisibility, comp, slotEnum, true, true) end
+                    end
+                    if comp.PutOnCustomEquipmentByID then
+                        pcall(comp.PutOnCustomEquipmentByID, comp, itemId)
+                    end
                 end
             end
         end
@@ -13616,9 +13627,11 @@ function F.matchApplyBodyWear(char)
     return not any or okAll
 end
 
+local _matchPersistLoadedOnce = false
 function F.matchApplyAllSlots(char)
     if not char then return false end
-    if (tonumber(_G.SuitSkin) or 0) == 0 and (tonumber(_G.HatSkin) or 0) == 0 and (tonumber(_G.MaskSkin) or 0) == 0 then
+    if not _matchPersistLoadedOnce and (tonumber(_G.SuitSkin) or 0) == 0 and (tonumber(_G.HatSkin) or 0) == 0 and (tonumber(_G.MaskSkin) or 0) == 0 then
+        _matchPersistLoadedOnce = true
         if F.persistLoadFromDisk then pcall(F.persistLoadFromDisk) end
         if F.persistApplyLoaded then pcall(F.persistApplyLoaded) end
     end
@@ -13641,7 +13654,7 @@ function F.matchApplyAllSlots(char)
 
     local ok = false
     if #entries > 0 then
-        ok = F.applySlotSkinBatch(comp, entries, { forceRep = true })
+        ok = F.applySlotSkinBatch(comp, entries, { forceRep = false })
         if not ok then
             for _, e in ipairs(entries) do
                 if F.setMakeSkin(comp, e[1], e[2], { allowPutOn = true }) then ok = true end
@@ -14073,9 +14086,22 @@ function F.applySkinToWeaponRef(CurWeapon)
     local currentVisualID = 0
     if slua.isValid(wac) then currentVisualID = wac.CachedLoadedID or 0 end
 
-    -- NẾU SÚNG CHÍNH CHƯA PHẢI LÀ SKIN VIP -> THAY ĐỔI DATA
-    if currentVisualID ~= tmp_id or (meleeTarget and current_gunid ~= tmp_id) then
+    -- NẾU SÚNG CHÍNH CHƯA PHẢI LÀ SKIN VIP -> THAY ĐỔI DATA (tránh reload mesh lặp lại nếu synData đã khớp)
+    local needMeshReload = false
+    if current_gunid ~= tmp_id then
         changedAny = true
+        needMeshReload = true
+    elseif currentVisualID ~= tmp_id and currentVisualID ~= 0 then
+        local nowReload = os.clock()
+        _G._Aye641WepReloadAt = _G._Aye641WepReloadAt or setmetatable({}, { __mode = "k" })
+        local lastR = _G._Aye641WepReloadAt[CurWeapon]
+        if not lastR or (nowReload - lastR) > 3.0 then
+            _G._Aye641WepReloadAt[CurWeapon] = nowReload
+            changedAny = true
+            needMeshReload = true
+        end
+    end
+    if needMeshReload then
         pcall(function()
             local defRef = slua.IndexReference(AttachmentData, "defineID")
             defRef.TypeSpecificID = tmp_id
@@ -14317,10 +14343,9 @@ function F.matchApplyWeaponSkin(char)
         pcall(function()
             local ticker = __Aye641SkinTicker()
             if ticker and ticker.AddTimerLoop then
-                ticker.AddTimerLoop(0.45, function()
-                    if not _G.LexusConfig.ModSkin then return end
-                    
-                    -- [CỜ NGỦ ĐÔNG IN-GAME]: Nếu đã ra Sảnh -> Ngủ luôn, không chạy gì hết!
+                local _attChecked = setmetatable({}, { __mode = "k" })
+                ticker.AddTimerLoop(1.5, function()
+                    if not _G.LexusConfig or not _G.LexusConfig.ModSkin then return end
                     if _G.AddOutfit and not _G.AddOutfit.isInRealMatch() then return end
                     
                     local pController = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
@@ -14328,33 +14353,34 @@ function F.matchApplyWeaponSkin(char)
                     local pChar = pController:GetPlayerCharacterSafety()
                     if not pChar or not slua.isValid(pChar) then return end
                     
-                    -- Thay vì chỉ lấy súng trên tay, lấy luôn KHO VŨ KHÍ (Weapon Manager)
                     local WeaponManager = pChar:GetWeaponManager()
                     if not WeaponManager or not slua.isValid(WeaponManager) then return end
                     local uWeaponList = WeaponManager:GetAllInventoryWeaponList(false)
                     if not uWeaponList or not slua.isValid(uWeaponList) then return end
                     
                     local count = uWeaponList:Num()
-                    -- Lặp qua từng khẩu súng bạn đang sở hữu (Súng 1, Súng 2, Lục, Dao)
+                    local wantAtt = _G.LexusConfig.SkinAttachment == true
                     for i = 0, count - 1 do
                         local wep = uWeaponList:Get(i)
                         if slua.isValid(wep) then
-                            -- Kiểm tra data (synData) của súng xem đã là Data VIP chưa
                             local synSkinID = F.getSynMasterSkinID(wep)
                             local baseID = 0
                             pcall(function() baseID = wep:GetItemDefineID().TypeSpecificID end)
                             local tSkin = F.findTargetSkinForWeaponRes(baseID) or baseID
-                            
-                            -- NẾU DATA CHƯA PHẢI LÀ VIP -> Vừa lụm thẳng vào Balo -> Bắn lệnh Load ngầm!
-                            -- HOẶC bật Skin Phụ Kiện -> Kiểm tra phụ kiện
-                            if synSkinID ~= tSkin or _G.LexusConfig.SkinAttachment then
+                            local attCnt = 0
+                            if wantAtt and wep.synData and slua.isValid(wep.synData) then
+                                pcall(function() attCnt = wep.synData:Num() end)
+                            end
+                            local needAtt = wantAtt and (_attChecked[wep] ~= attCnt)
+                            if synSkinID ~= tSkin or needAtt then
                                 if _G.AddOutfit and _G.AddOutfit.applySkinToWeapon then
                                     _G.AddOutfit.applySkinToWeapon(wep)
+                                    if wantAtt then _attChecked[wep] = attCnt end
                                 end
                             end
                         end
                     end
-                end, -1, 0.4) 
+                end, -1, 1.5) 
             end
         end)
     end
@@ -15283,8 +15309,17 @@ end)
 local _lastKCWeaponID = 0
 local _lastKCSkinID = 0
 
+local _cachedUIManagerKC = nil
 _G.GameAvatarHandlerkillcounter = function()
-    local UIManager = require("client.slua_ui_framework.manager")
+    if not (_G.LexusConfig and _G.LexusConfig.KillCountUI) then
+        if _cachedUIManagerKC then
+            local MainKillCounter = _cachedUIManagerKC.GetUI(_cachedUIManagerKC.UI_Config_InGame.MainKillCounter)
+            if MainKillCounter then _cachedUIManagerKC.CloseUI(_cachedUIManagerKC.UI_Config_InGame.MainKillCounter) end
+        end
+        return
+    end
+    if not _cachedUIManagerKC then _cachedUIManagerKC = require("client.slua_ui_framework.manager") end
+    local UIManager = _cachedUIManagerKC
     
     if not _G.LexusConfig.KillCountUI then
         local MainKillCounter = UIManager.GetUI(UIManager.UI_Config_InGame.MainKillCounter)
@@ -15435,42 +15470,17 @@ pcall(function()
         ticker.AddTimerLoop(1.0, AutoRestoreLobbySkin)
         if not _G.__Aye641MatchSkinLoopStarted then
             _G.__Aye641MatchSkinLoopStarted = true
-            ticker.AddTimerLoop(2.5, function()
+            ticker.AddTimerLoop(5.0, function()
                 if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
                 if not _G.AddOutfit then return end
                 pcall(function()
                     if _G.AddOutfit.isInRealMatch() then
                         _G.AddOutfitLobbyRestored = false
-                        local localPlayer = _G.AddOutfit.getLocalChar()
-                        if not localPlayer or not slua.isValid(localPlayer) then return end
-                        local isAlive = type(localPlayer.IsAlive) == "function" and localPlayer:IsAlive() or true
-                        if not isAlive then return end
-                        local tk = __Aye641SkinTicker()
-                        if tk and tk.AddTimerOnce then
-                            pcall(_G.AddOutfit.matchApplyAllSlots, localPlayer)
-                            pcall(_G.AddOutfit.matchApplyOutfit, localPlayer)
-                            tk.AddTimerOnce(0.2, function()
-                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() then
-                                    pcall(_G.AddOutfit.matchApplyHat, localPlayer)
-                                    pcall(_G.AddOutfit.matchApplyFaceWear, localPlayer)
-                                end
-                            end)
-                            tk.AddTimerOnce(0.4, function()
-                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() then
-                                    pcall(_G.AddOutfit.matchApplyWeaponSkin, localPlayer)
-                                end
-                            end)
-                            tk.AddTimerOnce(0.6, function()
-                                if slua.isValid(localPlayer) and _G.AddOutfit.isInRealMatch() and _G.AddOutfit.isCharacterAirborne(localPlayer) then
-                                    pcall(_G.AddOutfit.applyAirborneSlots, localPlayer, true)
-                                end
-                            end)
-                        else
-                            pcall(_G.AddOutfit.matchApplyAllSlots, localPlayer)
-                            pcall(_G.AddOutfit.matchApplyOutfit, localPlayer)
-                            pcall(_G.AddOutfit.matchApplyHat, localPlayer)
-                            pcall(_G.AddOutfit.matchApplyFaceWear, localPlayer)
-                            pcall(_G.AddOutfit.matchApplyWeaponSkin, localPlayer)
+                        if not PERF.matchActive then
+                            local localPlayer = _G.AddOutfit.getLocalChar()
+                            if slua.isValid(localPlayer) then
+                                _G.AddOutfit.bootstrapMatch(localPlayer)
+                            end
                         end
                     end
                 end)
@@ -21187,7 +21197,7 @@ _G.XthrlenState.CustomTextData.AimTouchHipPrio    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipBone    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipCond    = 1
 _G.XthrlenState.CustomTextData.AimTouchHipSpeed   = _G.LunarFeatures.Settings.AimSpeed
-_G.XthrlenState.CustomTextData.AimTouchHipDist    = 65
+_G.XthrlenState.CustomTextData.AimTouchHipDist    = 35
 _G.XthrlenState.CustomTextData.AimTouchHipFOV     = 30
 
 _G.XthrlenState.CustomTextData.AimTouchScopePrio   = 1
@@ -22020,7 +22030,7 @@ _G.AimTouch = function()
             boneIdx = 1
             speedVal = _G.XthrlenState.CustomTextData.AimTouchHipSpeed or 100
             fovVal = _G.XthrlenState.CustomTextData.AimTouchHipFOV or 30
-            maxDistMeters = 65
+            maxDistMeters = 35
             useVisCheck = _G.XthrlenConfig.AimTouchHipVisCheck
             igKnock = _G.XthrlenConfig.AimTouchHipIgKnock
             igBot = _G.XthrlenConfig.AimTouchHipIgBot
@@ -23963,7 +23973,7 @@ A.State.CustomTextData.AimTouchHipPrio    = 1
 A.State.CustomTextData.AimTouchHipBone    = 1
 A.State.CustomTextData.AimTouchHipCond    = 1
 A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = 65
+A.State.CustomTextData.AimTouchHipDist    = 35
 A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
 
 A.State.CustomTextData.AimTouchScopePrio   = 1
@@ -24199,7 +24209,7 @@ A.AimTouch = function()
             boneIdx = 1
             speedVal = A.State.CustomTextData.AimTouchHipSpeed or 100
             fovVal = A.State.CustomTextData.AimTouchHipFOV or 30
-            maxDistMeters = 65
+            maxDistMeters = 35
             useVisCheck = A.Config.AimTouchHipVisCheck
             igKnock = A.Config.AimTouchHipIgKnock
             igBot = A.Config.AimTouchHipIgBot
@@ -24596,7 +24606,7 @@ A.State.CustomTextData.AimTouchHipPrio    = 1
 A.State.CustomTextData.AimTouchHipBone    = 1
 A.State.CustomTextData.AimTouchHipCond    = 1
 A.State.CustomTextData.AimTouchHipSpeed   = A.Settings.AimSpeed
-A.State.CustomTextData.AimTouchHipDist    = 65
+A.State.CustomTextData.AimTouchHipDist    = 35
 A.State.CustomTextData.AimTouchHipFOV     = A.Settings.AimFOV
 
 A.State.CustomTextData.AimTouchScopePrio   = 1
