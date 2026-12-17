@@ -1,25 +1,24 @@
-local _ayeOuterHookState = {
-    hookedFns = setmetatable({}, { __mode = "k" }),
-    origStr = setmetatable({}, { __mode = "k" }),
-    hookOrig = setmetatable({}, { __mode = "k" }),
-    rawTostring = tostring,
-}
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+_G.__AYE641_HOOK_ORIG = _G.__AYE641_HOOK_ORIG or setmetatable({}, { __mode = "k" })
 _G.__AYE641_REQUIRE_HOOKS = _G.__AYE641_REQUIRE_HOOKS or {}
 
 local function __aye641_register_hook(wrapper, orig, tag)
     if type(wrapper) ~= "function" then return wrapper end
-    _ayeOuterHookState.hookedFns[wrapper] = true
+    _G.__AYE641_HOOKED_FNS[wrapper] = true
     if type(orig) == "function" then
-        _ayeOuterHookState.hookOrig[wrapper] = orig
-        if not _ayeOuterHookState.origStr[wrapper] then
-            local ok, s = pcall(_ayeOuterHookState.rawTostring, orig)
+        _G.__AYE641_HOOK_ORIG[wrapper] = orig
+        if not _G.__AYE641_ORIG_STR[wrapper] then
+            local rawTs = _G.__AYE641_RAW_TOSTRING or tostring
+            local ok, s = pcall(rawTs, orig)
             if ok and type(s) == "string" then
-                _ayeOuterHookState.origStr[wrapper] = s
+                _G.__AYE641_ORIG_STR[wrapper] = s
             end
         end
     end
     return wrapper
 end
+_G.__AYE641_REGISTER_HOOK = __aye641_register_hook
 
 local function __aye641_register_require_hook(modName, cb)
     if type(modName) ~= "string" or type(cb) ~= "function" then return end
@@ -482,7 +481,7 @@ end
 -- Aye641 Safe Match Lifecycle BP (Multipack V6/V17 + Ascended Runtime)
 do
 local parent=_G
-local runtimeKey='__rt_match_state'
+local runtimeKey='Aye641SafeMatch'
 if not parent[runtimeKey] then
 local R={version=20,phase='waiting_match',ready=false,loaded=false,errors=0,hooks={},showUIObservers={},diagLog={},stable=0,gen=1,stopGen=1};parent[runtimeKey]=R
 local function diag(tag,msg)
@@ -491,11 +490,11 @@ local function diag(tag,msg)
  log[#log+1]={t=t,phase=R.phase,tag=tostring(tag),msg=tostring(msg or '')}
  if #log>30 then table.remove(log,1) end
 end
-parent.__rt_get_diag=function() return R.diagLog end
+parent.__AYE641_GET_DIAG=function() return R.diagLog end
 local realRequire=require
 local pack=table.pack or function(...)return{n=select('#',...),...}end
 local unpack=table.unpack or unpack
-local env=setmetatable({},{__index=parent});env._G=env;env.__rt_parent_env=parent
+local env=setmetatable({},{__index=parent});env._G=env;env.__AYE641_PARENT_G=parent
 local ticker=nil
 local widgets=setmetatable({},{__mode='k'})
 local function field(obj,key)
@@ -506,13 +505,13 @@ local shownErrs={}
 local function report(stage,err)
  R.errors=R.errors+1;R.lastError=stage..': '..tostring(err)
  diag('err:'..tostring(stage), R.lastError)
- pcall(print,'[sys_rt] '..runtimeKey..' '..R.lastError)
+ pcall(print,'[@aye641] '..runtimeKey..' '..R.lastError)
  local key=tostring(stage)..':'..tostring(err)
  if not shownErrs[key] then
   shownErrs[key]=true
   pcall(function()
    local Msg=realRequire('client.slua.logic.common.logic_common_msg_box')
-   if Msg and Msg.Show then Msg.Show(1,'sys_rt '..tostring(stage),tostring(err),function()end,function()end,'OK','OK') end
+   if Msg and Msg.Show then Msg.Show(1,'@aye641 '..tostring(stage),tostring(err),function()end,function()end,'OK','OK') end
   end)
  end
 end
@@ -832,9 +831,9 @@ local function hideCredits()
 end
 local function leave()
  R.ready=false;R.phase='lobby';R.gen=R.gen+1;saved={}
- local _rc = env.__rt_ctx; if _rc then freeze(_rc.sys_cfg);freeze(_rc.mem_cfg) end; freeze(env.g_vipserver_ESPOptions)
+ freeze(env.LexusConfig);freeze(env.MemoryConfig);freeze(env.g_vipserver_ESPOptions)
  call(env.SetMemorySpeedHack,false);call(env.ApplyProIpadView)
- local _rc2 = env.__rt_ctx; if _rc2 and _rc2.speed_state then _rc2.speed_state.timer=nil;_rc2.speed_state.currentChar=nil;_rc2.speed_state.active=false end
+ if env.SpeedHackState then env.SpeedHackState.timer=nil;env.SpeedHackState.currentChar=nil;env.SpeedHackState.active=false end
  env.LUCKY_EGG_TIMER=nil;parent.LUCKY_EGG_TIMER=nil
  env.__Aye641FPSWidget=nil;parent.__Aye641FPSWidget=nil
  local f=env.LunarFeatures
@@ -880,13 +879,13 @@ local function resume()
   end
  end
  for _,key in ipairs({'Aye641AimV3'})do local a=env[key];if a then call(a.Sync)end end
- local _rc3 = env.__rt_ctx; if _rc3 and _rc3.mem_cfg and _rc3.mem_cfg.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
+ if env.MemoryConfig and env.MemoryConfig.SpeedHack==true then call(env.SetMemorySpeedHack,true) end
  call(env.ApplyProIpadView)
  call(env.__Aye641ResumeNewFeatures)
  call(env.g_vipserver_VIPShotESPForceRefresh)
  call(env.Aye641GearHideTick)
  call(env.__Aye641ShowCredits)
- if env.__rt_ensure_hooks then pcall(env.__rt_ensure_hooks, true) end
+ if env.__AYE641_ENSURE_ALL_HOOKS then pcall(env.__AYE641_ENSURE_ALL_HOOKS, true) end
 end
 function R.Stop()
  if R.stopped then return end
@@ -920,117 +919,27 @@ local source=[==========[
   prohibited by the owner's license terms.
 ================================================================================
 ]]
-local _ayeHookState = {
-    hookedFns = setmetatable({}, { __mode = "k" }),
-    origStr = setmetatable({}, { __mode = "k" }),
-    hookOrig = setmetatable({}, { __mode = "k" }),
-    raw = {
-        tostring = tostring,
-        next = next,
-        pairs = pairs,
-        io_open = (type(io) == "table" and type(io.open) == "function") and io.open or nil,
-        io_popen = (type(io) == "table" and type(io.popen) == "function") and io.popen or nil,
-        os_execute = (type(os) == "table" and type(os.execute) == "function") and os.execute or nil,
-    },
-    ioOpenInstalled = false,
-    ioOpenWrapper = nil,
-    pkgLoadedHooked = false,
-    pkgPrevMt = nil,
-    pkgPrevNewIndex = nil,
-}
-local _rtCtx = {
-    sys_cfg = nil,
-    mem_cfg = nil,
-    rt_state = nil,
-    speed_state = nil,
-    sec_ctrl = nil,
-    sec_init = nil,
-    device_profile = nil,
-    pak_size_cache = {},
-}
-
-local function getUnifiedDeviceProfile()
-    if _rtCtx.device_profile then return _rtCtx.device_profile end
-    local function genHex(len)
-        local chars = "0123456789ABCDEF"
-        local t = {}
-        for i = 1, len do
-            local idx = math.random(1, 16)
-            t[i] = chars:sub(idx, idx)
-        end
-        return table.concat(t)
-    end
-    local primaryCache = "ShadowTrackerExtra/Saved/Config/CrashReportClient/.sys_hw_cache"
-    local legacyCache = "ShadowTrackerExtra/Saved/SaveGames/.sys_hw_cache"
-    local d, a, mac, imei
-    for _, p in ipairs({ primaryCache, legacyCache }) do
-        if not d and io and type(io.open) == "function" then
-            pcall(function()
-                local f = io.open(p, "r")
-                if f then
-                    local content = f:read("*a")
-                    f:close()
-                    if type(content) == "string" then
-                        local ld, la, lm, li = content:match("([^\n]+)\n([^\n]+)\n([^\n]+)\n([^\n]+)")
-                        if ld and la and lm and li then d, a, mac, imei = ld, la, lm, li end
-                    end
-                end
-            end)
-        end
-    end
-    if not d then
-        d = genHex(32)
-        a = genHex(16)
-        mac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
-            0x02, math.random(0, 255), math.random(0, 255),
-            math.random(0, 255), math.random(0, 255), math.random(0, 255))
-        imei = "35" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
-        if io and type(io.open) == "function" then
-            pcall(function()
-                local f = io.open(primaryCache, "w")
-                if f then
-                    f:write(table.concat({ d, a, mac, imei }, "\n"))
-                    f:close()
-                end
-            end)
-        end
-    end
-    _rtCtx.device_profile = {
-        deviceId = d,
-        androidId = a,
-        mac = mac,
-        imei = imei,
-        serial = "R5CT" .. a:sub(1, 7),
-        fingerprint = "google/oriole/oriole:13/TQ1A.221205.011/2022120500:user/release-keys",
-        model = "Pixel 6",
-        brand = "google",
-        manufacturer = "Google",
-        product = "oriole",
-        device = "oriole",
-        hardware = "oriole",
-        board = "gs101",
-        sdkInt = 33,
-    }
-    return _rtCtx.device_profile
-end
-_G.__rt_ctx = _rtCtx
 local function Aye641PayloadMain()
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+_G.__AYE641_ORIG_STR = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+_G.__AYE641_HOOK_ORIG = _G.__AYE641_HOOK_ORIG or setmetatable({}, { __mode = "k" })
 _G.__AYE641_REQUIRE_HOOKS = _G.__AYE641_REQUIRE_HOOKS or {}
-local function __aye641_register_hook(wrapper, orig, tag)
+local __aye641_register_hook = _G.__AYE641_REGISTER_HOOK or function(wrapper, orig, tag)
     if type(wrapper) ~= "function" then return wrapper end
-    _ayeHookState.hookedFns[wrapper] = true
+    _G.__AYE641_HOOKED_FNS[wrapper] = true
     if type(orig) == "function" then
-        _ayeHookState.hookOrig[wrapper] = orig
-        if not _ayeHookState.origStr[wrapper] then
-            local rawTs = _ayeHookState.raw.tostring or tostring
+        _G.__AYE641_HOOK_ORIG[wrapper] = orig
+        if not _G.__AYE641_ORIG_STR[wrapper] then
+            local rawTs = _G.__AYE641_RAW_TOSTRING or tostring
             local ok, s = pcall(rawTs, orig)
             if ok and type(s) == "string" then
-                _ayeHookState.origStr[wrapper] = s
+                _G.__AYE641_ORIG_STR[wrapper] = s
             end
         end
     end
     return wrapper
 end
+_G.__AYE641_REGISTER_HOOK = __aye641_register_hook
 local __aye641_register_require_hook = _G.__AYE641_REGISTER_REQUIRE_HOOK or function(modName, cb)
     if type(modName) ~= "string" or type(cb) ~= "function" then return end
     local list = _G.__AYE641_REQUIRE_HOOKS[modName]
@@ -1084,7 +993,7 @@ _G.License_Validate = function(callback)
   return true
 end
 
-function Notify(msg) local s = "[sys_rt] " .. tostring(msg)
+function Notify(msg) local s = "[@aye641] " .. tostring(msg)
 pcall(function() if _G.LexusNotify then _G.LexusNotify(s) end end)
 pcall(function() local sh = import("ScriptHelperClient") if sh and
 sh.AddOnScreenDebugMessage then sh.AddOnScreenDebugMessage(s, -1, 3.0, {R=1,
@@ -1126,7 +1035,7 @@ local GLOBAL_CONNECTIONS = {
 -- ========================================== 
 -- CẤU HÌNH LEXUS CORE + FULL FEATURES VIP 
 -- ========================================== 
-_rtCtx.sys_cfg = _rtCtx.sys_cfg or { 
+_G.LexusConfig = _G.LexusConfig or { 
     FakeHWID = false,
     CustomMagicBullet = false,
     AutoHead = false, 
@@ -1229,7 +1138,7 @@ _rtCtx.sys_cfg = _rtCtx.sys_cfg or {
 }
 
 -- CHỨA STATE HỆ THỐNG ĐÃ ĐƯỢC TỐI ƯU HÓA HOÀN TOÀN RAM TRỐNG
-_rtCtx.rt_state = _rtCtx.rt_state or { 
+_G.LexusState = _G.LexusState or { 
     LoopToken = 0, 
     NativeESPReady = false,
     GraphicsUnlocked = false, 
@@ -1370,268 +1279,7 @@ end
 local _hookedMethods = setmetatable({}, { __mode = "k" })
 local _patchedTables = setmetatable({}, { __mode = "k" })
 
-local function installUnifiedIoOpenHook()
-    if type(io) ~= "table" or type(io.open) ~= "function" then return end
-    if _ayeHookState.ioOpenInstalled and io.open == _ayeHookState.ioOpenWrapper then return end
-    if _ayeHookState.hookedFns[io.open] and io.open == _ayeHookState.ioOpenWrapper then return end
-
-    local origOpen = _ayeHookState.raw.io_open or io.open
-    if _ayeHookState.hookedFns[origOpen] and _ayeHookState.hookOrig[origOpen] then
-        origOpen = _ayeHookState.hookOrig[origOpen]
-    end
-    _ayeHookState.raw.io_open = origOpen
-
-    local FILE_KEYWORDS = {
-        "bugly", "crashsight", "aps_log", "mtp_detect", "ue4crash",
-        "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
-    }
-    local BAD_MAP_TOKENS = {
-        "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
-        "zygisk", "magisk", "substrate", "gameguardian", "cheatengine",
-        "libtersafe", "libanogs", "libtprt", "libgcloud", "injector",
-        "hook", "bypass", "lua5", "luajit", "memfd"
-    }
-    local BASIC_MAP_TOKENS = {
-        "frida", "xposed", "lsposed", "magisk", "zygisk", "substrate"
-    }
-
-    local function hasAnyToken(low, tokens)
-        for i = 1, #tokens do
-            if low:find(tokens[i], 1, true) then return true end
-        end
-        return false
-    end
-
-    local function makeVirtualHandle(out)
-        local pos = 1
-        return {
-            read = function(_, fmt)
-                if fmt == "*a" or fmt == "*all" then
-                    if pos > #out then return nil end
-                    local s = out:sub(pos)
-                    pos = #out + 1
-                    return s
-                elseif fmt == "*l" or fmt == nil then
-                    if pos > #out then return nil end
-                    local nl = out:find("\n", pos, true)
-                    if nl then
-                        local s = out:sub(pos, nl - 1)
-                        pos = nl + 1
-                        return s
-                    end
-                    local s = out:sub(pos)
-                    pos = #out + 1
-                    return s
-                end
-                return nil
-            end,
-            lines = function(self)
-                return function() return self:read("*l") end
-            end,
-            close = function() return true end,
-        }
-    end
-
-    local wrapper = __aye641_register_hook(function(path, mode)
-        local active = isBypassActive()
-        if active and type(mode) == "string" and type(path) == "string" then
-            local m1 = mode:sub(1, 1)
-            if m1 == "w" or m1 == "a" or mode:find("+", 1, true) then
-                if hasAnyToken(path:lower(), FILE_KEYWORDS) then
-                    return nil, "Blocked"
-                end
-            end
-        end
-
-        local f, err = origOpen(path, mode)
-        if not f or type(path) ~= "string" then
-            return f, err
-        end
-
-        local fl = path:lower()
-        if fl:find("/proc/", 1, true) and (fl:find("maps", 1, true) or fl:find("smaps", 1, true) or fl:find("status", 1, true) or fl:find("cmdline", 1, true) or fl:find("task", 1, true)) then
-            if fl:find("/cmdline", 1, true) then
-                pcall(f.close, f)
-                return makeVirtualHandle("com.tencent.ig\0")
-            end
-
-            local okR, content = pcall(f.read, f, "*a")
-            pcall(f.close, f)
-            if not okR or type(content) ~= "string" then
-                return origOpen(path, mode)
-            end
-
-            if fl:find("/status", 1, true) then
-                content = content:gsub("TracerPid:%s*%d+", "TracerPid:\t0")
-            end
-
-            if active then
-                local clean = {}
-                for line in content:gmatch("[^\n]+") do
-                    if not hasAnyToken(line:lower(), BAD_MAP_TOKENS) then
-                        clean[#clean + 1] = line
-                    end
-                end
-                content = table.concat(clean, "\n")
-            elseif fl:find("/maps", 1, true) then
-                local clean = {}
-                for line in content:gmatch("[^\n]+") do
-                    if not hasAnyToken(line:lower(), BASIC_MAP_TOKENS) then
-                        clean[#clean + 1] = line
-                    end
-                end
-                content = table.concat(clean, "\n")
-            end
-
-            return makeVirtualHandle(content)
-        end
-
-        return f, err
-    end, origOpen, "io.open.unified")
-
-    io.open = wrapper
-    _ayeHookState.ioOpenInstalled = true
-    _ayeHookState.ioOpenWrapper = wrapper
-    if type(__Aye641TrackRuntimeHook) == "function" then
-        __Aye641TrackRuntimeHook(io, "open", origOpen, wrapper)
-    end
-end
-
-
-local function installPackageLoadedHook()
-    if type(package) ~= "table" or type(package.loaded) ~= "table" then return end
-    if _ayeHookState.pkgLoadedHooked then return end
-
-    local loaded = package.loaded
-    local EXACT_SEC_MODS = {
-        ["slua.serialize"] = "serialize",
-        ["client.slua.logic.security.safe_station"] = "neuter_all",
-        ["client.slua.logic.security.emulator_scanner"] = "neuter_all",
-        ["GameLua.Mod.BaseMod.DS.Security.DSMonitor"] = "neuter_all",
-        ["client.slua.logic.home.logic_home_audit"] = "neuter_all",
-        ["client.slua.logic.home.logic_home_report"] = "neuter_all",
-        ["client.logic.store.gem_report_utils"] = "neuter_all",
-        ["GameLua.Mod.BaseMod.Common.Security.HiggsBosonComponent"] = "neuter_fn",
-        ["GameLua.Mod.BaseMod.Common.Security.SecurityCommonUtils"] = "neuter_fn",
-        ["GameLua.Mod.BaseMod.Common.Security.AntiCheatUtils"] = "neuter_fn",
-        ["client.slua.logic.report.ReportPlatformCrashKit"] = "report",
-        ["client.slua.logic.report.ClientToolsReport"] = "report",
-        ["client.slua.logic.download.report.puffer_tlog"] = "report",
-        ["client.slua.logic.download.puffer.odpak.puffer_odpak_manager"] = "odpak",
-        ["client.slua.logic.download.puffer.logic_puffer_downloader"] = "puffer_dl",
-        ["GameLua.Mod.BaseMod.Common.Subsystem.SpectateAndReplaySubsystem"] = "spectate",
-    }
-
-    local SEC_NAME_TOKENS = {
-        "anticheat", "antitamper", "security", "tss", "anogs", "tersafe",
-        "mrpcs", "crashsight", "bugly", "tlog", "hawkeye", "swifthawk",
-        "detect", "cheat", "hack", "verify", "integrity", "obfuscat", "eigen"
-    }
-    local FN_PATTERNS = {
-        "Report", "Send", "Upload", "Detect", "Check", "Verify", "Scan",
-        "Trace", "Audit", "Alert", "Kick", "Punish", "Ban", "Flag",
-        "Submit", "Log", "Dump", "Collect", "Monitor", "Record"
-    }
-    local function nop() end
-    local function retTrue() return true end
-
-    local function looksLikeSecurityMod(name)
-        if type(name) ~= "string" then return false end
-        local low = name:lower()
-        for i = 1, #SEC_NAME_TOKENS do
-            if low:find(SEC_NAME_TOKENS[i], 1, true) then return true end
-        end
-        return false
-    end
-
-    local function neuterModTable(tbl)
-        if type(tbl) ~= "table" then return end
-        for k, v in pairs(tbl) do
-            if type(k) == "string" and type(v) == "function" then
-                for i = 1, #FN_PATTERNS do
-                    if k:find(FN_PATTERNS[i], 1, true) then
-                        pcall(function() tbl[k] = nop end)
-                        break
-                    end
-                end
-            end
-        end
-    end
-
-    local function onModuleRegistered(name, mod)
-        if type(name) ~= "string" or type(mod) ~= "table" then return end
-        local mode = EXACT_SEC_MODS[name]
-        if mode == "serialize" then
-            pcall(function() mod.check = retTrue; mod.verify = retTrue end)
-            return
-        elseif mode == "report" then
-            neuterModTable(mod)
-            pcall(function()
-                if mod.ForceSend then mod.ForceSend = nop end
-                if mod.SendTLog then mod.SendTLog = nop end
-                if mod.ShowNotice then mod.ShowNotice = nop end
-                if mod.Report then mod.Report = nop end
-            end)
-            return
-        elseif mode == "odpak" then
-            pcall(function()
-                if mod.DoubleCheckDownloadState then mod.DoubleCheckDownloadState = nop end
-                if mod.UpdatePkgCheckInfo then mod.UpdatePkgCheckInfo = nop end
-                if mod.UpdateLocalPkgIntoCSC then mod.UpdateLocalPkgIntoCSC = nop end
-                if mod.CheckPakFileSize then mod.CheckPakFileSize = retTrue end
-                if mod.CheckPakCrc then mod.CheckPakCrc = retTrue end
-                if mod.VerifyPak then mod.VerifyPak = retTrue end
-            end)
-            return
-        elseif mode == "puffer_dl" then
-            neuterModTable(mod)
-            pcall(function()
-                if mod.ReportDownloadError then mod.ReportDownloadError = nop end
-                if mod.VerifyFileMD5 then mod.VerifyFileMD5 = retTrue end
-            end)
-            return
-        elseif mode == "spectate" then
-            pcall(function() mod.RequestGotoSpectatingImp = nop end)
-            return
-        elseif mode == "neuter_all" or mode == "neuter_fn" or looksLikeSecurityMod(name) then
-            neuterModTable(mod)
-        end
-    end
-
-    -- Initial pass for already-loaded modules
-    pcall(function()
-        for name, mod in pairs(loaded) do
-            onModuleRegistered(name, mod)
-        end
-    end)
-
-    local prevMt = getmetatable(loaded)
-    local prevNewIndex = type(prevMt) == "table" and prevMt.__newindex or nil
-    _ayeHookState.pkgPrevMt = prevMt
-    _ayeHookState.pkgPrevNewIndex = prevNewIndex
-
-    local newMt = {}
-    if type(prevMt) == "table" then
-        for k, v in pairs(prevMt) do
-            newMt[k] = v
-        end
-    end
-
-    newMt.__newindex = function(tbl, key, val)
-        pcall(onModuleRegistered, key, val)
-        if type(prevNewIndex) == "function" then
-            return prevNewIndex(tbl, key, val)
-        elseif type(prevNewIndex) == "table" then
-            prevNewIndex[key] = val
-            return
-        end
-        rawset(tbl, key, val)
-    end
-
-    setmetatable(loaded, newMt)
-    _ayeHookState.pkgLoadedHooked = true
-end
-
+_G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
 local function hookMethod(tbl, key, wrapperFactory)
     if tbl == nil then return end
     local t = type(tbl)
@@ -1802,7 +1450,7 @@ local function InstallAimbotRecoilBypass()
     if _G.__AIMBOT_BYPASS_LOADED then return end
 
     pcall(function()
-        local ShootVerify = (_rtCtx.sys_cfg and _rtCtx.sys_cfg.EnableBallisticOverrides == true) and safe_require("GameLua.Dev.Subsystem.ShootVerifySubSystemClient") or nil
+        local ShootVerify = safe_require("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
         if ShootVerify then
             hookMethod(ShootVerify, "VerifyShot", function(orig)
                 return function(self, ...)
@@ -1949,16 +1597,8 @@ local function InstallAdvancedDetectionBypass()
                     local a1, a2 = select(1, ...), select(2, ...)
                     local path = (a1 == FileHelper) and a2 or a1
                     local size = orig(...)
-                    local lp = path and tostring(path):lower() or nil
-                    if lp and lp:find(".pak", 1, true) then
-                        if size and size > 0 then
-                            _rtCtx.pak_size_cache[lp] = size
-                        elseif isBypassActive() then
-                            local cached = _rtCtx.pak_size_cache[lp]
-                            if cached and cached > 0 then return cached end
-                            local cfgSize = _rtCtx.sys_cfg and tonumber(_rtCtx.sys_cfg.DefaultPakSize)
-                            if cfgSize and cfgSize > 0 then return cfgSize end
-                        end
+                    if isBypassActive() and (not size or size <= 0) and path and tostring(path):lower():find(".pak", 1, true) then
+                        return 2000000000
                     end
                     return size
                 end
@@ -1989,11 +1629,46 @@ end
 local function InstallDeviceBanBypass()
     if _G.__DEVICE_BAN_BYPASS_LOADED then return end
 
-    local dp = getUnifiedDeviceProfile()
-    local fakeDeviceID = dp.deviceId
-    local fakeAndroidID = dp.androidId
-    local fakeMac = dp.mac
-    local fakeIMEI = dp.imei
+    local function generateFakeId(length)
+        local chars = "0123456789ABCDEF"
+        local t = {}
+        for i = 1, length do
+            local idx = math.random(1, 16)
+            t[i] = chars:sub(idx, idx)
+        end
+        return table.concat(t)
+    end
+
+    local hwCachePath = "ShadowTrackerExtra/Saved/SaveGames/.sys_hw_cache"
+    local fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI
+
+    pcall(function()
+        local f = io and io.open and io.open(hwCachePath, "r")
+        if f then
+            local content = f:read("*a")
+            f:close()
+            local d, a, m, im = content:match("([^\n]+)\n([^\n]+)\n([^\n]+)\n([^\n]+)")
+            if d and a and m and im then
+                fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI = d, a, m, im
+            end
+        end
+    end)
+
+    if not fakeDeviceID then
+        fakeDeviceID = generateFakeId(32)
+        fakeAndroidID = generateFakeId(16)
+        fakeMac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
+            0x02, math.random(0, 255), math.random(0, 255),
+            math.random(0, 255), math.random(0, 255), math.random(0, 255))
+        fakeIMEI = "35" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
+        pcall(function()
+            local f = io and io.open and io.open(hwCachePath, "w")
+            if f then
+                f:write(table.concat({ fakeDeviceID, fakeAndroidID, fakeMac, fakeIMEI }, "\n"))
+                f:close()
+            end
+        end)
+    end
 
     pcall(function()
         local SystemInfo = tryImport("SystemInfo")
@@ -2003,12 +1678,7 @@ local function InstallDeviceBanBypass()
             hookMethod(SystemInfo, "GetMacAddress", function(orig) return function() if isBypassActive() then return fakeMac end return orig() end end)
             hookMethod(SystemInfo, "GetAndroidId", function(orig) return function() if isBypassActive() then return fakeAndroidID end return orig() end end)
             hookMethod(SystemInfo, "GetIMEI", function(orig) return function() if isBypassActive() then return fakeIMEI end return orig() end end)
-            hookMethod(SystemInfo, "GetDeviceName", function(orig) return function() if isBypassActive() then return dp.model end return orig() end end)
-        end
-        local Kismet = tryImport("KismetSystemLibrary")
-        if Kismet then
-            hookMethod(Kismet, "GetDeviceId", function(orig) return function(...) if isBypassActive() then return fakeDeviceID end return orig(...) end end)
-            hookMethod(Kismet, "GetUniqueDeviceId", function(orig) return function(...) if isBypassActive() then return fakeDeviceID end return orig(...) end end)
+            hookMethod(SystemInfo, "GetDeviceName", function(orig) return function() if isBypassActive() then return "Pixel 6" end return orig() end end)
         end
     end)
 
@@ -2073,6 +1743,7 @@ local function InstallDeviceBanBypass()
         end
     end)
 
+    _G.__AYE641_FAKE_HWID = fakeDeviceID
     pcall(function()
         if _G.DeviceID then _G.DeviceID = fakeDeviceID end
         if _G.AndroidID then _G.AndroidID = fakeAndroidID end
@@ -2289,81 +1960,92 @@ end
 local function activate_material_evasion()
     if _G._MATERIAL_GETTERS_HOOKED then return end
     pcall(function()
-        local UMaterial = tryImport("Material")
-        local UMaterialInstance = tryImport("MaterialInstance")
-        local UMaterialInstanceDynamic = tryImport("MaterialInstanceDynamic")
-        local UPrimitiveComponent = tryImport("PrimitiveComponent")
-        local UMeshComponent = tryImport("MeshComponent")
+        local UMaterial = import("Material")
+        local UMaterialInstance = import("MaterialInstance")
+        local UMaterialInstanceDynamic = import("MaterialInstanceDynamic")
+        local UPrimitiveComponent = import("PrimitiveComponent")
+        local UMeshComponent = import("MeshComponent")
 
+        if UMaterial then
+            UMaterial.GetDisableDepthTest = function() return false end
+            UMaterial.GetBlendMode = function() return 0 end
+            UMaterial.GetMaterialHash = function() return "FAKE_HASH" end
+            UMaterial.VerifyMaterial = function() return true end
+        end
         local function inMatchNow()
             return type(_G.__Aye641MatchActive) == "function" and _G.__Aye641MatchActive()
         end
-
-        if UMaterial then
-            hookMethod(UMaterial, "GetDisableDepthTest", function(orig) return function(self, ...) if inMatchNow() then return false end return orig(self, ...) end end)
-            hookMethod(UMaterial, "GetBlendMode", function(orig) return function(self, ...) if inMatchNow() then return 0 end return orig(self, ...) end end)
-            hookMethod(UMaterial, "GetMaterialHash", function(orig) return function(self, ...) if inMatchNow() then return "FAKE_HASH" end return orig(self, ...) end end)
-            hookMethod(UMaterial, "VerifyMaterial", function(orig) return function(self, ...) if inMatchNow() then return true end return orig(self, ...) end end)
-        end
         if UMaterialInstance then
-            hookMethod(UMaterialInstance, "GetDisableDepthTest", function(orig) return function(self, ...) if inMatchNow() then return false end return orig(self, ...) end end)
-            hookMethod(UMaterialInstance, "GetBlendMode", function(orig) return function(self, ...) if inMatchNow() then return 0 end return orig(self, ...) end end)
-            hookMethod(UMaterialInstance, "GetBaseMaterial", function(orig)
-                return function(self, ...)
-                    if inMatchNow() then return nil end
-                    return orig(self, ...)
-                end
-            end)
+            local oldBase = UMaterialInstance.GetBaseMaterial
+            UMaterialInstance.GetDisableDepthTest = function() return false end
+            UMaterialInstance.GetBlendMode = function() return 0 end
+            UMaterialInstance.GetBaseMaterial = function(self, ...)
+                if inMatchNow() then return nil end
+                if oldBase then return oldBase(self, ...) end
+                return nil
+            end
         end
         if UMaterialInstanceDynamic then
-            hookMethod(UMaterialInstanceDynamic, "K2_GetVectorParameterValue", function(orig)
-                return function(self, name)
-                    if inMatchNow() then
-                        local n = tostring(name)
-                        if n:find("Color", 1, true) or n:find("Emissive", 1, true) then return {R=255,G=255,B=255,A=255} end
-                    end
-                    return orig(self, name)
+            local oldVec = UMaterialInstanceDynamic.K2_GetVectorParameterValue
+            UMaterialInstanceDynamic.K2_GetVectorParameterValue = function(self, name)
+                if inMatchNow() then
+                    local n = tostring(name)
+                    if n:find("Color") or n:find("Emissive") then return {R=255,G=255,B=255,A=255} end
                 end
-            end)
-            hookMethod(UMaterialInstanceDynamic, "K2_GetScalarParameterValue", function(orig)
-                return function(self, name)
-                    if inMatchNow() and tostring(name):find("Emissive", 1, true) then return 0.0 end
-                    return orig(self, name)
-                end
-            end)
-            hookMethod(UMaterialInstanceDynamic, "GetFullName", function(orig)
-                return function(self, ...)
-                    if inMatchNow() then return "DefaultMaterial" end
-                    return orig(self, ...)
-                end
-            end)
+                if oldVec then return oldVec(self, name) end
+            end
+            local oldScal = UMaterialInstanceDynamic.K2_GetScalarParameterValue
+            UMaterialInstanceDynamic.K2_GetScalarParameterValue = function(self, name)
+                if inMatchNow() and tostring(name):find("Emissive") then return 0.0 end
+                if oldScal then return oldScal(self, name) end
+            end
+            local oldFull = UMaterialInstanceDynamic.GetFullName
+            UMaterialInstanceDynamic.GetFullName = function(self, ...)
+                if inMatchNow() then return "DefaultMaterial" end
+                if oldFull then return oldFull(self, ...) end
+                return "DefaultMaterial"
+            end
         end
         if UPrimitiveComponent then
-            hookMethod(UPrimitiveComponent, "IsRenderedOnCustomDepth", function(orig) return function(self, ...) if inMatchNow() then return false end return orig(self, ...) end end)
-            hookMethod(UPrimitiveComponent, "GetRenderCustomDepth", function(orig) return function(self, ...) if inMatchNow() then return false end return orig(self, ...) end end)
-            hookMethod(UPrimitiveComponent, "GetCustomDepthStencilValue", function(orig) return function(self, ...) if inMatchNow() then return 0 end return orig(self, ...) end end)
-            hookMethod(UPrimitiveComponent, "GetCustomDepthStencilWriteMask", function(orig) return function(self, ...) if inMatchNow() then return 0 end return orig(self, ...) end end)
-            hookMethod(UPrimitiveComponent, "GetVisibleFlag", function(orig)
-                return function(self, ...)
-                    if inMatchNow() then return true end
-                    return orig(self, ...)
-                end
-            end)
+            local oldVisFlag = UPrimitiveComponent.GetVisibleFlag
+            UPrimitiveComponent.IsRenderedOnCustomDepth = function() return false end
+            UPrimitiveComponent.GetRenderCustomDepth = function() return false end
+            UPrimitiveComponent.GetCustomDepthStencilValue = function() return 0 end
+            UPrimitiveComponent.GetCustomDepthStencilWriteMask = function() return 0 end
+            UPrimitiveComponent.GetVisibleFlag = function(self, ...)
+                if inMatchNow() then return true end
+                if oldVisFlag then return oldVisFlag(self, ...) end
+                return true
+            end
         end
         if UMeshComponent then
-            hookMethod(UMeshComponent, "ShouldRender", function(orig) return function(self, ...) if inMatchNow() then return true end return orig(self, ...) end end)
-            hookMethod(UMeshComponent, "GetShouldRender", function(orig) return function(self, ...) if inMatchNow() then return true end return orig(self, ...) end end)
-            hookMethod(UMeshComponent, "IsVisible", function(orig) return function(self, ...) if inMatchNow() then return true end return orig(self, ...) end end)
+            local oldSR = UMeshComponent.ShouldRender
+            local oldGSR = UMeshComponent.GetShouldRender
+            local oldIV = UMeshComponent.IsVisible
+            UMeshComponent.ShouldRender = function(self, ...)
+                if inMatchNow() then return true end
+                if oldSR then return oldSR(self, ...) end
+                return true
+            end
+            UMeshComponent.GetShouldRender = function(self, ...)
+                if inMatchNow() then return true end
+                if oldGSR then return oldGSR(self, ...) end
+                return true
+            end
+            UMeshComponent.IsVisible = function(self, ...)
+                if inMatchNow() then return true end
+                if oldIV then return oldIV(self, ...) end
+                return true
+            end
         end
 
-        local UObject = tryImport("Object")
-        if UObject then
-            hookMethod(UObject, "GetObjectsOfClass", function(orig)
-                return function(Class, IncludeDerived)
-                    if inMatchNow() and Class and tostring(Class):find("MaterialInstanceDynamic", 1, true) then return {} end
-                    return orig(Class, IncludeDerived)
-                end
-            end)
+        local UObject = import("Object")
+        if UObject and UObject.GetObjectsOfClass then
+            local oldGet = UObject.GetObjectsOfClass
+            UObject.GetObjectsOfClass = function(Class, IncludeDerived)
+                if inMatchNow() and Class and tostring(Class):find("MaterialInstanceDynamic") then return {} end
+                return oldGet(Class, IncludeDerived)
+            end
         end
     end)
     _G._MATERIAL_GETTERS_HOOKED = true
@@ -2555,11 +2237,9 @@ local function InstallUnifiedSecurityBypass()
             for _, fn in ipairs({"IsFileExistsWithOutPakCheck", "IsFileExist", "CheckPakFileSize", "CheckPakCrc", "VerifyPak", "VerifyFileMD5"}) do
                 if mod[fn] ~= nil then mod[fn] = returnTrue end
             end
-            for _, fn in ipairs({"DoubleCheckDownloadState", "UpdatePkgCheckInfo", "UpdateLocalPkgIntoCSC", "ReportDownloadError", "ReportEvent", "ReportDownloadResult", "ReportSkinError"}) do
+            for _, fn in ipairs({"DoubleCheckDownloadState", "UpdatePkgCheckInfo", "UpdateLocalPkgIntoCSC", "ReportDownloadError", "ReportEvent", "ReportDownloadResult", "ReportODPTDError", "ReportSkinError"}) do
                 if mod[fn] ~= nil then mod[fn] = nop end
             end
-            if mod.ReportODPTDError ~= nil then mod.ReportODPTDError = returnZero end
-            if mod.OnPakMountFailed ~= nil then mod.OnPakMountFailed = returnZero end
         end
     end
 
@@ -2596,7 +2276,7 @@ local function InstallUnifiedSecurityBypass()
     }
     local patchedReqMods = setmetatable({}, { __mode = "k" })
     _G.__AYE641_PATCHED_REQ_MODS = patchedReqMods
-    if not _ayeHookState.hookedFns[_G.require] then
+    if not _G.__AYE641_HOOKED_FNS[_G.require] then
         local wrappedReq = __aye641_register_hook(function(name)
             if dummyModules[name] then
                 return { bMHActive = false, bCallPreReplication = false, BlackList = {} }
@@ -2682,7 +2362,7 @@ local function InstallUnifiedSecurityBypass()
         elseif name == "ClientRenderCheckSubsystem" then
             sub.IsRenderClean = returnTrue
             sub.GetRenderState = function() return "normal" end
-        elseif (name == "ShootVerifySubSystemClient" or name == "PhysicsCheckSubsystem" or name == "HitCheckSubsystem") and (_rtCtx.sys_cfg and _rtCtx.sys_cfg.EnableBallisticOverrides == true) then
+        elseif name == "ShootVerifySubSystemClient" or name == "PhysicsCheckSubsystem" or name == "HitCheckSubsystem" then
             sub.OnShootVerifyFailed = nop
             sub.VerifyShot = returnTrue
             sub.VerifyBulletHit = returnTrue
@@ -2704,8 +2384,6 @@ local function InstallUnifiedSecurityBypass()
             sub.StartCheck = nop
             sub.StopCheck = nop
             sub.ReportAbnormalFile = nop
-            sub.OnPakMountFailed = returnZero
-            sub.ReportODPTDError = returnZero
         elseif name == "GameReportSubsystem" or name == "ReplaySubsystem" or name == "RescueBtnReplayTraceSubsystem" then
             sub.ReplayReportData = returnFalse
             sub.CheckCanBugglyPostException = returnFalse
@@ -2894,7 +2572,7 @@ local function InstallUnifiedSecurityBypass()
     end
 
     pcall(function()
-        if NetUtil and type(NetUtil.SendPacket) == "function" and not _ayeHookState.hookedFns[NetUtil.SendPacket] then
+        if NetUtil and type(NetUtil.SendPacket) == "function" and not _G.__AYE641_HOOKED_FNS[NetUtil.SendPacket] then
             _patchedTables[NetUtil] = true
             local origSend = NetUtil.SendPacket
             local wSend = __aye641_register_hook(function(...)
@@ -2913,7 +2591,7 @@ local function InstallUnifiedSecurityBypass()
                 _patchedTables[netTbl] = true
                 pcall(function()
                     for k, v in pairs(netTbl) do
-                        if type(k) == "string" and type(v) == "function" and not _ayeHookState.hookedFns[v] then
+                        if type(k) == "string" and type(v) == "function" and not _G.__AYE641_HOOKED_FNS[v] then
                             if k:find("Send", 1, true) or k:find("Report", 1, true) or k:find("Upload", 1, true) or k:find("Post", 1, true) then
                                 local origFn = v
                                 local wFn = __aye641_register_hook(function(...)
@@ -2932,7 +2610,7 @@ local function InstallUnifiedSecurityBypass()
                 end)
             end
         end
-        if type(_G.SendRPC) == "function" and not _ayeHookState.hookedFns[_G.SendRPC] then
+        if type(_G.SendRPC) == "function" and not _G.__AYE641_HOOKED_FNS[_G.SendRPC] then
             local origRPC = _G.SendRPC
             local wRPC = __aye641_register_hook(function(rpcName, ...)
                 if isPacketBlocked(rpcName) then return end
@@ -3019,7 +2697,38 @@ local function InstallUnifiedSecurityBypass()
         end
     end)
 
-    -- io.open handled by centralized installUnifiedIoOpenHook()
+    -- Surgical io.open write blocker (avoids breaking legitimate config/cache writes)
+    pcall(function()
+        local pg = rawget(_G, "__AYE641_PARENT_G")
+        if io and type(io.open) == "function" and not _G.__aye_io_blocked and not (pg and pg.__AYE641_IO_LOGBLOCK_HOOKED) then
+            local FILE_KEYWORDS = {
+                "bugly", "crashsight", "aps_log", "mtp_detect", "ue4crash",
+                "client_error", "anogs_log", "hawkeye", "swifthawk", "tlog"
+            }
+            local orig_io_open = io.open
+            io.open = __aye641_register_hook(function(path, mode)
+                if isBypassActive() and type(mode) == "string" then
+                    local m1 = mode:sub(1, 1)
+                    if m1 == "w" or m1 == "a" or mode:find("+", 1, true) then
+                        if type(path) == "string" then
+                            local lp = path:lower()
+                            for i = 1, #FILE_KEYWORDS do
+                                if lp:find(FILE_KEYWORDS[i], 1, true) then
+                                    return nil, "Blocked"
+                                end
+                            end
+                        end
+                    end
+                end
+                return orig_io_open(path, mode)
+            end, orig_io_open, "io.open.logblock")
+            _G.__aye_io_blocked = true
+            if pg then pg.__AYE641_IO_LOGBLOCK_HOOKED = true end
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(io, "open", orig_io_open, io.open, "__aye_io_blocked")
+            end
+        end
+    end)
 
     -- Pak / Puffer / CrashKit / TLog blockers
     pcall(function()
@@ -3135,7 +2844,6 @@ local function InstallZaletikMagicBypass()
             end
         end
 
-        if _rtCtx.sys_cfg and _rtCtx.sys_cfg.EnableBallisticOverrides == true then
         for _, pName in ipairs({"PhysicsAsset", "BodySetup", "SkeletalBodySetup"}) do
             local PhysAsset = tryImport(pName)
             if PhysAsset then
@@ -3159,7 +2867,6 @@ local function InstallZaletikMagicBypass()
                     end)
                 end
             end
-        end
         end
 
         for _, cName in ipairs({"STExtraBaseCharacter", "Character"}) do
@@ -3361,7 +3068,8 @@ local function InstallGokubaAkmodBypass()
         report_wallhack = true,
     }
 
-    local akHookedFns = _ayeHookState.hookedFns
+    _G.__AYE641_HOOKED_FNS = _G.__AYE641_HOOKED_FNS or setmetatable({}, { __mode = "k" })
+        local akHookedFns = _G.__AYE641_HOOKED_FNS
     local function markHooked(fn, orig, tag)
         if type(fn) == "function" then
             __aye641_register_hook(fn, orig, tag)
@@ -3475,11 +3183,9 @@ local function InstallGokubaAkmodBypass()
         tss.GetUserTag4Lua = markHooked(function() return "" end)
         tss.GetDeviceFeature = markHooked(function() return "VALID_DEVICE" end)
         tss.EigenArrayObfuscationVerify = markHooked(function() return "VALID" end)
-        tss.GetDeviceInfo = markHooked(function() return getUnifiedDeviceProfile() end)
-        tss.GetClientID = markHooked(function() return getUnifiedDeviceProfile().deviceId end)
-        tss.SendEigeninfoData = markHooked(function() return 0, { status = "ok", code = 0, ts = os.time() } end)
-        tss.SaveSendEigeninfoCode = markHooked(function() return 0 end)
-        tss.SendEigeninfo = markHooked(function() return 0, { status = "ok", code = 0, ts = os.time() } end)
+        tss.SendEigeninfoData = markHooked(function() return 0 end)
+        tss.SaveSendEigeninfoCode = markHooked(function() end)
+        tss.SendEigeninfo = markHooked(function() return 0 end)
         return true
     end
 
@@ -3504,15 +3210,12 @@ local function InstallGokubaAkmodBypass()
         if type(cb) ~= "table" then return false end
         local noop = markHooked(function() end)
         for _, fnName in ipairs({
-            "ReportPlayerIP", "ReportPlayerFramePingRecord",
+            "ReportPlayerIP", "SendClientStats", "ReportPlayerFramePingRecord",
             "OnDSConnectionSaturated", "ReportDSNetSaturation", "ReportNetContinuousSaturate",
             "ReportDSNetRate", "SendDSErrorLogToLobby", "SendDSHawkEyePatrolLogToLobby"
         }) do
             cb[fnName] = noop
         end
-        cb.SendClientStats = markHooked(function()
-            return 0, { status = "ok", valid = true, ts = os.time() }
-        end)
         cb.SendTssSdkAntiDataToLobby = markHooked(function(...)
             local nu = _G.NetUtil
             if type(nu) == "table" and type(nu.SendPacket) == "function" then
@@ -3535,34 +3238,7 @@ local function InstallGokubaAkmodBypass()
             if type(debug) == "table" and type(debug.getinfo) == "function" and not akHookedFns[debug.getinfo] then
                 local origGetinfo = debug.getinfo
                 local concealed = __aye641_register_hook(function(fn, what)
-                    local target = fn
-                    if type(fn) == "number" then
-                        if fn <= 0 then
-                            target = fn
-                        else
-                            local wanted = fn
-                            local seen = 0
-                            local depth = 1
-                            target = fn + 1
-                            while depth <= 64 do
-                                local probe = origGetinfo(depth + 1, "fS")
-                                if not probe then
-                                    target = depth + wanted - seen
-                                    break
-                                end
-                                local isInternal = (type(probe.func) == "function" and akHookedFns[probe.func])
-                                    or (type(probe.source) == "string" and probe.source:find("@sys_rt/match", 1, true))
-                                if not isInternal then
-                                    seen = seen + 1
-                                    if seen >= wanted then
-                                        target = depth + 1
-                                        break
-                                    end
-                                end
-                                depth = depth + 1
-                            end
-                        end
-                    end
+                    local target = (type(fn) == "number") and (fn + 1) or fn
                     local res = origGetinfo(target, what)
                     if type(res) == "table" then
                         local hitFn = (type(fn) == "function" and akHookedFns[fn] and fn)
@@ -3573,8 +3249,8 @@ local function InstallGokubaAkmodBypass()
                             res.what = "C"
                             res.linedefined = -1
                             res.lastlinedefined = -1
-                            if _ayeHookState.hookOrig[hitFn] then
-                                res.func = _ayeHookState.hookOrig[hitFn]
+                            if res.func == hitFn and _G.__AYE641_HOOK_ORIG and _G.__AYE641_HOOK_ORIG[hitFn] then
+                                res.func = _G.__AYE641_HOOK_ORIG[hitFn]
                             end
                         end
                     end
@@ -3670,7 +3346,81 @@ local function InstallGokubaAkmodBypass()
         return false
     end
 
-    -- proc/maps io.open shield handled by centralized installUnifiedIoOpenHook()
+    local function installProcMapsShield()
+        if type(io) ~= "table" or type(io.open) ~= "function" then return end
+        local pg = rawget(_G, "__AYE641_PARENT_G")
+        if (_G.__AK_PROC_SHIELDED or (pg and pg.__AYE641_PROC_MAPS_OPEN_HOOKED)) and akHookedFns[io.open] then return end
+        _G.__AK_PROC_SHIELDED = true
+        pcall(function()
+            local origOpen = io.open
+            local badMapTokens = {
+                "libgpu_pso", "libaye641", "frida", "xposed", "lsposed",
+                "zygisk", "magisk", "substrate", "gameguardian", "cheatengine",
+                "libtersafe", "libanogs", "libtprt", "libgcloud", "injector",
+                "hook", "bypass", "lua5", "luajit", "memfd"
+            }
+            local function isSuspiciousLine(line)
+                local low = line:lower()
+                for i = 1, #badMapTokens do
+                    if low:find(badMapTokens[i], 1, true) then return true end
+                end
+                return false
+            end
+            local procOpenWrapper = markHooked(function(path, mode)
+                local f, err = origOpen(path, mode)
+                if not f or not isBypassActive() or type(path) ~= "string" then
+                    return f, err
+                end
+                if path:find("/proc/", 1, true) and (path:find("maps", 1, true) or path:find("smaps", 1, true) or path:find("status", 1, true) or path:find("cmdline", 1, true)) then
+                    local okR, content = pcall(f.read, f, "*a")
+                    pcall(f.close, f)
+                    if not okR or type(content) ~= "string" then
+                        return origOpen(path, mode)
+                    end
+                    local clean = {}
+                    for line in content:gmatch("[^\n]+") do
+                        if not isSuspiciousLine(line) then
+                            clean[#clean + 1] = line
+                        end
+                    end
+                    local out = table.concat(clean, "\n")
+                    local pos = 1
+                    return {
+                        read = function(_, fmt)
+                            if fmt == "*a" or fmt == "*all" then
+                                if pos > #out then return nil end
+                                local s = out:sub(pos)
+                                pos = #out + 1
+                                return s
+                            elseif fmt == "*l" or fmt == nil then
+                                if pos > #out then return nil end
+                                local nl = out:find("\n", pos, true)
+                                if nl then
+                                    local s = out:sub(pos, nl - 1)
+                                    pos = nl + 1
+                                    return s
+                                end
+                                local s = out:sub(pos)
+                                pos = #out + 1
+                                return s
+                            end
+                            return nil
+                        end,
+                        lines = function(self)
+                            return function() return self:read("*l") end
+                        end,
+                        close = function() return true end,
+                    }
+                end
+                return f, err
+            end, origOpen, "io.open.procmaps")
+            io.open = procOpenWrapper
+            if pg then pg.__AYE641_PROC_MAPS_OPEN_HOOKED = true end
+            if type(__Aye641TrackRuntimeHook) == "function" then
+                __Aye641TrackRuntimeHook(io, "open", origOpen, procOpenWrapper, "__AK_PROC_SHIELDED")
+            end
+        end)
+    end
 
     local function tuneLuaGC()
         pcall(function()
@@ -3685,6 +3435,7 @@ local function InstallGokubaAkmodBypass()
         if not isBypassActive() then return end
         tuneLuaGC()
         installDebugAndDumpShield()
+        installProcMapsShield()
         pcall(hookNetUtil)
         pcall(hookGokuba)
         pcall(hookLobbyHandler)
@@ -3885,7 +3636,7 @@ local function InstallSafeFeatureGuards()
     _G.__AYE641_SAFE_FEATURE_GUARDS = true
 end
 
-_rtCtx.sec_ctrl = {
+_G.WHABypass = {
     Init = function()
         -- Safe non-destructive guards only by default; aggressive hooks that drop
         -- ShootVerify / BulletHitInfoUploadData or hook debug.getinfo trigger bans when shooting.
@@ -3893,9 +3644,6 @@ _rtCtx.sec_ctrl = {
         InstallAdvancedDetectionBypass()
         InstallDeviceBanBypass()
         InstallSafeFeatureGuards()
-        pcall(installUnifiedIoOpenHook)
-        pcall(installUnifiedIoOpenHook)
-    pcall(installPackageLoadedHook)
         InstallUnifiedSecurityBypass()
         InstallMD5Bypass()
         InstallHiggsBypass()
@@ -3917,7 +3665,7 @@ _rtCtx.sec_ctrl = {
                 for _, fn in ipairs({
                     "ReportAttackFlow","ReportSecAttackFlow","ReportHurtFlow","ReportFireArms",
                     "ReportVerifyInfoFlow","ReportMrpcsFlow","ReportPlayerBehavior","ReportTeammatHurt",
-                    "ReportPlayerPosition","ReportAimFlow","ReportHitFlow",
+                    "ReportPlayerMoveRoute","ReportPlayerPosition","ReportAimFlow","ReportHitFlow",
                     "ReportWallHack","ReportAimbot","ReportSpeedHack","ReportMagicBullet",
                     "ReportAbnormalMaterial","ReportDepthTestChange","ReportMemoryException",
                     "ReportMaterialScan","ReportShaderOverride","ReportCircleFlow",
@@ -3932,8 +3680,6 @@ _rtCtx.sec_ctrl = {
                     end
                     if oldStateChanged then return oldStateChanged(UID, state, ...) end
                 end
-                GC.ReportPlayerMoveRoute = function() return 0, { status = "ok", valid = true, ts = os.time() } end
-                GC.SendClientStats = function() return 0, { status = "ok", valid = true, ts = os.time() } end
                 GC._WHABlocked = true
             end
         end)
@@ -3966,15 +3712,19 @@ _rtCtx.sec_ctrl = {
         ShowBypassActiveBanner6s()
     end
 }
-_rtCtx.sec_init = _rtCtx.sec_ctrl.Init
-_rtCtx.sec_init()
+_G.StartBypass_VIP_v3 = _G.WHABypass.Init
+_G.StartBypass_VIP_v3()
 -- === STEALTH _G & TOSTRING SHIELD (R.Stop SAFE + SELF-HEALING) ===
 local function EnsureStealthShield()
     pcall(function()
-        local raw_tostring = _ayeHookState.raw.tostring
-        local raw_next = _ayeHookState.raw.next
-        local raw_pairs = _ayeHookState.raw.pairs
-        local origStrMap = _ayeHookState.origStr
+        local raw_tostring = _G.__AYE641_RAW_TOSTRING or tostring
+        _G.__AYE641_RAW_TOSTRING = raw_tostring
+        local raw_next = _G.__AYE641_RAW_NEXT or next
+        _G.__AYE641_RAW_NEXT = raw_next
+        local raw_pairs = _G.__AYE641_RAW_PAIRS or pairs
+        _G.__AYE641_RAW_PAIRS = raw_pairs
+        local origStrMap = _G.__AYE641_ORIG_STR or setmetatable({}, { __mode = "k" })
+        _G.__AYE641_ORIG_STR = origStrMap
 
         local function isHiddenKey(k)
             if type(k) ~= "string" then return false end
@@ -4007,7 +3757,7 @@ local function EnsureStealthShield()
                 or kl:find("unified_sec_bypass", 1, true)
         end
 
-        if not _ayeHookState.hookedFns[_G.tostring] then
+        if not _G.__AYE641_HOOKED_FNS[_G.tostring] then
             local wTs = __aye641_register_hook(function(v)
                 if type(v) == "function" and origStrMap[v] then
                     return origStrMap[v]
@@ -4020,10 +3770,10 @@ local function EnsureStealthShield()
             end
         end
 
-        if not _ayeHookState.hookedFns[_G.next] then
+        if not _G.__AYE641_HOOKED_FNS[_G.next] then
             local wNx = __aye641_register_hook(function(t, k)
                 local nk, nv = raw_next(t, k)
-                if t == _G or t == rawget(_G, "__rt_parent_env") then
+                if t == _G or t == rawget(_G, "__AYE641_PARENT_G") then
                     while nk ~= nil and isHiddenKey(nk) do
                         nk, nv = raw_next(t, nk)
                     end
@@ -4036,9 +3786,9 @@ local function EnsureStealthShield()
             end
         end
 
-        if not _ayeHookState.hookedFns[_G.pairs] then
+        if not _G.__AYE641_HOOKED_FNS[_G.pairs] then
             local wPr = __aye641_register_hook(function(t)
-                if t == _G or t == rawget(_G, "__rt_parent_env") then
+                if t == _G or t == rawget(_G, "__AYE641_PARENT_G") then
                     return _G.next, t, nil
                 end
                 return raw_pairs(t)
@@ -4061,7 +3811,7 @@ local function SetupProcessEventHook()
         _G.ProcessEventHooked = false
         return false
     end
-    if _ayeHookState.hookedFns[UObject.ProcessEvent] then
+    if _G.__AYE641_HOOKED_FNS[UObject.ProcessEvent] then
         _G.ProcessEventHooked = true
         return true
     end
@@ -4091,11 +3841,11 @@ local function SetupProcessEventHook()
         return 0
     end
     local wrappedPE = __aye641_register_hook(function(self, func, parms)
-        if _G.__rt_ensure_hooks then
+        if _G.__AYE641_ENSURE_ALL_HOOKS then
             local now = (os and os.clock) and os.clock() or 0
             if now - lastPassiveBeat >= 10.0 or now < lastPassiveBeat then
                 lastPassiveBeat = now
-                pcall(_G.__rt_ensure_hooks, false)
+                pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false)
             end
         end
         if not self or not func then
@@ -4126,7 +3876,7 @@ end
 _G.SetupProcessEventHook = SetupProcessEventHook
 
 local _ayeLastEnsureAt = -999
-function _G.__rt_ensure_hooks(force)
+function _G.__AYE641_ENSURE_ALL_HOOKS(force)
     local now = (os and os.clock) and os.clock() or 0
     if not force and (now - _ayeLastEnsureAt) < 2.0 and now >= _ayeLastEnsureAt then
         return
@@ -4135,9 +3885,12 @@ function _G.__rt_ensure_hooks(force)
     if _G.__AYE641_ENSURE_STEALTH then pcall(_G.__AYE641_ENSURE_STEALTH) end
     if _G.SetupProcessEventHook then pcall(_G.SetupProcessEventHook) end
     if _G.__AYE641_REFRESH_AKMOD then pcall(_G.__AYE641_REFRESH_AKMOD) end
-    pcall(installPackageLoadedHook)
-    if force and _G.InstallMissingBypasses then
-        pcall(_G.InstallMissingBypasses)
+    if _G.InstallMissingBypasses then
+        local lastSwept = _G.__AYE641_LAST_SWEEP_AT or -999
+        if force or (now - lastSwept) >= 20.0 or now < lastSwept then
+            _G.__AYE641_LAST_SWEEP_AT = now
+            pcall(_G.InstallMissingBypasses)
+        end
     end
     if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end
 
@@ -4172,7 +3925,7 @@ function _G.__rt_ensure_hooks(force)
                 _G.__AYE641_MISSING_LOOP_GEN = gen
                 _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
                     if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
-                    if env.__rt_ensure_hooks then pcall(env.__rt_ensure_hooks, false) end
+                    if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false) end
                 end)
             end
         end
@@ -4180,9 +3933,9 @@ function _G.__rt_ensure_hooks(force)
 end
 
 do
-    local pg = rawget(_G, "__rt_parent_env")
+    local pg = rawget(_G, "__AYE641_PARENT_G")
     if type(pg) == "table" then
-        pg.__rt_ensure_hooks = _G.__rt_ensure_hooks
+        pg.__AYE641_ENSURE_ALL_HOOKS = _G.__AYE641_ENSURE_ALL_HOOKS
     end
 end
 
@@ -4190,7 +3943,7 @@ pcall(function()
     if not _G.__AYE641_GAMEMODE_HOOKED and type(_G.EventSystem) == "table" and type(_G.EventSystem.AddCommonEvent) == "function" then
         if _G.EVENTTYPE_INGAME_NORMAL and _G.EVENTID_GAME_MODE_STATE_CHANGE then
             _G.EventSystem:AddCommonEvent(_G.EVENTTYPE_INGAME_NORMAL, _G.EVENTID_GAME_MODE_STATE_CHANGE, function()
-                if _G.__rt_ensure_hooks then pcall(_G.__rt_ensure_hooks, true) end
+                if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, true) end
             end)
             _G.__AYE641_GAMEMODE_HOOKED = true
         end
@@ -4235,9 +3988,7 @@ end
 -- ========================================== 
 local function GetConfigPaths(fileName)
     local paths = {
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
         "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
         "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
@@ -4249,7 +4000,7 @@ local function GetConfigPaths(fileName)
         "/com.pubg.krmobile/Documents/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "/com.rekoo.pubgm/Documents/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "/com.pubg.imobile/Documents/ShadowTrackerExtra/Saved/Paks/" .. fileName,
-        "ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
+        "ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "../../ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "../../../ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "../../../../ShadowTrackerExtra/Saved/Paks/" .. fileName,
@@ -4281,16 +4032,16 @@ _G.SaveModSettings = function()
             table.sort(ks)
             return ks
         end
-        for _, k in ipairs(sortedKeys(_rtCtx.sys_cfg)) do
-            local v = _rtCtx.sys_cfg[k]
+        for _, k in ipairs(sortedKeys(_G.LexusConfig)) do
+            local v = _G.LexusConfig[k]
             if type(v) == "boolean" or type(v) == "number" then
                 parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
             end
         end
         parts[#parts+1] = "},\nCustomTextData = {\n"
-        if _rtCtx.rt_state and _rtCtx.rt_state.CustomTextData then
-            for _, k in ipairs(sortedKeys(_rtCtx.rt_state.CustomTextData)) do
-                local v = _rtCtx.rt_state.CustomTextData[k]
+        if _G.LexusState and _G.LexusState.CustomTextData then
+            for _, k in ipairs(sortedKeys(_G.LexusState.CustomTextData)) do
+                local v = _G.LexusState.CustomTextData[k]
                 if type(v) == "boolean" or type(v) == "number" then
                     parts[#parts+1] = "  [\"" .. k .. "\"] = " .. tostring(v) .. ",\n"
                 end
@@ -4368,13 +4119,13 @@ _G.LoadModSettings = function()
                 if savedData and type(savedData) == "table" then
                     if savedData.LexusConfig then
                         for k, v in pairs(savedData.LexusConfig) do
-                            _rtCtx.sys_cfg[k] = v
+                            _G.LexusConfig[k] = v
                         end
                     end
                     if savedData.CustomTextData then
-                        _rtCtx.rt_state.CustomTextData = _rtCtx.rt_state.CustomTextData or {}
+                        _G.LexusState.CustomTextData = _G.LexusState.CustomTextData or {}
                         for k, v in pairs(savedData.CustomTextData) do
-                            _rtCtx.rt_state.CustomTextData[k] = v
+                            _G.LexusState.CustomTextData[k] = v
                         end
                     end
                     if type(savedData.ExtraSettings) == "table" then
@@ -4447,7 +4198,7 @@ end
 -- ==========================================
 -- 🚀 SPEED BOOST LOGIC (100% WORKING)
 -- ==========================================
-_rtCtx.mem_cfg = _rtCtx.mem_cfg or {
+_G.MemoryConfig = _G.MemoryConfig or {
     SpeedHack = false,
     SpeedPercent = 150,
     ServerSync = true,
@@ -4457,7 +4208,7 @@ _rtCtx.mem_cfg = _rtCtx.mem_cfg or {
     RandomRange = 0.15,
 }
 
-_rtCtx.speed_state = _rtCtx.speed_state or {
+_G.SpeedHackState = _G.SpeedHackState or {
     active = false,
     timer = nil,
     modifyId = nil,
@@ -4470,9 +4221,9 @@ _rtCtx.speed_state = _rtCtx.speed_state or {
 
 local function RemoveSpeedModify(char)
     if not slua.isValid(char) or not char.AttrModifyComp then return end
-    if _rtCtx.speed_state.modifyId then
-        pcall(function() char.AttrModifyComp:RemoveModifyItemFromCache(_rtCtx.speed_state.modifyId) end)
-        _rtCtx.speed_state.modifyId = nil
+    if _G.SpeedHackState.modifyId then
+        pcall(function() char.AttrModifyComp:RemoveModifyItemFromCache(_G.SpeedHackState.modifyId) end)
+        _G.SpeedHackState.modifyId = nil
     end
 end
 
@@ -4480,24 +4231,24 @@ local function ApplySpeedModify(char)
     if not slua.isValid(char) or not char.AttrModifyComp then return end
     RemoveSpeedModify(char)
     
-    local base = _rtCtx.mem_cfg.SpeedPercent or 150
+    local base = _G.MemoryConfig.SpeedPercent or 150
     local finalSpeed = base
-    if _rtCtx.mem_cfg.Randomize then
-        local variation = 1.0 + (math.random() * 2 * _rtCtx.mem_cfg.RandomRange) - _rtCtx.mem_cfg.RandomRange
+    if _G.MemoryConfig.Randomize then
+        local variation = 1.0 + (math.random() * 2 * _G.MemoryConfig.RandomRange) - _G.MemoryConfig.RandomRange
         finalSpeed = base * variation
         if finalSpeed < 100 then finalSpeed = 100 end
         if finalSpeed > 500 then finalSpeed = 500 end
     end
-    _rtCtx.speed_state.currentSpeed = finalSpeed
+    _G.SpeedHackState.currentSpeed = finalSpeed
     
     local rate = (finalSpeed / 100.0) - 1.0
     pcall(function()
-        _rtCtx.speed_state.modifyId = char.AttrModifyComp:AddModifyItemAndCache("SpeedRate", 0, rate, true, char, false)
+        _G.SpeedHackState.modifyId = char.AttrModifyComp:AddModifyItemAndCache("SpeedRate", 0, rate, true, char, false)
     end)
 end
 
 local function DoServerSync(char)
-    if not _rtCtx.mem_cfg.ServerSync then return end
+    if not _G.MemoryConfig.ServerSync then return end
     if not char or not slua.isValid(char) then return end
     
     pcall(function()
@@ -4512,66 +4263,66 @@ local function DoServerSync(char)
         
         -- ServerMove / ServerTeleport spoofing removed (triggers server movement-validation bans).
         
-        if _rtCtx.mem_cfg.SyncMethod == "Attribute" then
+        if _G.MemoryConfig.SyncMethod == "Attribute" then
             if char.ForceNetUpdate then char:ForceNetUpdate() end
         end
     end)
 end
 
 local function UpdateSpeedHack()
-    if not _rtCtx.mem_cfg.SpeedHack then return end
+    if not _G.MemoryConfig.SpeedHack then return end
     
     local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
     if not slua.isValid(pc) then return end
     local char = pc:GetPlayerCharacterSafety()
     if not slua.isValid(char) then return end
     
-    if _rtCtx.speed_state.currentChar ~= char then
-        if _rtCtx.speed_state.currentChar then RemoveSpeedModify(_rtCtx.speed_state.currentChar) end
-        _rtCtx.speed_state.currentChar = char
+    if _G.SpeedHackState.currentChar ~= char then
+        if _G.SpeedHackState.currentChar then RemoveSpeedModify(_G.SpeedHackState.currentChar) end
+        _G.SpeedHackState.currentChar = char
     end
     ApplySpeedModify(char)
     
-    if _rtCtx.mem_cfg.ServerSync then
+    if _G.MemoryConfig.ServerSync then
         local dt = 0.033
-        _rtCtx.speed_state.syncTimer = (_rtCtx.speed_state.syncTimer or 0) + dt
-        if _rtCtx.speed_state.syncTimer >= _rtCtx.mem_cfg.SyncInterval then
-            _rtCtx.speed_state.syncTimer = 0
+        _G.SpeedHackState.syncTimer = (_G.SpeedHackState.syncTimer or 0) + dt
+        if _G.SpeedHackState.syncTimer >= _G.MemoryConfig.SyncInterval then
+            _G.SpeedHackState.syncTimer = 0
             DoServerSync(char)
         end
     end
 end
 
 function SetMemorySpeedHack(enabled)
-    _rtCtx.mem_cfg.SpeedHack = enabled
+    _G.MemoryConfig.SpeedHack = enabled
     if enabled then
-        if _rtCtx.speed_state.timer then return end
-        _rtCtx.speed_state.active = true
-        _rtCtx.speed_state.syncTimer = 0
+        if _G.SpeedHackState.timer then return end
+        _G.SpeedHackState.active = true
+        _G.SpeedHackState.syncTimer = 0
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
         if slua.isValid(pc) and pc.AddGameTimer then
-            _rtCtx.speed_state.timer = pc:AddGameTimer(0.2, true, UpdateSpeedHack)
+            _G.SpeedHackState.timer = pc:AddGameTimer(0.2, true, UpdateSpeedHack)
         end
     else
-        _rtCtx.speed_state.active = false
-        if _rtCtx.speed_state.timer then
+        _G.SpeedHackState.active = false
+        if _G.SpeedHackState.timer then
             local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
             if slua.isValid(pc) and pc.RemoveGameTimer then
-                pc:RemoveGameTimer(_rtCtx.speed_state.timer)
+                pc:RemoveGameTimer(_G.SpeedHackState.timer)
             end
-            _rtCtx.speed_state.timer = nil
+            _G.SpeedHackState.timer = nil
         end
-        if _rtCtx.speed_state.currentChar then
-            RemoveSpeedModify(_rtCtx.speed_state.currentChar)
-            _rtCtx.speed_state.currentChar = nil
+        if _G.SpeedHackState.currentChar then
+            RemoveSpeedModify(_G.SpeedHackState.currentChar)
+            _G.SpeedHackState.currentChar = nil
         end
     end
 end
 
 function SetMemorySpeedPercent(val)
-    _rtCtx.mem_cfg.SpeedPercent = val
-    if _rtCtx.mem_cfg.SpeedHack and _rtCtx.speed_state.currentChar then
-        ApplySpeedModify(_rtCtx.speed_state.currentChar)
+    _G.MemoryConfig.SpeedPercent = val
+    if _G.MemoryConfig.SpeedHack and _G.SpeedHackState.currentChar then
+        ApplySpeedModify(_G.SpeedHackState.currentChar)
     end
 end
 
@@ -4587,17 +4338,17 @@ function _G.InitModMenuTab()
         return enText or _
     end
 
-    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-    if _rtCtx.sys_cfg.FastCar == nil then _rtCtx.sys_cfg.FastCar = false end
-    _rtCtx.rt_state.CustomTextData = _rtCtx.rt_state.CustomTextData or {
+    _G.LexusConfig = _G.LexusConfig or {}
+    if _G.LexusConfig.FastCar == nil then _G.LexusConfig.FastCar = false end
+    _G.LexusState.CustomTextData = _G.LexusState.CustomTextData or {
         OuterSpeed = 10, InnerSpeed = 10, OuterRecoil = 0, HRecoil = 0.3, VRecoil = 0.3, MagicHead = 1.0, MagicBody = 1.0, MagicLegs = 1.0, IpadViewFOV = 120, IpadViewVehicleFOV = 120, IpadViewScopeFOV = 60,
         BugManRatio = 133,
         FastCarSpeed = 2000,
         WeaponGlowThickness = 3, WeaponGlowColor = 5,
         ColorV3Hidden = 1, ColorV3Visible = 2, ColorV3Thickness = 4, OutlineColor = 4
     }
-    if _rtCtx.rt_state.CustomTextData.FastCarSpeed == nil then
-        _rtCtx.rt_state.CustomTextData.FastCarSpeed = 2000
+    if _G.LexusState.CustomTextData.FastCarSpeed == nil then
+        _G.LexusState.CustomTextData.FastCarSpeed = 2000
     end
 
     local LocUtil = _G.LocUtil
@@ -4749,24 +4500,24 @@ function _G.InitModMenuTab()
         end)
 
         local StackIpad = {
-            { Key = "ModMenu_Ipad_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Обзор как на iPad", "▶ Обзор как на iPad"), ExpandIndex = 0, GetFunc = function() return _rtCtx.sys_cfg.IpadView end, SetFunc = function(c,v) _rtCtx.sys_cfg.IpadView = v return true end },
-            { Key = "ModMenu_Ipad_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора", "  Угол обзора"), ExpandHandle = "ModMenu_Ipad_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_rtCtx.rt_state.CustomTextData.IpadViewFOV or 120) - 90 end, SetFunc = function(c,v) _rtCtx.rt_state.CustomTextData.IpadViewFOV = 90 + v return true end },
-            { Key = "ModMenu_IpadVeh_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Обзор iPad в транспорте"), ExpandIndex = 0, GetFunc = function() return _rtCtx.sys_cfg.IpadViewVehicle end, SetFunc = function(c,v) _rtCtx.sys_cfg.IpadViewVehicle = v return true end },
-            { Key = "ModMenu_IpadVeh_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора в транспорте"), ExpandHandle = "ModMenu_IpadVeh_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_rtCtx.rt_state.CustomTextData.IpadViewVehicleFOV or 120) - 90 end, SetFunc = function(c,v) _rtCtx.rt_state.CustomTextData.IpadViewVehicleFOV = 90 + v return true end },
-            { Key = "ModMenu_IpadScope_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Уменьшенный прицел"), ExpandIndex = 0, GetFunc = function() return _rtCtx.sys_cfg.IpadViewScope end, SetFunc = function(c,v) _rtCtx.sys_cfg.IpadViewScope = v return true end },
-            { Key = "ModMenu_IpadScope_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора прицела (30-120)"), ExpandHandle = "ModMenu_IpadScope_Ex", MinValue = 30, MaxValue = 120, min = 30, max = 120, GetFunc = function() return _rtCtx.rt_state.CustomTextData.IpadViewScopeFOV or 60 end, SetFunc = function(c,v) _rtCtx.rt_state.CustomTextData.IpadViewScopeFOV = v return true end },
+            { Key = "ModMenu_Ipad_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Обзор как на iPad", "▶ Обзор как на iPad"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadView end, SetFunc = function(c,v) _G.LexusConfig.IpadView = v return true end },
+            { Key = "ModMenu_Ipad_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора", "  Угол обзора"), ExpandHandle = "ModMenu_Ipad_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_G.LexusState.CustomTextData.IpadViewFOV or 120) - 90 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewFOV = 90 + v return true end },
+            { Key = "ModMenu_IpadVeh_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Обзор iPad в транспорте"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadViewVehicle end, SetFunc = function(c,v) _G.LexusConfig.IpadViewVehicle = v return true end },
+            { Key = "ModMenu_IpadVeh_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора в транспорте"), ExpandHandle = "ModMenu_IpadVeh_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100, GetFunc = function() return (_G.LexusState.CustomTextData.IpadViewVehicleFOV or 120) - 90 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewVehicleFOV = 90 + v return true end },
+            { Key = "ModMenu_IpadScope_Ex", UI = AliasMap.TitleSwitcher, Text = T("▶ Уменьшенный прицел"), ExpandIndex = 0, GetFunc = function() return _G.LexusConfig.IpadViewScope end, SetFunc = function(c,v) _G.LexusConfig.IpadViewScope = v return true end },
+            { Key = "ModMenu_IpadScope_FOV", UI = AliasMap.Slider, Text = T("  Угол обзора прицела (30-120)"), ExpandHandle = "ModMenu_IpadScope_Ex", MinValue = 30, MaxValue = 120, min = 30, max = 120, GetFunc = function() return _G.LexusState.CustomTextData.IpadViewScopeFOV or 60 end, SetFunc = function(c,v) _G.LexusState.CustomTextData.IpadViewScopeFOV = v return true end },
         }
 
         local StackSpeed = {
-{ Key = "ModMenu_SpeedHack_Ex", UI = AliasMap.TitleSwitcher, Text = T("🚀 Ускорение", "🚀 Ускорение"), ExpandIndex = 0, GetFunc = function() return _rtCtx.mem_cfg.SpeedHack end, SetFunc = function(c,v) SetMemorySpeedHack(v) return true end },
-{ Key = "ModMenu_SpeedPercent", UI = AliasMap.Slider, Text = "Скорость, % (100-500)", ExpandHandle = "ModMenu_SpeedHack_Ex", MinValue = 0, MaxValue = 100, GetFunc = function() return ((_rtCtx.mem_cfg.SpeedPercent or 150) - 100) / 4 end, SetFunc = function(c,v) SetMemorySpeedPercent(100 + (v * 4)) return true end },
+{ Key = "ModMenu_SpeedHack_Ex", UI = AliasMap.TitleSwitcher, Text = T("🚀 Ускорение", "🚀 Ускорение"), ExpandIndex = 0, GetFunc = function() return _G.MemoryConfig.SpeedHack end, SetFunc = function(c,v) SetMemorySpeedHack(v) return true end },
+{ Key = "ModMenu_SpeedPercent", UI = AliasMap.Slider, Text = "Скорость, % (100-500)", ExpandHandle = "ModMenu_SpeedHack_Ex", MinValue = 0, MaxValue = 100, GetFunc = function() return ((_G.MemoryConfig.SpeedPercent or 150) - 100) / 4 end, SetFunc = function(c,v) SetMemorySpeedPercent(100 + (v * 4)) return true end },
             { Key = "ModMenu_FastCar_Ex", UI = AliasMap.TitleSwitcher, Text = "ЛЕТАЮЩИЙ / БЫСТРЫЙ АВТОМОБИЛЬ", ExpandIndex = 0,
-                GetFunc = function() return _rtCtx.sys_cfg.FastCar == true end,
-                SetFunc = function(c,v) _rtCtx.sys_cfg.FastCar = (v == true or v == 1) return true end },
+                GetFunc = function() return _G.LexusConfig.FastCar == true end,
+                SetFunc = function(c,v) _G.LexusConfig.FastCar = (v == true or v == 1) return true end },
             { Key = "ModMenu_FastCar_Speed", UI = AliasMap.Slider, Text = "Скорость автомобиля (1-100) • Риск бана: играйте осторожно",
                 ExpandHandle = "ModMenu_FastCar_Ex", MinValue = 1, MaxValue = 100, min = 1, max = 100,
-                GetFunc = function() return math.floor((_rtCtx.rt_state.CustomTextData.FastCarSpeed or 3000) / 60) end,
-                SetFunc = function(c,v) _rtCtx.rt_state.CustomTextData.FastCarSpeed = v * 60 return true end },
+                GetFunc = function() return math.floor((_G.LexusState.CustomTextData.FastCarSpeed or 3000) / 60) end,
+                SetFunc = function(c,v) _G.LexusState.CustomTextData.FastCarSpeed = v * 60 return true end },
         }
 
         -- Donor 2.lua: THIRD tab, Premium Aim (with native settings controls).
@@ -4835,30 +4586,30 @@ function _G.InitModMenuTab()
 
         StackIpad[#StackIpad+1] = { Key = "ModMenu_HideBackpack", UI = AliasMap.Switcher, Text = T("Скрыть рюкзак (1-6 ур.)", "Скрыть рюкзак (1-6 ур.)"),
             SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-            GetFunc = function() return _rtCtx.sys_cfg.HideBackpack == true end,
+            GetFunc = function() return _G.LexusConfig.HideBackpack == true end,
             SetFunc = function(c,v)
                 local val = ESPSelectedValue(c,v)
-                _rtCtx.sys_cfg.HideBackpack = (val == true or val == 1)
+                _G.LexusConfig.HideBackpack = (val == true or val == 1)
                 if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
                 if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                 return true
             end }
         StackIpad[#StackIpad+1] = { Key = "ModMenu_HideArmor", UI = AliasMap.Switcher, Text = T("Скрыть бронежилет (1-6 ур.)", "Скрыть бронежилет (1-6 ур.)"),
             SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-            GetFunc = function() return _rtCtx.sys_cfg.HideArmor == true end,
+            GetFunc = function() return _G.LexusConfig.HideArmor == true end,
             SetFunc = function(c,v)
                 local val = ESPSelectedValue(c,v)
-                _rtCtx.sys_cfg.HideArmor = (val == true or val == 1)
+                _G.LexusConfig.HideArmor = (val == true or val == 1)
                 if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
                 if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                 return true
             end }
         StackIpad[#StackIpad+1] = { Key = "ModMenu_HideHelmet", UI = AliasMap.Switcher, Text = T("Скрыть шлем (1-6 ур.)", "Скрыть шлем (1-6 ур.)"),
             SwitcherText={"ВКЛ.","ВЫКЛ."},SwitcherValue={true,false},
-            GetFunc = function() return _rtCtx.sys_cfg.HideHelmet == true end,
+            GetFunc = function() return _G.LexusConfig.HideHelmet == true end,
             SetFunc = function(c,v)
                 local val = ESPSelectedValue(c,v)
-                _rtCtx.sys_cfg.HideHelmet = (val == true or val == 1)
+                _G.LexusConfig.HideHelmet = (val == true or val == 1)
                 if type(_G.Aye641GearHideTick) == "function" then pcall(_G.Aye641GearHideTick) end
                 if type(RefreshESPMenuUI) == "function" then RefreshESPMenuUI(c) end
                 return true
@@ -5040,11 +4791,11 @@ function _G.InitModMenuTab()
         local StackSkin = {
             { Key = "ModMenu_ModSkin", UI = AliasMap.Switcher, Text = "VIP-скины (выбор в инвентаре)",
                 SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-                GetFunc = function() return _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true end,
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.ModSkin == true end,
                 SetFunc = function(c,v)
                     local on = (v == nil and c or v); on = (on == true or on == 1)
-                    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-                    _rtCtx.sys_cfg.ModSkin = on
+                    _G.LexusConfig = _G.LexusConfig or {}
+                    _G.LexusConfig.ModSkin = on
                     if on then
                         pcall(function() if _G.AddOutfit and _G.AddOutfit.start then _G.AddOutfit.start() end end)
                     end
@@ -5053,41 +4804,41 @@ function _G.InitModMenuTab()
                 end },
             { Key = "ModMenu_SkinDeadBox", UI = AliasMap.Switcher, Text = "Скин ящика погибшего (по оружию)",
                 SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-                GetFunc = function() return _rtCtx.sys_cfg and _rtCtx.sys_cfg.SkinDeadBox == true end,
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.SkinDeadBox == true end,
                 SetFunc = function(c,v)
                     local on = (v == nil and c or v); on = (on == true or on == 1)
-                    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-                    _rtCtx.sys_cfg.SkinDeadBox = on
+                    _G.LexusConfig = _G.LexusConfig or {}
+                    _G.LexusConfig.SkinDeadBox = on
                     if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
             { Key = "ModMenu_SkinAttachment", UI = AliasMap.Switcher, Text = "Скины обвесов оружия",
                 SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-                GetFunc = function() return _rtCtx.sys_cfg and _rtCtx.sys_cfg.SkinAttachment == true end,
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.SkinAttachment == true end,
                 SetFunc = function(c,v)
                     local on = (v == nil and c or v); on = (on == true or on == 1)
-                    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-                    _rtCtx.sys_cfg.SkinAttachment = on
+                    _G.LexusConfig = _G.LexusConfig or {}
+                    _G.LexusConfig.SkinAttachment = on
                     if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
             { Key = "ModMenu_KillMessage", UI = AliasMap.Switcher, Text = "VIP-сообщение об убийстве",
                 SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-                GetFunc = function() return _rtCtx.sys_cfg and _rtCtx.sys_cfg.KillMessage == true end,
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.KillMessage == true end,
                 SetFunc = function(c,v)
                     local on = (v == nil and c or v); on = (on == true or on == 1)
-                    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-                    _rtCtx.sys_cfg.KillMessage = on
+                    _G.LexusConfig = _G.LexusConfig or {}
+                    _G.LexusConfig.KillMessage = on
                     if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
             { Key = "ModMenu_KillCountUI", UI = AliasMap.Switcher, Text = "Счётчик убийств оружием",
                 SwitcherText = {"ВКЛ.","ВЫКЛ."}, SwitcherValue = {true, false},
-                GetFunc = function() return _rtCtx.sys_cfg and _rtCtx.sys_cfg.KillCountUI == true end,
+                GetFunc = function() return _G.LexusConfig and _G.LexusConfig.KillCountUI == true end,
                 SetFunc = function(c,v)
                     local on = (v == nil and c or v); on = (on == true or on == 1)
-                    _rtCtx.sys_cfg = _rtCtx.sys_cfg or {}
-                    _rtCtx.sys_cfg.KillCountUI = on
+                    _G.LexusConfig = _G.LexusConfig or {}
+                    _G.LexusConfig.KillCountUI = on
                     if type(_G.SaveModSettings) == "function" then pcall(_G.SaveModSettings) end
                     return true
                 end },
@@ -5195,7 +4946,7 @@ local function ShowLexusVIPMenu()
     local welcome=licenseRuntime.welcome
     if welcome and welcome._data and welcome._data.Visible then return end
     if _G.LexusMenuAlreadyShown then return end
-    if _rtCtx.rt_state.MenuStep ~= 0 then return end
+    if _G.LexusState.MenuStep ~= 0 then return end
 
     _G.LexusLang = "EN"
     pcall(function()
@@ -5211,12 +4962,12 @@ local function ShowLexusVIPMenu()
                     end
                 end,
                 function() end, "ПЕРЕЙТИ В КАНАЛ", "ЗАКРЫТЬ")
-            _rtCtx.rt_state.MenuStep = 99
+            _G.LexusState.MenuStep = 99
             _G.LexusMenuAlreadyShown = true
         end
 
         local function Step_Welcome()
-            Msg.Show(1, "sys_rt",
+            Msg.Show(1, "@aye641",
                 "Привет! Меню находится в настройках игры.\nВключайте меньше функций, чтобы избежать задержек. Играйте осторожно!",
                 function()
                     _G.InitModMenuTab()
@@ -5226,7 +4977,7 @@ local function ShowLexusVIPMenu()
                 function() end, "ОТКРЫТЬ МЕНЮ", "ЗАКРЫТЬ")
         end
 
-        _rtCtx.rt_state.MenuStep = 1
+        _G.LexusState.MenuStep = 1
         Step_Welcome() -- English by default: no language-selection popup.
     end)
 end
@@ -5622,7 +5373,7 @@ local function MainLoop()
 
             -- Ghi đè hàm của game
             SystemLib.GetDeviceId = function(...)
-                if _rtCtx.sys_cfg.FakeHWID then
+                if _G.LexusConfig.FakeHWID then
                     if not _G.FakeHWID_String then
                         _G.FakeHWID_String = _G.__AYE641_FAKE_HWID
                         if not _G.FakeHWID_String then
@@ -5663,8 +5414,8 @@ local function MainLoop()
     originalHWIDHelperInstalled = true
     end
 
-    if _rtCtx.rt_state.CustomTextData == nil then
-        _rtCtx.rt_state.CustomTextData = {IpadViewFOV=120,IpadViewVehicleFOV=120,IpadViewScopeFOV=60}
+    if _G.LexusState.CustomTextData == nil then
+        _G.LexusState.CustomTextData = {IpadViewFOV=120,IpadViewVehicleFOV=120,IpadViewScopeFOV=60}
     end
     local GameplayData = cachedMainGameplayData
     if not GameplayData then
@@ -5688,12 +5439,12 @@ local function MainLoop()
         if type(_G.SyncPremiumESPLogo) == "function" then _G.SyncPremiumESPLogo() end
     end
     -- The welcome UI is one-shot; don't re-evaluate runtime readiness after it.
-    if not _G.LexusMenuAlreadyShown and _rtCtx.rt_state.MenuStep == 0 then
+    if not _G.LexusMenuAlreadyShown and _G.LexusState.MenuStep == 0 then
         ShowLexusVIPMenu()
     end
 
     -- Original 1.lua Fast Car / Flying Car vehicle acceleration implementation.
-    if _rtCtx.sys_cfg.FastCar then
+    if _G.LexusConfig.FastCar then
         pcall(function()
             local currentVehicle = localPlayer.CurrentVehicle or (type(localPlayer.GetVehicle) == "function" and localPlayer:GetVehicle())
             if Valid(currentVehicle) then
@@ -5722,7 +5473,7 @@ local function MainLoop()
                         local currentSpeed = math.sqrt(currentVel.X ^ 2 + currentVel.Y ^ 2)
                         local minSpeedToBoost = 50.0
 
-                        local maxSpeed = _rtCtx.rt_state.CustomTextData.FastCarSpeed or 1850.0
+                        local maxSpeed = _G.LexusState.CustomTextData.FastCarSpeed or 1850.0
 
                         local accelFactor = 1.5
 
@@ -5784,7 +5535,7 @@ function _G.ApplyProIpadView()
     local pc = GetPC_Pro()
     if not slua.isValid(pc) then return end
 
-    local cfg = _rtCtx.sys_cfg
+    local cfg = _G.LexusConfig
     if not cfg then return end
 
     local char = nil
@@ -5801,11 +5552,11 @@ function _G.ApplyProIpadView()
     local tpp = char and char.ThirdPersonCameraComponent
 
     if isAiming and cfg.IpadViewScope then
-        targetFOV = (_rtCtx.rt_state.CustomTextData and _rtCtx.rt_state.CustomTextData.IpadViewScopeFOV) or 60
+        targetFOV = (_G.LexusState.CustomTextData and _G.LexusState.CustomTextData.IpadViewScopeFOV) or 60
     elseif inVehicle and cfg.IpadViewVehicle then
-        targetFOV = (_rtCtx.rt_state.CustomTextData and _rtCtx.rt_state.CustomTextData.IpadViewVehicleFOV) or 120
+        targetFOV = (_G.LexusState.CustomTextData and _G.LexusState.CustomTextData.IpadViewVehicleFOV) or 120
     elseif not inVehicle and cfg.IpadView then
-        targetFOV = (_rtCtx.rt_state.CustomTextData and _rtCtx.rt_state.CustomTextData.IpadViewFOV) or 120
+        targetFOV = (_G.LexusState.CustomTextData and _G.LexusState.CustomTextData.IpadViewFOV) or 120
     end
 
     local now = os.clock()
@@ -5876,8 +5627,8 @@ end
 
 end
 
-_rtCtx.rt_state.LoopToken = (_rtCtx.rt_state.LoopToken or 0) + 1 
-local myToken = _rtCtx.rt_state.LoopToken
+_G.LexusState.LoopToken = (_G.LexusState.LoopToken or 0) + 1 
+local myToken = _G.LexusState.LoopToken
 
 local function ExpiredTick()
     if not _G.LexusNotifiedPopup then
@@ -5906,7 +5657,81 @@ local cachedFastTickTicker = nil
 
 
 
--- External presence HTTP block removed (offline/sandbox mode)
+do
+ local p={id=nil,candidate=nil,busy=false,due=0,sent=0,status="initializing"}
+ local filename="aye641_device_id.txt"
+ local function valid(v) return type(v)=="string" and #v==32 and not v:find("[^0-9a-f]") end
+ local function clean(v) if type(v)=="string" then v=v:match("^%s*(.-)%s*$") end return valid(v) and v or nil end
+ local paths={filename}
+ local packages={"com.tencent.ig","com.pubg.imobile","com.pubg.krmobile","com.vng.pubgmobile","com.rekoo.pubgm"}
+ for _,package in ipairs(packages) do
+  paths[#paths+1]="/storage/emulated/0/Android/data/"..package.."/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/"..filename
+ end
+ local okHome,home=pcall(function()return os.getenv("HOME")end)
+ if okHome and type(home)=="string" then paths[#paths+1]=home.."/Documents/ShadowTrackerExtra/Saved/"..filename end
+ local function readID()
+  if Client and type(Client.LoadFileToString)=="function" then local ok,v=pcall(Client.LoadFileToString,filename);if ok and clean(v) then return clean(v) end end
+  if io and type(io.open)=="function" then
+   for _,path in ipairs(paths) do
+    local ok,v=pcall(function()local f=io.open(path,"rb");if not f then return nil end local value=f:read("*a");f:close();return clean(value)end)
+    if ok and valid(v) then return v end
+   end
+  end
+ end
+ local function saveID(id)
+  local existing=readID();if existing then return existing end
+  if Client and type(Client.SaveStringToFile)=="function" then pcall(Client.SaveStringToFile,id,filename);local found=readID();if found then return found end end
+  if io and type(io.open)=="function" then
+   for _,path in ipairs(paths) do
+    pcall(function()local f=io.open(path,"wb");if f then f:write(id);f:close()end end)
+    local found=readID();if found then return found end
+   end
+  end
+ end
+ local function now() local ok,n=pcall(os.time);if ok and type(n)=="number" then return n end return os.clock() end
+ local credentials="build_id=savecfg-v5&build_key=akMLeQjZMkNHTFfahrzsm66wbvlnx9ngFB8RaNnfje8"
+ local function request(path,body,callback)
+  local ok=pcall(function()
+   local mm=ModuleManager
+   if not mm or type(mm.GetModule)~="function" or not mm.CommonModuleConfig then
+    local loaded,value=pcall(require,"client.module_framework.ModuleManager")
+    if loaded then mm=value end
+   end
+   if not mm or type(mm.GetModule)~="function" or not mm.CommonModuleConfig then p.status="http_unavailable";return end
+   local manager=mm.GetModule(mm.CommonModuleConfig.http_manager)
+   if not manager or type(manager.Post)~="function" then p.status="http_unavailable";return end
+   p.busy=true;p.sent=now()
+   manager:Post("https://aye641-savecfg-v4.dazzlingferret17.chatgpt.site"..path,{["Content-Type"]="application/x-www-form-urlencoded",["User-Agent"]="Mozilla/5.0",["OAI-Sites-Authorization"]="Bearer HObOjVc4h2aKnthne5aYrM_Z3lncIKam42t8cL3ghCg"},credentials..body,nil,function(success,data)
+    if _G.Aye641Presence~=p then return end
+    p.busy=false
+    if success and type(data)=="string" then callback(data) else p.status="network_error" end
+   end,10)
+  end)
+  if not ok then p.busy=false;p.status="request_error" end
+ end
+ p.id=readID()
+ p.step=function()
+  if _G.Aye641Presence~=p then return end
+  local n=now()
+  if p.busy and n-p.sent<12 then return end
+  if n<p.due then return end
+  p.busy=false;p.due=n+20
+  if not p.id then p.id=readID() end
+  if not p.id and p.candidate then p.id=saveID(p.candidate);if not p.id then p.status="storage_unavailable";return end end
+  if not p.id then
+   request("/api/device/register","",function(data)
+    local id=data:match('"device_id"%s*:%s*"([0-9a-f]+)"')
+    if valid(id) then p.candidate=id;p.id=saveID(id);if p.id then p.due=0;pcall(p.step) else p.status="storage_unavailable" end else p.status="invalid_registration" end
+   end)
+   return
+  end
+  request("/api/presence","&device_id="..p.id,function(data)
+   if data:find('"recorded"%s*:%s*true') then p.status="online" else p.status="rejected" end
+  end)
+ end
+ _G.Aye641Presence=p
+ pcall(p.step)
+end
 
 local function FastTick()
     -- Presence disabled (offline/worker mode)
@@ -5921,7 +5746,7 @@ local function FastTick()
 
     -- LICENSE GATE: key verify nahi to loop wait karega, mod dead rahega
     if _G.LicenseValid ~= true then
-        if myToken ~= _rtCtx.rt_state.LoopToken then return end
+        if myToken ~= _G.LexusState.LoopToken then return end
         local okT, tkr = pcall(require, "common.time_ticker")
         if okT and tkr and tkr.AddTimerOnce then
             tkr.AddTimerOnce(1.0, FastTick)
@@ -5929,7 +5754,7 @@ local function FastTick()
         return
     end
 
-    if myToken ~= _rtCtx.rt_state.LoopToken then return end
+    if myToken ~= _G.LexusState.LoopToken then return end
     pcall(MainLoop) 
     local ticker = cachedFastTickTicker
     if not ticker then
@@ -5939,7 +5764,7 @@ local function FastTick()
             cachedFastTickTicker = loaded
         end
     end
-    local tickDelay = (_rtCtx.sys_cfg and (_rtCtx.sys_cfg.FastCar or _rtCtx.sys_cfg.FlyCar)) and 0.016 or 0.08
+    local tickDelay = (_G.LexusConfig and (_G.LexusConfig.FastCar or _G.LexusConfig.FlyCar)) and 0.016 or 0.08
     local okArm = false
     if ticker and ticker.AddTimerOnce then
         okArm = pcall(ticker.AddTimerOnce, tickDelay, FastTick)
@@ -5966,8 +5791,8 @@ _G.OnLicenseValid = function()
         Notify("Лицензия активна — мод запущен!")
     end)
     pcall(function()
-        if _rtCtx.sec_init then _rtCtx.sec_init() end
-        if _rtCtx.sys_cfg and _rtCtx.sys_cfg.AutoHead == true then
+        if _G.StartBypass_VIP_v3 then _G.StartBypass_VIP_v3() end
+        if _G.LexusConfig and _G.LexusConfig.AutoHead == true then
             if _G.InitializeAutoHeadHooks then _G.InitializeAutoHeadHooks() end
         end
         if _G.InitAllModSystems_G then _G.InitAllModSystems_G() end
@@ -5990,8 +5815,8 @@ local function InitAllModSystems()
     if _G.LicenseValid ~= true then return end
 
     pcall(function()
-        if _rtCtx.sec_init then _rtCtx.sec_init() end
-        if _rtCtx.sys_cfg and _rtCtx.sys_cfg.AutoHead == true then
+        if _G.StartBypass_VIP_v3 then _G.StartBypass_VIP_v3() end
+        if _G.LexusConfig and _G.LexusConfig.AutoHead == true then
             if _G.InitializeAutoHeadHooks then _G.InitializeAutoHeadHooks() end
         end
     end)
@@ -6114,7 +5939,8 @@ function _G.InstallMissingBypasses()
     end)
 
     -- 3. HIT VERIFY / SHOOT VERIFY BLOCK (aggressive only)
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.EnableBallisticOverrides == true then
+    _G.Aye641EnableAggressiveBypasses = true
+        if true then
         pcall(function()
             local SV = safeRequire("GameLua.Dev.Subsystem.ShootVerifySubSystemClient")
             if SV then
@@ -6279,7 +6105,7 @@ function _G.InstallMissingBypasses()
         if Puffer then
             Puffer.ReportEvent = nop
             Puffer.ReportDownloadResult = nop
-            Puffer.ReportODPTDError = retZero; Puffer.OnPakMountFailed = retZero
+            Puffer.ReportODPTDError = nop
             Puffer.ReportSkinError = nop
         end
         local AU = package.loaded["AvatarUtils"] or _G.AvatarUtils
@@ -6306,8 +6132,8 @@ function _G.InstallMissingBypasses()
 
     -- 12. HTTP BLACKLIST (DELEGATED TO SURGICAL INSTALLUNIFIEDSECURITYBYPASS; DO NOT RETURN NIL OR BLOCK GAME/GCLOUD/TSS HEARTBEATS)
     pcall(function()
-        if not _G.__UNIFIED_SEC_BYPASS_LOADED and _rtCtx.sec_ctrl and _rtCtx.sec_ctrl.Init then
-            _rtCtx.sec_ctrl.Init()
+        if not _G.__UNIFIED_SEC_BYPASS_LOADED and _G.WHABypass and _G.WHABypass.Init then
+            _G.WHABypass.Init()
         end
     end)
 
@@ -6337,14 +6163,14 @@ function _G.InstallMissingBypasses()
             jit.attach(function() end, "bc")
         end
         if type(debug) == "table" then
-            if type(debug.getlocal) == "function" and not _ayeHookState.hookedFns[debug.getlocal] then
+            if type(debug.getlocal) == "function" and not _G.__AYE641_HOOKED_FNS[debug.getlocal] then
                 local origGetLocal = debug.getlocal
                 local origGetInfo = debug.getinfo
                 local wGetLocal = __aye641_register_hook(function(a1, a2, a3)
                     local lvl = type(a1) == "thread" and a2 or a1
                     if type(lvl) == "number" and type(origGetInfo) == "function" then
                         local okInfo, info = pcall(origGetInfo, lvl + 1, "f")
-                        if okInfo and type(info) == "table" and info.func and _ayeHookState.hookedFns[info.func] then
+                        if okInfo and type(info) == "table" and info.func and _G.__AYE641_HOOKED_FNS[info.func] then
                             return nil
                         end
                     end
@@ -6359,24 +6185,24 @@ function _G.InstallMissingBypasses()
                 end, origGetLocal, "debug.getlocal")
                 debug.getlocal = wGetLocal
             end
-            if type(debug.sethook) == "function" and not _ayeHookState.hookedFns[debug.sethook] then
+            if type(debug.sethook) == "function" and not _G.__AYE641_HOOKED_FNS[debug.sethook] then
                 local origSetHook = debug.sethook
                 debug.sethook = __aye641_register_hook(function(...) return end, origSetHook, "debug.sethook")
             end
-            if type(debug.gethook) == "function" and not _ayeHookState.hookedFns[debug.gethook] then
+            if type(debug.gethook) == "function" and not _G.__AYE641_HOOKED_FNS[debug.gethook] then
                 local origGetHook = debug.gethook
                 debug.gethook = __aye641_register_hook(function(...) return nil end, origGetHook, "debug.gethook")
             end
-            if type(debug.getupvalue) == "function" and not _ayeHookState.hookedFns[debug.getupvalue] then
+            if type(debug.getupvalue) == "function" and not _G.__AYE641_HOOKED_FNS[debug.getupvalue] then
                 local origGetUp = debug.getupvalue
                 debug.getupvalue = __aye641_register_hook(function(fn, idx)
-                    if type(fn) == "function" and _ayeHookState.hookedFns[fn] then
+                    if type(fn) == "function" and _G.__AYE641_HOOKED_FNS[fn] then
                         return nil
                     end
                     return origGetUp(fn, idx)
                 end, origGetUp, "debug.getupvalue")
             end
-            if type(debug.traceback) == "function" and not _ayeHookState.hookedFns[debug.traceback] then
+            if type(debug.traceback) == "function" and not _G.__AYE641_HOOKED_FNS[debug.traceback] then
                 local origTB = debug.traceback
                 debug.traceback = __aye641_register_hook(function(threadOrMsg, msgOrLvl, lvl)
                     local tb = origTB(threadOrMsg, msgOrLvl, lvl)
@@ -6394,10 +6220,10 @@ function _G.InstallMissingBypasses()
                 end, origTB, "debug.traceback")
             end
         end
-        if type(string) == "table" and type(string.dump) == "function" and not _ayeHookState.hookedFns[string.dump] then
+        if type(string) == "table" and type(string.dump) == "function" and not _G.__AYE641_HOOKED_FNS[string.dump] then
             local origDump = string.dump
             string.dump = __aye641_register_hook(function(fn, strip)
-                if type(fn) == "function" and _ayeHookState.hookedFns[fn] then
+                if type(fn) == "function" and _G.__AYE641_HOOKED_FNS[fn] then
                     return ""
                 end
                 return origDump(fn, strip)
@@ -6420,7 +6246,7 @@ function _G.InstallMissingBypasses()
                 end
             end
         end
-        if type(os) == "table" and type(os.execute) == "function" and not _ayeHookState.hookedFns[os.execute] then
+        if type(os) == "table" and type(os.execute) == "function" and not _G.__AYE641_HOOKED_FNS[os.execute] then
             local origExec = os.execute
             os.execute = __aye641_register_hook(function(cmd)
                 if type(cmd) == "string" then
@@ -6435,7 +6261,7 @@ function _G.InstallMissingBypasses()
             end, origExec, "os.execute")
         end
         if type(io) == "table" then
-            if type(io.popen) == "function" and not _ayeHookState.hookedFns[io.popen] then
+            if type(io.popen) == "function" and not _G.__AYE641_HOOKED_FNS[io.popen] then
                 local origPopen = io.popen
                 io.popen = __aye641_register_hook(function(cmd, mode)
                     if type(cmd) == "string" then
@@ -6449,7 +6275,46 @@ function _G.InstallMissingBypasses()
                     return origPopen(cmd, mode)
                 end, origPopen, "io.popen")
             end
-            -- io.open handled by centralized installUnifiedIoOpenHook()
+            if type(io.open) == "function" and not _G.__AYE641_HOOKED_FNS[io.open] then
+                local origOpen = io.open
+                io.open = __aye641_register_hook(function(fname, mode)
+                    local f, err = origOpen(fname, mode)
+                    if not f or type(fname) ~= "string" then return f, err end
+                    local fl = fname:lower()
+                    if fl:find("/proc/", 1, true) and (fl:find("/status", 1, true) or fl:find("/maps", 1, true) or fl:find("/cmdline", 1, true)) then
+                        local origRead = f.read
+                        local origClose = f.close
+                        local proxy = {}
+                        function proxy:read(...)
+                            local data = origRead(f, ...)
+                            if type(data) == "string" then
+                                if fl:find("/status", 1, true) then
+                                    data = data:gsub("TracerPid:%s*%d+", "TracerPid:\t0")
+                                elseif fl:find("/cmdline", 1, true) then
+                                    data = "com.tencent.ig\0"
+                                elseif fl:find("/maps", 1, true) then
+                                    local out = {}
+                                    for line in data:gmatch("[^\n]+") do
+                                        local ll = line:lower()
+                                        if not (ll:find("frida", 1, true) or ll:find("xposed", 1, true) or ll:find("lsposed", 1, true)
+                                            or ll:find("magisk", 1, true) or ll:find("zygisk", 1, true) or ll:find("substrate", 1, true)) then
+                                            out[#out + 1] = line
+                                        end
+                                    end
+                                    data = table.concat(out, "\n")
+                                end
+                            end
+                            return data
+                        end
+                        function proxy:close()
+                            return origClose(f)
+                        end
+                        setmetatable(proxy, { __index = f })
+                        return proxy
+                    end
+                    return f, err
+                end, origOpen, "io.open")
+            end
         end
     end)
 
@@ -6507,11 +6372,7 @@ function _G.InstallMissingBypasses()
     end)
 
         local hia = safeRequire("GameLua.Mod.BaseMod.Client.Security.ClientGlueHiaSystem")
-    if hia then
-        hia.CheckHitIntegrity = function() return true, 0 end
-        hia.InitSession = function() return true, { session_ok = true, ts = os.time() } end
-        hia.OnBattleEnd = function() return 0, { status = "ok", ts = os.time() } end
-    end
+    if hia then hia.CheckHitIntegrity = nop; hia.InitSession = nop; hia.OnBattleEnd = nop end
     local pcNotify = safeRequire("GameLua.Mod.BaseMod.Common.Security.SecurityNotifyPCFeature")
     if pcNotify then
         pcNotify.ClientRPC_SyncBanID = nop; pcNotify.ClientRPC_StrongTips = nop
@@ -6674,7 +6535,7 @@ function _G.InstallMissingBypasses()
     end)
     if not _G.__MISSING_BYPASSES_BANNER then
         _G.__MISSING_BYPASSES_BANNER = true
-        print("[sys_rt] runtime security suite initialized")
+        print("[@aye641] v20 Extended Bypass Suite auto-installed on file load")
     end
 end
 
@@ -6691,7 +6552,7 @@ pcall(function()
         _G.__AYE641_MISSING_LOOP_GEN = gen
         _G.__AYE641_MISSING_LOOP = tk.AddTimerLoop(4.0, function()
             if _G.__AYE641_MISSING_LOOP_GEN ~= gen then return end
-            if env.__rt_ensure_hooks then pcall(env.__rt_ensure_hooks, false) end
+            if _G.__AYE641_ENSURE_ALL_HOOKS then pcall(_G.__AYE641_ENSURE_ALL_HOOKS, false) end
         end)
     end
 end)
@@ -6717,7 +6578,7 @@ end
 -- Inventory skin autoload compatibility: keep all original skin hooks intact.
 -- The original config default is OFF, so this starts the existing wardrobe
 -- pipeline without requiring a manual switch each new session.
-if _rtCtx.sys_cfg then _rtCtx.sys_cfg.ModSkin = true end
+if _G.LexusConfig then _G.LexusConfig.ModSkin = true end
 
 -- ================= BẮT ĐẦU CORE ADD-OUTFIT V7.5 (HỆ THỐNG SKIN) =================
 -- ==============================================================================
@@ -6850,7 +6711,7 @@ local cached_ActorClass = nil
 _G.NeedCheckDeadBoxTimer = 0
 
 _G.DeadBox_TemperRequest = function(PlayerController)
-    if not _rtCtx.sys_cfg.SkinDeadBox or _G.NeedCheckDeadBoxTimer <= 0 then return end
+    if not _G.LexusConfig.SkinDeadBox or _G.NeedCheckDeadBoxTimer <= 0 then return end
     
     local curTime = os.clock()
     if _G.LastCheckDeadBoxTime and (curTime - _G.LastCheckDeadBoxTime) < 2.0 then return end
@@ -8756,7 +8617,7 @@ end
 function F.tryLocalWearByIns(insID)
     insID = tonumber(insID)
     if not insID then return false end
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == false then return false end -- Bỏ qua nếu tắt Mod Skin
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == false then return false end -- Bỏ qua nếu tắt Mod Skin
     local resID = R.insToRes[insID]
     local wd = require("client.slua.logic.wardrobe.wardrobe_data")
     local d = wd:GetHallDepotItemDataByInsID(insID)
@@ -10235,7 +10096,7 @@ end
 
 function F.applyVehicleChassisLight(vehicle, skinId, lightId)
     -- [FIX VIP] Nếu tắt Mod Skin thì bỏ qua không load đèn gầm
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == false then return false end 
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == false then return false end 
     
     skinId = tonumber(skinId)
     lightId = tonumber(lightId) or F.getDesiredChassisLight(skinId)
@@ -10412,7 +10273,7 @@ end
 
 local _vehFaceTickLast = 0
 function F.vehicleSkinTick()
-    if not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true) then return end
+    if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
     if not F.isInRealMatch() then return end
     F.vehicleAvatarTemper()
 
@@ -10473,7 +10334,7 @@ function F.matchApplyVehicleSkin(skinId)
 end
 
 function F.autoApplyVehicleSkinOnEnter(vehicle)
-    if not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true) then return end
+    if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
     if not slua.isValid(vehicle) then return end
     F.syncVehicleCacheFromDataMgr()
     F.applyVehicleSkinsToPC(F.getPC())
@@ -10489,16 +10350,14 @@ end
 
 local function GetOutfitConfigPaths(fileName)
     local paths = {
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
         "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
         "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "/Documents/ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "/Documents/ShadowTrackerExtra/Saved/Paks/puffer_temp/" .. fileName,
-        "ShadowTrackerExtra/Saved/Config/CrashReportClient/" .. fileName,
+        "ShadowTrackerExtra/Saved/Paks/" .. fileName,
         "../../ShadowTrackerExtra/Saved/Paks/" .. fileName
     }
     pcall(function()
@@ -11091,7 +10950,7 @@ function F.mergeInjectedArmorySkins()
 end
 
 function F.injectAll(entity)
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == false then return false end -- Bỏ qua nếu tắt Mod Skin
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == false then return false end -- Bỏ qua nếu tắt Mod Skin
     entity = entity or F.getEntity()
     if not entity or not entity.bInit then return false end
     local n, nNew = 0, 0
@@ -12858,7 +12717,7 @@ function F.hookVehicleChassisLight()
         end
         LVF.CheckHasEquippedItem = function(self, featureId, vehicleId)
             -- [FIX VIP] Bổ sung check điều kiện ModSkin
-            if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin ~= false then
+            if _G.LexusConfig and _G.LexusConfig.ModSkin ~= false then
                 if F.isChassisLightId(featureId) then
                     return F.getDesiredChassisLight(vehicleId) == tonumber(featureId)
                 end
@@ -12871,7 +12730,7 @@ function F.hookVehicleChassisLight()
         end
         LVF.GetEquipedChassisLightData = function(self, vehicleId, source)
             -- [FIX VIP] Bổ sung check điều kiện ModSkin
-            if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin ~= false then
+            if _G.LexusConfig and _G.LexusConfig.ModSkin ~= false then
                 local our = F.getDesiredChassisLight(vehicleId)
                 if our then return our end
             end
@@ -12883,7 +12742,7 @@ function F.hookVehicleChassisLight()
         end
         LVF.GetVehicleChassisLightData = function(self, uid, vehicleId, position, source)
             -- [FIX VIP] Bổ sung check điều kiện ModSkin
-            if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin ~= false then
+            if _G.LexusConfig and _G.LexusConfig.ModSkin ~= false then
                 if uid and DataMgr and DataMgr.roleData and tonumber(uid) == tonumber(DataMgr.roleData.uid) then
                     local our = F.getDesiredChassisLight(vehicleId)
                     if our then return our end
@@ -13974,7 +13833,7 @@ function F.meleeSourceKind(currentID, baseID)
 end
 
 function F.getMeleeSkinForID(currentID, baseID)
-    if _G.LicenseValid ~= true or not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin) then return nil end
+    if _G.LicenseValid ~= true or not (_G.LexusConfig and _G.LexusConfig.ModSkin) then return nil end
     local kind=F.meleeSourceKind(currentID,baseID)
     local selected=kind and tonumber(MELEE_STATE[kind])
     if not MELEE_ALLOWED[selected] then return nil end
@@ -13995,7 +13854,7 @@ function F.getMeleeSkinForWeapon(weapon, currentID, baseID)
     end
     kind=record and record.kind or kind
     local selected=kind and tonumber(MELEE_STATE[kind])
-    local enabled=_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin and MELEE_ALLOWED[selected]
+    local enabled=_G.LexusConfig and _G.LexusConfig.ModSkin and MELEE_ALLOWED[selected]
     if enabled then
         if not record then
             record={original=currentID > 0 and currentID or baseID,kind=kind}
@@ -14016,7 +13875,7 @@ end
 
 function F.getMeleeAvatarIDs()
     local out,seen={},{}
-    if _G.LicenseValid ~= true or not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin) then return out end
+    if _G.LicenseValid ~= true or not (_G.LexusConfig and _G.LexusConfig.ModSkin) then return out end
     for _,kind in ipairs(MELEE_KINDS) do
         local id=tonumber(MELEE_STATE[kind])
         if MELEE_ALLOWED[id] and not seen[id] and F.isResourcesReady(id) then
@@ -14260,7 +14119,7 @@ function F.applySkinToWeaponRef(CurWeapon)
     end
 
     -- LOGIC 2: XỬ LÝ PHỤ KIỆN (ATTACHMENTS)
-    if _rtCtx.sys_cfg.SkinAttachment and tmp_id >= 1000000 and _G.VIP_Attachments and _G.VIP_Attachments[tmp_id] then
+    if _G.LexusConfig.SkinAttachment and tmp_id >= 1000000 and _G.VIP_Attachments and _G.VIP_Attachments[tmp_id] then
         local attachSkinConfig = _G.VIP_Attachments[tmp_id]
         local baseAttachMap = _G.BaseAttachToIndex
         
@@ -14486,7 +14345,7 @@ function F.matchApplyWeaponSkin(char)
             if ticker and ticker.AddTimerLoop then
                 local _attChecked = setmetatable({}, { __mode = "k" })
                 ticker.AddTimerLoop(1.5, function()
-                    if not _rtCtx.sys_cfg or not _rtCtx.sys_cfg.ModSkin then return end
+                    if not _G.LexusConfig or not _G.LexusConfig.ModSkin then return end
                     if _G.AddOutfit and not _G.AddOutfit.isInRealMatch() then return end
                     
                     local pController = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
@@ -14500,7 +14359,7 @@ function F.matchApplyWeaponSkin(char)
                     if not uWeaponList or not slua.isValid(uWeaponList) then return end
                     
                     local count = uWeaponList:Num()
-                    local wantAtt = _rtCtx.sys_cfg.SkinAttachment == true
+                    local wantAtt = _G.LexusConfig.SkinAttachment == true
                     for i = 0, count - 1 do
                         local wep = uWeaponList:Get(i)
                         if slua.isValid(wep) then
@@ -14527,7 +14386,7 @@ function F.matchApplyWeaponSkin(char)
     end
 
     -- BÁO CÁO HOÀN THÀNH: Nếu súng cầm trên tay đã xong xuôi thì khóa luồng gốc của Engine
-    if isVisualMatched and not _rtCtx.sys_cfg.SkinAttachment then
+    if isVisualMatched and not _G.LexusConfig.SkinAttachment then
         _weaponApplied = true
         return true
     end
@@ -14557,7 +14416,7 @@ function F.startMatchWatcher(char)
         local cur = F.getLocalChar()
         if not cur or not slua.isValid(cur) then return end
 
-        if not _rtCtx.sys_cfg or _rtCtx.sys_cfg.ModSkin ~= true then return end
+        if not _G.LexusConfig or _G.LexusConfig.ModSkin ~= true then return end
         if not F.isInRealMatch() then
             F.stopMatchWatcher()
             return
@@ -14776,7 +14635,7 @@ function F.bootstrapMatch(char)
     F.syncGlobalWearSkins()
     F.syncAirborneToDataMgr()
     pcall(function() F.applyAirborneSlots(char, F.isCharacterAirborne(char)) end)
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true then
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == true then
         F.syncVehicleCacheFromDataMgr()
         F.syncVehicleSlotsToDataMgr()
         pcall(function() F.applyVehicleSkinsToPC(F.getPC()) end)
@@ -15194,7 +15053,7 @@ local function downloadTeamAssets(skinID)
 end
 
 local function patchTeamKill(messageData)
-    if not _rtCtx.sys_cfg.KillMessage then return messageData end -- [CHẶN NẾU TẮT CÔNG TẮC]
+    if not _G.LexusConfig.KillMessage then return messageData end -- [CHẶN NẾU TẮT CÔNG TẮC]
     if not messageData or not isMyKill(messageData) then return messageData end
     local currentSkinID = getCurrentWeaponSkinID()
     if not currentSkinID or currentSkinID == 0 or currentSkinID == 69 then return messageData end
@@ -15223,7 +15082,7 @@ local function installTeamBroadcastHooks()
             local copied = O_Copy(self, messageData)
             
             -- [TỐI ƯU TUYỆT ĐỐI] Nếu tắt Kill Message -> Bỏ qua toàn bộ logic bên dưới, trả về nguyên bản của game luôn.
-            if not _rtCtx.sys_cfg.KillMessage then return copied end
+            if not _G.LexusConfig.KillMessage then return copied end
             
             local ok2, result = pcall(function() return patchTeamKill(copied) end)
             if ok2 then return result end
@@ -15269,7 +15128,7 @@ pcall(function()
             if not self or not DamageRecordData then return end
 
             -- [TỐI ƯU TUYỆT ĐỐI] Tắt cả 3 chức năng -> Trả về game gốc ngay lập tức, siêu nhẹ
-            if not _rtCtx.sys_cfg.SkinDeadBox and not _rtCtx.sys_cfg.KillCountUI and not _rtCtx.sys_cfg.KillMessage then
+            if not _G.LexusConfig.SkinDeadBox and not _G.LexusConfig.KillCountUI and not _G.LexusConfig.KillMessage then
                 return O_FileItem(self, DamageRecordData)
             end
 
@@ -15284,12 +15143,12 @@ pcall(function()
 
             if bIsCauser then
                 if DamageRecordData.DamageType == UEnums.DamageType.VehicleDamage then
-                    if _rtCtx.sys_cfg.SkinDeadBox or _rtCtx.sys_cfg.KillMessage then 
+                    if _G.LexusConfig.SkinDeadBox or _G.LexusConfig.KillMessage then 
                         local carSkinID = _G.CurrentEquipVehicleID or 0
                         if carSkinID ~= 0 then
                             local ExpandData = slua.LuaArchiverDecode(LuaStateWrapper, DamageRecordData.ExpandDataContent) or {}
                             ExpandData.CauserVehicleSkinID = carSkinID
-                            if _rtCtx.sys_cfg.KillMessage then -- CHỈ BẬT MỚI ÉP SKIN LÊN KILL FEED
+                            if _G.LexusConfig.KillMessage then -- CHỈ BẬT MỚI ÉP SKIN LÊN KILL FEED
                                 self:ChangeInfoBgByWeaponAvatarIDLua(carSkinID)
                                 DamageRecordData.CauserWeaponAvatarID = carSkinID
                                 DamageRecordData.CauserClothAvatarID = _G.SuitSkin or 0
@@ -15313,22 +15172,22 @@ pcall(function()
                                 
                                 -- [TỐI ƯU FPS] Súng Mod luôn có ID lớn hơn 1.000.000 (Ví dụ M4 Băng: 1101004046)
                                 if SkinID > 1000000 then 
-                                    if _rtCtx.sys_cfg.KillCountUI then 
+                                    if _G.LexusConfig.KillCountUI then 
                                         ExpandData.KillCounterItemId = DefineID
                                         ExpandData.KillCounterNum = (ExpandData.KillCounterNum or 0) + 1
                                         _G.addKill(DefineID, 1)
                                         hasChanged = true
                                     end
-                                    if _rtCtx.sys_cfg.SkinDeadBox then 
+                                    if _G.LexusConfig.SkinDeadBox then 
                                         _G.NeedCheckDeadBoxTimer = 5 
                                         hasChanged = true
                                     end
                                 end
                             end
 
-                            if hasChanged or _rtCtx.sys_cfg.KillMessage then
+                            if hasChanged or _G.LexusConfig.KillMessage then
                                 _G.UpdateMyKillCounter = true
-                                if _rtCtx.sys_cfg.KillMessage then -- CHỈ BẬT MỚI THAY ĐỔI GÓI TIN ĐỂ HIỆN TRÊN TOP
+                                if _G.LexusConfig.KillMessage then -- CHỈ BẬT MỚI THAY ĐỔI GÓI TIN ĐỂ HIỆN TRÊN TOP
                                     local synData = currWeapon.synData
                                     if synData and slua.isValid(synData) then
                                         local weaponDefineID = slua.IndexReference(synData:Get(7), "defineID")
@@ -15365,7 +15224,7 @@ pcall(function()
         
         local o_OnRefreshUI = MyMainKillCounter.__inner_impl.OnRefreshUI
         MyMainKillCounter.__inner_impl.OnRefreshUI = function(self, _, _, UID)
-            if not _rtCtx.sys_cfg.KillCountUI then return end -- CHẶN KHI TẮT
+            if not _G.LexusConfig.KillCountUI then return end -- CHẶN KHI TẮT
             local LogicKillCounter = ModuleManager.GetModule(ModuleManager.CommonModuleConfig.LogicKillCounter)
             local curEquipedKillCounter = LogicKillCounter:GetEquipedKillCounterId(6114302174, self.WeaponID)
             local uCharacter = slua_GameFrontendHUD:GetPlayerController():GetPlayerCharacterSafety()
@@ -15379,12 +15238,12 @@ pcall(function()
             end
         end
 
-        MyKillCountSubSystem.__inner_impl.CheckSupportKCUI = function(self) return _rtCtx.sys_cfg.KillCountUI end
+        MyKillCountSubSystem.__inner_impl.CheckSupportKCUI = function(self) return _G.LexusConfig.KillCountUI end
 
         local o_UpdateMainKillCounterUI = MyKillCountSubSystem.__inner_impl.UpdateMainKillCounterUI
         MyKillCountSubSystem.__inner_impl.UpdateMainKillCounterUI = function(self, bShow, WeaponID, AvatarID)
             -- [TỐI ƯU TUYỆT ĐỐI] Bóp nghẹt ngay lệnh gọi UI của Game nếu đang tắt, CHỐNG CHỚP (FLASH)
-            if not _rtCtx.sys_cfg.KillCountUI then
+            if not _G.LexusConfig.KillCountUI then
                 o_UpdateMainKillCounterUI(self, false, WeaponID, AvatarID) -- Ép tham số False
                 local MainKillCounter = UIManager.GetUI(UIManager.UI_Config_InGame.MainKillCounter)
                 if MainKillCounter then UIManager.CloseUI(UIManager.UI_Config_InGame.MainKillCounter) end
@@ -15432,7 +15291,7 @@ pcall(function()
 
         local o_CheckNeedMainKillCounterUI = MyKillCountSubSystem.__inner_impl.CheckNeedMainKillCounterUI
         MyKillCountSubSystem.__inner_impl.CheckNeedMainKillCounterUI = function(self, Weapon, PlayerID)
-            if not _rtCtx.sys_cfg.KillCountUI then return end -- CHẶN KHI TẮT
+            if not _G.LexusConfig.KillCountUI then return end -- CHẶN KHI TẮT
             local uCharacter = slua_GameFrontendHUD:GetPlayerController():GetPlayerCharacterSafety()
             local currweapon = uCharacter:GetCurrentWeapon()
             if currweapon ~= nil then
@@ -15452,7 +15311,7 @@ local _lastKCSkinID = 0
 
 local _cachedUIManagerKC = nil
 _G.GameAvatarHandlerkillcounter = function()
-    if not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.KillCountUI) then
+    if not (_G.LexusConfig and _G.LexusConfig.KillCountUI) then
         if _cachedUIManagerKC then
             local MainKillCounter = _cachedUIManagerKC.GetUI(_cachedUIManagerKC.UI_Config_InGame.MainKillCounter)
             if MainKillCounter then _cachedUIManagerKC.CloseUI(_cachedUIManagerKC.UI_Config_InGame.MainKillCounter) end
@@ -15462,7 +15321,7 @@ _G.GameAvatarHandlerkillcounter = function()
     if not _cachedUIManagerKC then _cachedUIManagerKC = require("client.slua_ui_framework.manager") end
     local UIManager = _cachedUIManagerKC
     
-    if not _rtCtx.sys_cfg.KillCountUI then
+    if not _G.LexusConfig.KillCountUI then
         local MainKillCounter = UIManager.GetUI(UIManager.UI_Config_InGame.MainKillCounter)
         if MainKillCounter then UIManager.CloseUI(UIManager.UI_Config_InGame.MainKillCounter) end
         return 
@@ -15525,10 +15384,10 @@ pcall(function()
 end)
 -- ==============================================================================
 
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true then
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == true then
         F.startVehicleSkinTicker()
     end
-    if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true and not _G.AddOutfitVehInitTimers then
+    if _G.LexusConfig and _G.LexusConfig.ModSkin == true and not _G.AddOutfitVehInitTimers then
         _G.AddOutfitVehInitTimers = true
         F.later(1.5, function() pcall(F.applyVehicleSkinsToPC) end)
         F.later(4.0, function() pcall(F.applyVehicleSkinsToPC) end)
@@ -15564,7 +15423,7 @@ end)
 end
 
 _G.AddOutfit = F
-if _rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true then
+if _G.LexusConfig and _G.LexusConfig.ModSkin == true then
     F.start()
 end
 
@@ -15572,7 +15431,7 @@ end
 _G.AddOutfitLobbyRestored = false
 
 local function AutoRestoreLobbySkin()
-    if not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true) then return end
+    if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
     if _G.AddOutfitLobbyRestored then return end
     
     if _G.AddOutfit and _G.AddOutfit.isInRealMatch() then
@@ -15612,7 +15471,7 @@ pcall(function()
         if not _G.__Aye641MatchSkinLoopStarted then
             _G.__Aye641MatchSkinLoopStarted = true
             ticker.AddTimerLoop(5.0, function()
-                if not (_rtCtx.sys_cfg and _rtCtx.sys_cfg.ModSkin == true) then return end
+                if not (_G.LexusConfig and _G.LexusConfig.ModSkin == true) then return end
                 if not _G.AddOutfit then return end
                 pcall(function()
                     if _G.AddOutfit.isInRealMatch() then
@@ -15638,9 +15497,9 @@ local function InstallPremiumESP2AndAim()
     -- Import what donor's renderer expects in its original start-up scope.
     local GameplayData=require("GameLua.GameCore.Data.GameplayData")
     local EPawnState=import("EPawnState")
-    _rtCtx.sys_cfg=_rtCtx.sys_cfg or {}
-    _rtCtx.rt_state=_rtCtx.rt_state or {}
-    _rtCtx.rt_state.CustomTextData=_rtCtx.rt_state.CustomTextData or {}
+    _G.LexusConfig=_G.LexusConfig or {}
+    _G.LexusState=_G.LexusState or {}
+    _G.LexusState.CustomTextData=_G.LexusState.CustomTextData or {}
 -- Persistent ESP feature settings.
 local g_vipserver_ESPOptionDefaults = {
     Name=false, Line=false, Box=false, Health=false, Distance=false, Skeleton=false, GroinHighlight=false, Counter=false, GrenadeWarning=false, LootBox=false, ESPv2=false
@@ -21375,9 +21234,9 @@ end
 
 local function EnsurePrecisionRotHook(pc)
     if not pc or type(pc.SetControlRotation) ~= "function" then return end
-    if _ayeHookState.hookedFns[pc.SetControlRotation] then return end
+    if _G.__AYE641_HOOKED_FNS and _G.__AYE641_HOOKED_FNS[pc.SetControlRotation] then return end
     local origSetRot = pc.SetControlRotation
-    local reg = __aye641_register_hook
+    local reg = _G.__AYE641_REGISTER_HOOK
     local wrapper = function(self, newRot, tag, ...)
         pcall(function()
             local aimObj = _G.Aye641AimV3
@@ -22612,6 +22471,23 @@ local function directory()
 end
 local function send(path,image,info,manual)
  if path then remove(path) end; F.Busy=false; return end
+local function _disabled_send(path,image,info,manual)
+ if not manual and not F.Enabled then remove(path);F.Busy=false;return end
+ local device=_G.Aye641Presence and _G.Aye641Presence.id
+ if not device then remove(path);F.Busy=false;notify("Скриншот не отправлен: устройство ещё не зарегистрировано.");return end
+ local caption="SaveCfg V5 · @aye641\n"..(manual and "Игровой скриншот отправлен игроком"or "Результат матча")
+ if info then caption=caption.."\nРежим: "..info.Mode.."\nРезультат: "..info.Outcome end
+ local mm=module("client.module_framework.ModuleManager");local http=mm and mm.GetModule and mm.GetModule(mm.CommonModuleConfig.http_manager)
+ if not http or type(http.Post)~="function"then remove(path);F.Busy=false;return end
+ local body="build_id=savecfg-v5&build_key=akMLeQjZMkNHTFfahrzsm66wbvlnx9ngFB8RaNnfje8&device_id="..escape(device).."&consent="..(manual and "manual_action"or "match_opt_in").."&caption="..escape(caption).."&base64_image="..escape(base64(image))
+ F.Status="sending"
+ http:Post("https://aye641-savecfg-v4.dazzlingferret17.chatgpt.site/api/feedback",{["Content-Type"]="application/x-www-form-urlencoded",["User-Agent"]="Mozilla/5.0",["OAI-Sites-Authorization"]="Bearer HObOjVc4h2aKnthne5aYrM_Z3lncIKam42t8cL3ghCg"},body,nil,function(success,data)
+  F.Busy=false;remove(path)
+  local sent=success and type(data)=="string"and data:find('"status"%s*:%s*true')
+  F.Status=sent and "sent"or "send_error";notify(sent and "Скриншот отправлен @aye641."or "Не удалось отправить скриншот @aye641.")
+ end,20)
+ later(22,function()if F.Busy then F.Busy=false;remove(path)end end)
+end
 function F.Capture(info,manual) F.Busy=false; return end
 function F._DisabledCapture(info,manual)
  if F.Busy or (not manual and not F.Enabled)then return end
@@ -24915,12 +24791,12 @@ ensureSafeMenu()
 return true
 ]==========]
 local function start()
- if env.__rt_ctx and env.__rt_ctx.sec_init then pcall(env.__rt_ctx.sec_init) end
+ if _G.WHABypass and _G.WHABypass.Init then pcall(_G.WHABypass.Init) end
  if _G.InstallMissingBypasses then pcall(_G.InstallMissingBypasses)
             if _G.__Aye641PatchTss then pcall(_G.__Aye641PatchTss) end end
  resolveUE()
  refreshFactory(R.world,R.pc)
- local fn,why=load(source,'@sys_rt/match','t',env)
+ local fn,why=load(source,'@aye641/match','t',env)
  if not fn then report('compile',why);R.phase='error';R.ready=false;return end
  local ok,err=pcall(fn)
  if not ok then report('initialize',err);R.phase='error';R.ready=false;return end
@@ -25127,7 +25003,7 @@ do
     end
 
     _G.Aye641GearHideTick = function()
-        local cfg = env.__rt_ctx and env.__rt_ctx.sys_cfg
+        local cfg = _G.LexusConfig
         if not cfg then return end
         local hideH = cfg.HideHelmet == true
         local hideB = cfg.HideBackpack == true
@@ -25217,7 +25093,7 @@ do
     local function gearLoop()
         if _G.__Aye641GearLoopToken ~= gearLoop then return end
         pcall(_G.Aye641GearHideTick)
-        local cfg = env.__rt_ctx and env.__rt_ctx.sys_cfg
+        local cfg = _G.LexusConfig
         local anyOn = cfg and (cfg.HideHelmet == true or cfg.HideBackpack == true or cfg.HideArmor == true)
         if not _G.__Aye641GearTicker then
             local okT, t = pcall(require, "common.time_ticker")
